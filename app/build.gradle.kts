@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -40,6 +41,33 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Graceful signing: use the upload keystore when provided (CI env vars
+            // from KEYSTORE_* secrets, or local.properties KEYS_* entries for dev
+            // machines); otherwise fall back to the debug key so the APK is still
+            // installable (sideload/dev use).
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+        }
+    }
+    signingConfigs {
+        create("upload") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+                ?: localProps.getProperty("KEYSTORE_PATH")
+            val ksPassword = System.getenv("KEYSTORE_PASSWORD")
+                ?: localProps.getProperty("KEYSTORE_PASSWORD")
+            val ksAlias = System.getenv("KEY_ALIAS")
+                ?: localProps.getProperty("KEY_ALIAS")
+            val kPassword = System.getenv("KEY_PASSWORD")
+                ?: localProps.getProperty("KEY_PASSWORD")
+            // Only create the config when every input is present — otherwise the
+            // release build falls back to the debug signing config above.
+            if (ksPath != null && File(ksPath).exists() && !ksPassword.isNullOrBlank() &&
+                !ksAlias.isNullOrBlank() && !kPassword.isNullOrBlank()
+            ) {
+                storeFile = File(ksPath)
+                storePassword = ksPassword
+                keyAlias = ksAlias
+                keyPassword = kPassword
+            }
         }
     }
     compileOptions {
