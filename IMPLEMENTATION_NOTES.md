@@ -5,8 +5,11 @@ Implementation branch of the **Hasikit Engineering Action Plan** (see
 P0/P1/P2 action table). Base commit audited: `075bd59`. Everything below maps the plan's
 rows to the actual commits on this branch.
 
-Status: `assembleDebug` **passes**, `testDebugUnitTest` **48/48 green**, APK builds with all four
-TDLib ABIs (`app-debug.apk`).
+Status: CI **green on `main`** (`testDebugUnitTest` 48/48, `assembleDebug`, `assembleRelease`
+— run 47804838474, commit `4b6a08a`); release APK built **with the real TDLib credentials**
+from the `LOCAL_PROPERTIES` environment secrets and attached as a CI artifact
+(`hasikit-release-apk`). Head commit of `main` and `feature/engineering-action-plan` is
+identical (`4b6a08a`).
 
 ---
 
@@ -121,14 +124,21 @@ the JDK now comes from `JAVA_HOME` (JDK 17+; Kotlin toolchain pins 21).
 
 ## 5. What still needs to be added / done manually
 
-1. **Real TDLib credentials.** The sandbox/CI build in this repo was verified with the
-   example `local.properties` values (`TELEGRAM_API_ID=12345678`, example hash) — those
-   compile fine but **cannot authenticate at runtime**. On GitHub the real values are
-   already set as environment secrets (`LOCAL_PROPERTIES`: `TELEGRAM_API_ID`,
-   `TELEGRAM_API_HASH`, `TELEGRAM_SOURCE_CHANNEL`); the workflow injects them into
-   `local.properties` automatically. For a local build, put your real values in
+1. **Real TDLib credentials — DONE via CI.** The GitHub environment `LOCAL_PROPERTIES`
+   now holds the real `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` / `TELEGRAM_SOURCE_CHANNEL`;
+   the workflow injects them into `local.properties` automatically, and the release APK
+   artifact was verified to contain them (API id `24224969` baked into
+   `BuildConfig.TELEGRAM_API_ID`, channel list `-1001420355232,-1004421643973,@testhasikit`).
+   `TELEGRAM_SOURCE_CHANNEL` accepts a comma-separated list; entries duplicating the
+   built-in seeds are deduplicated. For a local build, put your real values in
    `local.properties` (git-ignored).
-2. **Needs a real device / runtime verification** (cannot be done in this environment):
+2. **Release signing.** No upload keystore is configured, so the release APK is signed
+   with the debug key (installable for sideloading, not for Play Store upload). To sign
+   properly, add secrets `KEYSTORE_BASE64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`,
+   `KEY_ALIAS`, `KEY_PASSWORD` to the `LOCAL_PROPERTIES` environment (or the same keys
+   as `KEYS_*`-style entries in `local.properties`) — the workflow and
+   `app/build.gradle.kts` pick them up automatically; no other change needed.
+3. **Needs a real device / runtime verification** (cannot be done in this environment):
    - Sprint item 1 acceptance: first frame < 5 s for a large MKV document; arbitrary
      seek without error; `MessageDocument` playback without prior download; abandoned
      sessions stop downloading.
@@ -140,19 +150,41 @@ the JDK now comes from `JAVA_HOME` (JDK 17+; Kotlin toolchain pins 21).
      release; recomposition counts via Layout Inspector.
    - Foreground download notification on API 34+ (dataSync permission granted).
    - PiP / MediaSession behaviour after the DataSource change.
-3. **TDLib version inside `app/libs`/jniLibs was not verifiable** here beyond the vendored
+4. **TDLib version inside `app/libs`/jniLibs was not verifiable** here beyond the vendored
    `TdApi.java` surface (which is modern: `downloadOffset`, `downloadedPrefixSize`,
    `DeleteFile`, 429-capable `Error`). If a future TDLib upgrade changes `LocalFile`
    semantics, revisit `WindowMath`.
-4. **Chromecast** needs a product decision (re-streaming backend) before it can be real —
+5. **Chromecast** needs a product decision (re-streaming backend) before it can be real —
    see §2.
-5. **The `newlogs.txt` / `tmp3.txt` files** in the repo root are user test artifacts and
+6. **The `newlogs.txt` / `tmp3.txt` files** in the repo root are user test artifacts and
    were deliberately not parsed or modified.
 
-## 6. Verification performed here
+## 6. CI fixes made in this pass (2026-12-07)
 
-- `./gradlew assembleDebug` — **BUILD SUCCESSFUL** (debug APK with 4 TDLib ABIs).
-- `./gradlew testDebugUnitTest` — **48 tests, 0 failures** (SearchEngine, WindowMath,
-  Formatters, ControlLayout).
-- Kotlin `compileDebugKotlin` clean across all touched files; Room-generated code
-  inspected to confirm the FTS trigger DDL parity (§3.1).
+1. **Workflows only trigger from the default branch.** Pushing `feature/engineering-action-plan`
+   alone produced zero runs (the Actions list showed no workflows). The workflow became
+   visible/registered after the branch was merged into `main` and pushed. Both branches
+   are now identical and CI runs on every push to either.
+2. **Removed `android-actions/setup-android@v3`** — it installs the removed legacy
+   `tools` SDK package and fails (`Failed to find package 'tools'`). The `ubuntu-latest`
+   runner already ships a full Android SDK (compileSdk 35, licenses pre-accepted).
+3. **`lintVitalRelease` fatal error fixed** — WorkManager's `SystemForegroundService` is
+   now declared in the manifest with `android:foregroundServiceType="dataSync"`
+   (`tools:node="merge"`), matching `DownloadWorker`'s `setForeground` dataSync usage.
+4. **Added `assembleRelease` + release artifact** with graceful signing (upload keystore
+   when secrets exist, debug-key fallback otherwise) and Gradle dependency caching.
+5. **Local sandbox builds of `assembleRelease` are OOM-killed** (3.9 GB RAM; Gradle+Kotlin
+   daemons exceed it) — irrelevant for delivery: the CI artifact is the authoritative
+   release APK and is built with the real secrets anyway. (The local sandbox
+   `local.properties` only has placeholder credentials.)
+
+## 7. Verification performed here
+
+- GitHub Actions run **47804838474** on `main` (`4b6a08a`): `testDebugUnitTest` 48/48
+  green, `assembleDebug` + `assembleRelease` **BUILD SUCCESSFUL** (final state: green).
+- Release APK artifact re-verified locally: `apksigner verify` OK (v1+v2), badging
+  correct (`com.trixsearch.hasikit` v1.0, targetSdk 35, 4 ABIs), and `dexdump` of
+  `BuildConfig` confirms the real credentials from the environment secrets are baked in.
+- Earlier full local verification on the implementation branch: `./gradlew assembleDebug`
+  BUILD SUCCESSFUL, `testDebugUnitTest` 48/48 (SearchEngine, WindowMath, Formatters,
+  ControlLayout); Room-generated code inspected to confirm the FTS trigger DDL parity (§3.1).
