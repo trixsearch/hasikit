@@ -61,6 +61,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -426,8 +427,31 @@ fun LibraryScreen(
             }
         }
     ) { padding ->
-        // Bug fix #11: show content based on selected tab
-        when (selectedTab) {
+        // P1 Library UX (W12): tabs switch via swipable HorizontalPager with animated
+        // transitions — was a bare `when(selectedTab)` with no pager and no animation.
+        val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+            initialPage = selectedTab,
+            pageCount = { tabs.size }
+        )
+        // Keep Tab row and pager in sync in both directions
+        LaunchedEffect(selectedTab) {
+            if (pagerState.currentPage != selectedTab) pagerState.animateScrollToPage(selectedTab)
+        }
+        LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
+            if (!pagerState.isScrollInProgress && pagerState.currentPage != selectedTab) selectedTab = pagerState.currentPage
+        }
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+        androidx.compose.animation.Crossfade(
+            targetState = page,
+            animationSpec = androidx.compose.animation.core.tween(180),
+            label = "libraryTab"
+        ) { tab ->
+        @Suppress("UNUSED_EXPRESSION")
+        val paddingCopy = padding
+        when (tab) {
             0 -> {
                 // Downloads tab — existing downloads + active downloads list
                 if (downloadedItems.isEmpty() && activeDownloads.isEmpty()) {
@@ -644,6 +668,8 @@ fun LibraryScreen(
                 }
             }
         }
+        }
+        }
     }
 }
 
@@ -783,14 +809,14 @@ fun DownloadedVideoCard(
                 Surface(
                     modifier = Modifier.align(Alignment.TopEnd).padding(3.dp),
                     shape = RoundedCornerShape(4.dp),
-                    color = Color(0xFF1DB954)
+                    color = MaterialTheme.colorScheme.primary
                 ) {
                     Icon(Icons.Default.DownloadDone, null, tint = Color.White, modifier = Modifier.padding(3.dp).size(10.dp))
                 }
                 LinearProgressIndicator(
                     progress = { watchPct },
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
-                    color = Color.Red,
+                    color = MaterialTheme.colorScheme.primary,
                     trackColor = Color.Gray.copy(alpha = 0.3f)
                 )
             }

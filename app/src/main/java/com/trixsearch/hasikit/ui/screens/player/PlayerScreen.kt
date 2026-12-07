@@ -167,6 +167,8 @@ fun PlayerScreen(
     // Shared duration holder — written by PositionBar's leaf poller (W10), read by the
     // gesture layer at gesture time without recomposing the whole screen.
     val durationState = remember { mutableLongStateOf(0L) }
+    // P1 Seek UX: local file path backing playback (for seek thumbnail extraction)
+    var resolvedFilePath by remember { mutableStateOf<String?>(localPath) }
 
     // W9 fix: controls auto-hide after CONTROLS_HIDE_DELAY, reset by any interaction
     // (any tap toggles/re-shows controls, which restarts this effect).
@@ -371,6 +373,11 @@ fun PlayerScreen(
                 telegramFileId.isNotBlank() -> viewModel.resolvePlayUrl(telegramFileId, fileName) ?: return@launch
                 else -> return@launch
             }
+            if (resolvedUrl.startsWith("file://")) {
+                resolvedFilePath = resolvedUrl.removePrefix("file://")
+                // P1 Seek UX: pre-extract ~10 evenly spaced preview frames off-thread
+                viewModel.preloadSeekThumbnails(videoId, resolvedFilePath, player.getDuration())
+            }
             player.playVideo(url = resolvedUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null)
         }
         scope.launch {
@@ -396,6 +403,16 @@ fun PlayerScreen(
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.let { w -> val p = w.attributes; p.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; w.attributes = p }
+        }
+    }
+
+    // P1 Seek UX: duration becomes available only after prepare() — preload previews then
+    var seekPreviewsLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(durationState.longValue) {
+        val dur = durationState.longValue
+        if (!seekPreviewsLoaded && dur > 0L) {
+            seekPreviewsLoaded = true
+            viewModel.preloadSeekThumbnails(videoId, resolvedFilePath, dur)
         }
     }
 
@@ -589,7 +606,8 @@ fun PlayerScreen(
                         onResetZoom = { videoScale = 1f },
                         hasNextInQueue = queue.isNotEmpty(),
                         onPlayNext = { queue.firstOrNull()?.let(onPlayVideo) },
-                        durationState = durationState
+                        durationState = durationState,
+                        seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) }
                     )
                 } else {
                     // Minimal locked state: only the unlock affordance

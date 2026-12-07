@@ -3,8 +3,10 @@ package com.trixsearch.hasikit.ui.screens.player
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.graphics.Bitmap
 import com.trixsearch.hasikit.domain.model.WatchProgress
 import com.trixsearch.hasikit.domain.repository.VideoRepository
+import com.trixsearch.hasikit.player.SeekThumbnailEngine
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.telegram.streaming.TdlibStreamDataSource
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -43,7 +45,8 @@ val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f,
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     private val repository: VideoRepository,
-    private val telegramClientService: TelegramClientService
+    private val telegramClientService: TelegramClientService,
+    private val seekThumbnailEngine: SeekThumbnailEngine
 ) : ViewModel() {
 
     fun saveProgress(videoId: String, position: Long, duration: Long) {
@@ -85,6 +88,16 @@ class PlayerViewModel @Inject constructor(
      * video approaches its end, so the transition is instant. A small 1 MB prefix at
      * moderate priority — lower than the active playback window, higher than thumbnails.
      */
+    // P1 Seek UX: seek-preview thumbnails (see SeekThumbnailEngine)
+    fun preloadSeekThumbnails(videoId: String, filePath: String?, durationMs: Long) {
+        val path = filePath?.removePrefix("file://")?.takeIf { it.isNotBlank() } ?: return
+        if (durationMs <= 0L) return
+        seekThumbnailEngine.preloadEvenly(videoId, path, durationMs)
+    }
+
+    fun getSeekThumbnail(videoId: String, positionMs: Long): Bitmap? =
+        seekThumbnailEngine.get(videoId, positionMs)
+
     fun prebuffer(telegramFileId: String) {
         val fileId = telegramFileId.toLongOrNull()?.toInt() ?: return
         Log.d(TAG, "prebuffer next fileId=$fileId")

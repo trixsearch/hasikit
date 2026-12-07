@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -68,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -113,7 +116,8 @@ fun BoxScope.PlayerControls(
     onResetZoom: () -> Unit,
     hasNextInQueue: Boolean,
     onPlayNext: () -> Unit,
-    durationState: androidx.compose.runtime.MutableLongState
+    durationState: androidx.compose.runtime.MutableLongState,
+    seekThumbnail: (Long) -> android.graphics.Bitmap?
 ) {
     val context = LocalContext.current
 
@@ -272,7 +276,8 @@ fun BoxScope.PlayerControls(
             player = player,
             hasNextInQueue = hasNextInQueue,
             onPlayNext = onPlayNext,
-            durationState = durationState
+            durationState = durationState,
+            seekThumbnail = seekThumbnail
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -310,7 +315,8 @@ private fun PositionBar(
     player: HasikitPlayer,
     hasNextInQueue: Boolean,
     onPlayNext: () -> Unit,
-    durationState: androidx.compose.runtime.MutableLongState
+    durationState: androidx.compose.runtime.MutableLongState,
+    seekThumbnail: (Long) -> android.graphics.Bitmap?
 ) {
     var currentPosition by remember { mutableLongStateOf(0L) }
     var videoDuration by remember { mutableLongStateOf(0L) }
@@ -329,12 +335,30 @@ private fun PositionBar(
     }
 
     val displayedPosition = if (scrubbing) scrubPosition else currentPosition
+    // P1 Seek UX: frame preview for the scrub position (null before extraction finishes)
+    val previewFrame = if (scrubbing) seekThumbnail(scrubPosition) else null
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column {
+        if (previewFrame != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 4.dp)
+                    .size(width = 96.dp, height = 54.dp)
+            ) {
+                Image(
+                    bitmap = previewFrame.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         if (hasNextInQueue) {
             IconButton(onClick = onPlayNext) {
                 Icon(Icons.Default.SkipNext, "Play Next", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -390,6 +414,7 @@ private fun PositionBar(
             fontSize = 12.sp,
             maxLines = 1
         )
+        }
     }
 }
 

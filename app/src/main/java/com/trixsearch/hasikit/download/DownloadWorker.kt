@@ -1,7 +1,12 @@
 package com.trixsearch.hasikit.download
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -43,6 +48,8 @@ private const val STALL_THRESHOLD = 5
 // W8 fix: Result.retry() was never called — the configured exponential backoff was dead
 // config. Now transient failures retry up to this many attempts.
 private const val MAX_RETRY_ATTEMPTS = 3
+private const val DOWNLOAD_CHANNEL_ID = "hasikit_downloads"
+private const val DOWNLOAD_NOTIFICATION_ID = 1001
 
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
@@ -66,6 +73,16 @@ class DownloadWorker @AssistedInject constructor(
         repository.saveDownload(
             DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = 0f)
         )
+
+        // P1 Downloads UX: run as a foreground service while active so the download
+        // survives Doze and shows live progress in the notification shade.
+        try {
+            setForeground(createForegroundInfo(title, 0))
+        } catch (e: Exception) {
+            // Foreground not permitted (e.g. notification permission denied) — the
+            // download continues as a normal WorkManager job.
+            Log.w(TAG, "setForeground unavailable — downloading in background: ${e.message}")
+        }
 
         // Tell TDLib to start downloading — W2 fix: ACTIVE_DOWNLOAD priority (28),
         // NOT 1 (the lowest). Playback windows (32) still preempt bulk downloads.
@@ -181,6 +198,8 @@ class DownloadWorker @AssistedInject constructor(
                         repository.saveDownload(
                             DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = progress)
                         )
+                        // Notification progress refresh (~2 Hz → throttled to 1 Hz here)
+                        updateForegroundNotification(progress)
                     }
                     // Wait for the next UpdateFile event, or tick at ~1 s for staleness checks
                     withTimeoutOrNull(1_000L) { events.receive() }
@@ -217,6 +236,51 @@ class DownloadWorker @AssistedInject constructor(
             DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = 0f)
         )
         return Result.failure(workDataOf(KEY_ERROR to reason))
+    }
+
+    // ── Foreground notification (P1 Downloads UX) ─────────────────────────────
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(DOWNLOAD_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        DOWNLOAD_CHANNEL_ID,
+                        "Downloads",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
+        }
+    }
+
+    private fun createForegroundInfo(title: String, progressPct: Int): androidx.work.ForegroundInfo {
+        ensureChannel()
+        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+            .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
+            .setContentTitle("Downloading $title")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setProgress(100, progressPct, progressPct == 0)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            androidx.work.ForegroundInfo(
+                DOWNLOAD_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            androidx.work.ForegroundInfo(DOWNLOAD_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private suspend fun updateForegroundNotification(progress: Float) {
+        val pct = (progress * 100).toInt()
+        try {
+            setForeground(createForegroundInfo(title, pct))
+        } catch (e: Exception) {
+            Log.w(TAG, "foreground notification refresh failed: ${e.message}")
+        }
     }
 
     private suspend fun startTdlibDownload(fileId: Int): TdApi.File? =
