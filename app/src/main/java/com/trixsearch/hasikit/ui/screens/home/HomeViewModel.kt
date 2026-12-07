@@ -26,6 +26,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +83,13 @@ class HomeViewModel @Inject constructor(
     }
 
     val downloadTasks = downloadManager.downloadTasks
+
+    // W11 fix: keyed selector — items subscribe to THEIR task only; a progress tick for
+    // one download no longer recomposes every visible card (was a whole-map read per item).
+    fun downloadTaskFlow(videoId: String): Flow<com.trixsearch.hasikit.domain.model.DownloadTask?> =
+        downloadManager.downloadTasks
+            .map { it[videoId] }
+            .distinctUntilChanged()
 
     val continueWatching: StateFlow<List<Pair<Video, WatchProgress>>> =
         repository.getAllWatchProgress()
@@ -395,18 +404,45 @@ class HomeViewModel @Inject constructor(
         loadAllSources(isStartup = false)
     }
 
+    // P1/W11 fix: thumbnails are fetched in PARALLEL (Semaphore cap 4 — was a strictly
+    // sequential forEach of TDLib calls), and the thumbnail cache StateFlow is flushed in
+    // BATCHES (every 8 arrivals + one final) instead of once per thumbnail — the old
+    // O(N²) total recombine churn was the feed's biggest recomposition storm.
     private fun fetchThumbnails(mediaList: List<TelegramMedia>) {
-        viewModelScope.launch {
-            mediaList
+        viewModelScope.launch(Dispatchers.IO) {
+            val toFetch = mediaList
                 .filter { it.thumbnailFileId != null && !_thumbnailCache.value.containsKey(it.thumbnailFileId) }
                 .distinctBy { it.thumbnailFileId }
-                .forEach { media ->
-                    val fileId = media.thumbnailFileId ?: return@forEach
-                    val path = channelRepository.downloadThumbnail(fileId)
-                    Log.d(TAG, "[THUMBNAIL] fetched fileId=$fileId path=$path")
-                    _thumbnailCache.value = _thumbnailCache.value + (fileId to path)
+            if (toFetch.isEmpty()) return@launch
+
+            val semaphore = kotlinx.coroutines.sync.Semaphore(4)
+            val batch = java.util.concurrent.ConcurrentLinkedQueue<Pair<Long, String?>>()
+
+            coroutineScope {
+                toFetch.map { media ->
+                    launch {
+                        semaphore.withPermit {
+                            val fileId = media.thumbnailFileId ?: return@withPermit
+                            val path = channelRepository.downloadThumbnail(fileId)
+                            Log.d(TAG, "[THUMBNAIL] fetched fileId=$fileId path=$path")
+                            if (path != null) batch.add(fileId to path)
+                            if (batch.size >= 8) flushThumbnailBatch(batch)
+                        }
+                    }
                 }
+            }
+            flushThumbnailBatch(batch)
         }
+    }
+
+    private fun flushThumbnailBatch(batch: java.util.concurrent.ConcurrentLinkedQueue<Pair<Long, String?>>) {
+        val entries = mutableMapOf<Long, String?>()
+        while (true) {
+            val e = batch.poll() ?: break
+            entries[e.first] = e.second
+        }
+        if (entries.isEmpty()) return
+        _thumbnailCache.value = _thumbnailCache.value + entries
     }
 
     // Bug fix #4: Thumbnail reload — invalidate in-memory cache and re-fetch all thumbnails
