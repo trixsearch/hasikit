@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -61,6 +62,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -123,6 +126,9 @@ fun BoxScope.PlayerControls(
 
     var showAudioMenu by remember { mutableStateOf(false) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
+    var showSleepMenu by remember { mutableStateOf(false) }
+    // A-B repeat tap state: null → "A-" → "A-B" → cleared
+    var abRepeatA by remember { mutableStateOf<Boolean?>(null) }
     var localSubtitleUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
@@ -175,7 +181,7 @@ fun BoxScope.PlayerControls(
                     audioTracks.forEach { track ->
                         DropdownMenuItem(
                             text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
-                            onClick = { player.selectAudioTrack(track.groupIndex); showAudioMenu = false }
+                            onClick = { player.selectAudioTrack(track.groupIndex, track.trackIndex); showAudioMenu = false }
                         )
                     }
                 }
@@ -291,6 +297,55 @@ fun BoxScope.PlayerControls(
                     tint = if (repeatMode != Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary else Color.White,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+            // P2: A-B repeat — tap once to set A, again to set B and start looping,
+            // a third time clears.
+            TextButton(onClick = {
+                when {
+                    player.abRepeatActive -> { player.clearAbRepeat() }
+                    abRepeatA == null -> { abRepeatA = true; player.setRepeatA() }
+                    else -> { abRepeatA = false; player.setRepeatB() }
+                }
+            }) {
+                Text(
+                    when {
+                        player.abRepeatActive -> "A-B"
+                        abRepeatA == true -> "A-"
+                        else -> "AB"
+                    },
+                    color = if (player.abRepeatActive || abRepeatA == true) MaterialTheme.colorScheme.primary else Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            // P2: sleep timer dropdown (15/30/45/60/off)
+            Box {
+                val sleepTimer by player.sleepTimer.collectAsState()
+                IconButton(onClick = { showSleepMenu = true }) {
+                    Icon(
+                        Icons.Default.Bedtime, "Sleep Timer",
+                        tint = if (sleepTimer != null) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(expanded = showSleepMenu, onDismissRequest = { showSleepMenu = false }) {
+                    listOf(15, 30, 45, 60).forEach { min ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (sleepTimer != null && sleepTimer?.totalMinutes == min)
+                                        "$min min (${sleepTimer?.minutesLeft} left)"
+                                    else "$min min"
+                                )
+                            },
+                            onClick = { player.setSleepTimer(min); showSleepMenu = false }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Off") },
+                        onClick = { player.cancelSleepTimer(); showSleepMenu = false }
+                    )
+                }
             }
             if (kotlin.math.abs(videoScale - 1f) > 0.05f) {
                 TextButton(onClick = onResetZoom) { Text("Reset Zoom", color = Color.White, fontSize = 11.sp) }

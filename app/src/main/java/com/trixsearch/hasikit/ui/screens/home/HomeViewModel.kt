@@ -91,34 +91,25 @@ class HomeViewModel @Inject constructor(
             .map { it[videoId] }
             .distinctUntilChanged()
 
+    // P2 Continue Watching fix: single JOIN query (getContinueWatching) instead of the
+    // N+1 pattern (getAllWatchProgress + getVideoById per row inside a map). Entries
+    // whose downloaded file vanished from disk are dropped; since W7 made every item
+    // streamable, only truly-dead localPath entries get pruned.
     val continueWatching: StateFlow<List<Pair<Video, WatchProgress>>> =
-        repository.getAllWatchProgress()
-            .map { progressList ->
-                progressList.take(5).mapNotNull { progress ->
-                    val video = repository.getVideoById(progress.videoId) ?: return@mapNotNull null
-
-                    // Continue Watching cleanup: if the video is marked downloaded but the file
-                    // no longer exists on disk, treat it as not downloaded
+        repository.getContinueWatching(limit = 10)
+            .map { rows ->
+                rows.mapNotNull { (video, progress) ->
                     val fileExists = video.localPath?.let { java.io.File(it).exists() } ?: false
                     val effectivelyDownloaded = video.isDownloaded && fileExists
-
-                    // If video is not streamable AND not effectively downloaded, the entry is dead—
-                    // remove it from Continue Watching to prevent dead entries
-                    if (!video.isStreamable && !effectivelyDownloaded) {
-                        Log.d(TAG, "continueWatching: removing dead entry videoId=${video.id} — not streamable and file missing")
-                        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            repository.deleteWatchProgress(video.id)
-                        }
+                    if (!video.isStreamable && !effectivelyDownloaded && video.localPath != null) {
+                        Log.d(TAG, "continueWatching: pruning dead local entry videoId=${video.id}")
+                        viewModelScope.launch(Dispatchers.IO) { repository.deleteWatchProgress(video.id) }
                         return@mapNotNull null
                     }
-
-                    // If file was deleted but video is streamable, keep the entry (can stream)
-                    // Update the video's isDownloaded flag if file is missing
-                    val correctedVideo = if (video.isDownloaded && !fileExists) {
+                    val corrected = if (video.isDownloaded && !fileExists) {
                         video.copy(isDownloaded = false, localPath = null)
                     } else video
-
-                    correctedVideo to progress
+                    corrected to progress
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

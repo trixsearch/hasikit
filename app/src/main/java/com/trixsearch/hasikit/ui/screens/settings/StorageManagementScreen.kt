@@ -131,7 +131,7 @@ fun StorageManagementScreen(
                     // Clear Player Cache option
                     ListItem(
                         headlineContent = { Text("Clear Player Cache", fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text("Remove ExoPlayer buffer cache", style = MaterialTheme.typography.bodySmall) },
+                        supportingContent = { Text("Remove TDLib streaming cache files", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.VideocamOff, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
                             Checkbox(checked = clearPlayerCache, onCheckedChange = { clearPlayerCache = it })

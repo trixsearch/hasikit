@@ -35,6 +35,8 @@ interface VideoRepository {
 
     // Continue Watching — SQL JOIN with watch_progress, ordered by most recently watched
     fun getVideosWithProgress(): Flow<List<Video>>
+    // P2: single JOIN query returning video+progress pairs (fixes the N+1 read pattern)
+    fun getContinueWatching(limit: Int): Flow<List<Pair<Video, WatchProgress>>>
 
     // Storage stats — SQL aggregates, no full table scan in Kotlin
     suspend fun countDownloadedVideos(): Int

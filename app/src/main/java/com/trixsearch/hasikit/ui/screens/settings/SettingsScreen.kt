@@ -294,15 +294,27 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // FIX #7 — Clear ExoPlayer buffer cache only
+    // P2 W13 fix: "Clear Player Cache" used to delete cacheDir/exoplayer — a directory
+    // this app never writes (no CacheDataSource/SimpleCache anywhere), i.e. a no-op
+    // dressed as a feature. The real player cache is TDLib's downloaded-files cache
+    // (filesDir/tdlib/files): streaming partials and completed-but-uncopied files.
+    // Now the setting deletes that, which is what the label promises. Completed
+    // downloads are NOT touched (they live in the user's download folder).
     fun clearPlayerCache() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // ExoPlayer writes its cache to cacheDir/exoplayer by default
                 val exoDir = java.io.File(context.cacheDir, "exoplayer")
                 if (exoDir.exists()) exoDir.deleteRecursively()
                 val exoDirAlt = java.io.File(context.cacheDir, "media3")
                 if (exoDirAlt.exists()) exoDirAlt.deleteRecursively()
+
+                // TDLib streaming cache — the actual bytes "cached by the player"
+                val tdlibFiles = java.io.File(context.filesDir, "tdlib/files")
+                if (tdlibFiles.exists()) {
+                    var deleted = 0
+                    tdlibFiles.listFiles()?.forEach { f -> if (f.delete()) deleted++ }
+                    Log.d(TAG, "clearPlayerCache — removed $deleted TDLib cache files from ${tdlibFiles.absolutePath}")
+                }
                 Log.d(TAG, "FIX #7 — Player cache cleared")
                 refreshStorageStats()
             } catch (e: Exception) {

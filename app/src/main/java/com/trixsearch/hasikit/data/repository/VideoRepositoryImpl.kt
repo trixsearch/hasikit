@@ -112,6 +112,12 @@ class VideoRepositoryImpl @Inject constructor(
     override fun getVideosWithProgress(): Flow<List<Video>> =
         videoDao.getVideosWithProgress().map { it.map { e -> e.toDomain() } }
 
+    // P2: single JOIN — video + progress pairs, capped in SQL
+    override fun getContinueWatching(limit: Int): Flow<List<Pair<Video, WatchProgress>>> =
+        videoDao.getContinueWatching(limit).map { rows ->
+            rows.map { row -> row.video.toDomain() to row.progress.toDomain() }
+        }
+
     // Storage stats — SQL aggregates
     override suspend fun countDownloadedVideos(): Int =
         videoDao.countDownloadedVideos()

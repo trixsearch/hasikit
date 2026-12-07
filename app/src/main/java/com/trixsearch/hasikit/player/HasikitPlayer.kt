@@ -26,7 +26,10 @@ import com.trixsearch.hasikit.telegram.streaming.TdlibStreamDataSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -83,6 +86,98 @@ class HasikitPlayer @Inject constructor(
 
     private val _subtitleTracks = MutableStateFlow<List<TrackInfo>>(emptyList())
     val subtitleTracks: StateFlow<List<TrackInfo>> = _subtitleTracks
+
+    // ── P2 Player extras (VLC-grade): sleep timer + A-B repeat ────────────────────
+
+    data class SleepTimerState(val minutesLeft: Int, val totalMinutes: Int) {
+        override fun toString(): String =
+            if (minutesLeft > 0) "${minutesLeft} min" else "paused"
+    }
+
+    private val _sleepTimer = MutableStateFlow<SleepTimerState?>(null)
+    val sleepTimer: StateFlow<SleepTimerState?> = _sleepTimer
+
+    private var sleepTimerJob: Job? = null
+
+    /** P2: sleep timer — pauses playback after [minutes] (1-minute resolution). 0 = off. */
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes <= 0) {
+            _sleepTimer.value = null
+            Log.d(TAG, "[SLEEP_TIMER] off")
+            return
+        }
+        Log.d(TAG, "[SLEEP_TIMER] set to $minutes min")
+        _sleepTimer.value = SleepTimerState(minutes, minutes)
+        sleepTimerJob = playerScope.launch {
+            var left = minutes
+            while (left > 0 && isActive) {
+                kotlinx.coroutines.delay(60_000L)
+                left--
+                _sleepTimer.value = SleepTimerState(left, minutes)
+            }
+            Log.d(TAG, "[SLEEP_TIMER] fired — pausing")
+            _sleepTimer.value = null
+            exoPlayer?.pause()
+        }
+    }
+
+    fun cancelSleepTimer() = setSleepTimer(0)
+
+    /** P2: A-B repeat — loop playback between two positions. */
+    private var repeatPointA: Long? = null
+    private var repeatPointB: Long? = null
+    private var abRepeatJob: Job? = null
+
+    fun setRepeatA(): String? {
+        repeatPointA = exoPlayer?.currentPosition ?: return null
+        repeatPointB = null
+        stopAbLoop()
+        Log.d(TAG, "[AB_REPEAT] A=${repeatPointA}ms")
+        return "A set"
+    }
+
+    fun setRepeatB(): String? {
+        val a = repeatPointA ?: return null
+        val b = exoPlayer?.currentPosition ?: return null
+        if (b <= a) return null
+        repeatPointB = b
+        Log.d(TAG, "[AB_REPEAT] B=$b ms — looping A→B")
+        startAbLoop()
+        return "A-B loop on"
+    }
+
+    fun clearAbRepeat() {
+        repeatPointA = null
+        repeatPointB = null
+        stopAbLoop()
+        Log.d(TAG, "[AB_REPEAT] cleared")
+    }
+
+    val abRepeatActive: Boolean get() = repeatPointB != null
+
+    private fun startAbLoop() {
+        stopAbLoop()
+        abRepeatJob = playerScope.launch {
+            val a = repeatPointA ?: return@launch
+            val b = repeatPointB ?: return@launch
+            while (isActive) {
+                kotlinx.coroutines.delay(300L)
+                val pos = exoPlayer?.currentPosition ?: continue
+                if (pos >= b || pos < a) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        exoPlayer?.seekTo(a)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopAbLoop() {
+        abRepeatJob?.cancel()
+        abRepeatJob = null
+    }
 
     data class PlaybackError(
         val message: String,
@@ -144,13 +239,20 @@ class HasikitPlayer @Inject constructor(
                         val subs = mutableListOf<TrackInfo>()
                         tracks.groups.forEachIndexed { gi, group ->
                             val type = group.type
-                            val format = if (group.length > 0) group.getTrackFormat(0) else null
                             val selected = (0 until group.length).any { group.isTrackSelected(it) }
-                            val label = format?.label ?: format?.language ?: "Track ${gi + 1}"
-                            Log.d(TAG, "[TRACKS] group[$gi] type=$type selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
-                            when (type) {
-                                C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, 0, label, selected))
-                                C.TRACK_TYPE_TEXT -> subs.add(TrackInfo(gi, 0, label, selected))
+                            // P2 fix: enumerate EVERY track in the group (the old code
+                            // only ever exposed track 0 — TrackInfo(groupIndex, 0)).
+                            for (ti in 0 until group.length) {
+                                val format = group.getTrackFormat(ti)
+                                val label = format?.label ?: format?.language ?: "Track ${gi + 1}.${ti + 1}"
+                                Log.d(TAG, "[TRACKS] group[$gi] type=$type track[$ti] selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
+                                when (type) {
+                                    C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
+                                    C.TRACK_TYPE_TEXT -> subs.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
+                                }
+                            }
+                            if (selected && group.length == 0) {
+                                Log.d(TAG, "[TRACKS] group[$gi] type=$type selected=$selected (empty)")
                             }
                         }
                         _audioTracks.value = audio
@@ -344,6 +446,8 @@ class HasikitPlayer @Inject constructor(
     // Stops playback and resets media without destroying the ExoPlayer instance
     fun stop() {
         Log.d(TAG, "[STOP] pos=${exoPlayer?.currentPosition}ms")
+        cancelSleepTimer()
+        clearAbRepeat()
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
         _isPlaying.value = false
@@ -404,7 +508,7 @@ class HasikitPlayer @Inject constructor(
         Log.d(TAG, "[REPEAT] mode=$next")
     }
 
-    fun selectAudioTrack(groupIndex: Int) {
+    fun selectAudioTrack(groupIndex: Int, trackIndex: Int = 0) {
         val player = exoPlayer ?: return
         // Bug fix #3: restore volume when user selects a real audio track after muting
         unmuteIfMuted()
@@ -413,13 +517,18 @@ class HasikitPlayer @Inject constructor(
         val tracks = player.currentTracks
         if (groupIndex < tracks.groups.size) {
             val group = tracks.groups[groupIndex]
-            params.addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, 0))
+            // P2 fix: select the actual track in the group (was always index 0)
+            params.addOverride(
+                androidx.media3.common.TrackSelectionOverride(
+                    group.mediaTrackGroup, trackIndex.coerceIn(0, group.length - 1)
+                )
+            )
         }
         player.trackSelectionParameters = params.build()
-        Log.d(TAG, "[AUDIO_TRACK] selected groupIndex=$groupIndex")
+        Log.d(TAG, "[AUDIO_TRACK] selected groupIndex=$groupIndex trackIndex=$trackIndex")
     }
 
-    fun selectSubtitleTrack(groupIndex: Int?) {
+    fun selectSubtitleTrack(groupIndex: Int?, trackIndex: Int = 0) {
         val player = exoPlayer ?: return
         val params = player.trackSelectionParameters.buildUpon()
         if (groupIndex == null) {
@@ -430,9 +539,13 @@ class HasikitPlayer @Inject constructor(
             val tracks = player.currentTracks
             if (groupIndex < tracks.groups.size) {
                 val group = tracks.groups[groupIndex]
-                params.addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, 0))
+                params.addOverride(
+                    androidx.media3.common.TrackSelectionOverride(
+                        group.mediaTrackGroup, trackIndex.coerceIn(0, group.length - 1)
+                    )
+                )
             }
-            Log.d(TAG, "[SUBTITLE] selected groupIndex=$groupIndex")
+            Log.d(TAG, "[SUBTITLE] selected groupIndex=$groupIndex trackIndex=$trackIndex")
         }
         player.trackSelectionParameters = params.build()
     }
