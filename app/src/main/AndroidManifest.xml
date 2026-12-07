@@ -56,6 +56,15 @@
                 android:resource="@xml/file_provider_paths" />
         </provider>
 
+        <!-- WorkManager's SystemForegroundService runs DownloadWorker with
+             setForeground(ForegroundInfo(..., FOREGROUND_SERVICE_TYPE_DATA_SYNC)).
+             Lint (SpecifyForegroundServiceType) requires the service to be declared
+             with the matching foregroundServiceType on API 34+. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
