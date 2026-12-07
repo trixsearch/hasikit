@@ -55,24 +55,53 @@ class TelegramSourceConfig @Inject constructor(
     val apiHash: String = BuildConfig.TELEGRAM_API_HASH
 
     /**
-     * Official sources bundled in the app.
-     * Users cannot delete these.
-     * Add more channels/groups here as the platform grows.
-     * Identifier
+     * Official sources bundled in the app — the single constants file for seed channels.
+     * Users cannot delete these. This is the existing initialization path used by
+     * HomeViewModel.loadAllSources()/autoRefresh, so seeding is idempotent by
+     * construction (a static list — no duplicates on restart).
+     *
+     * Seed channels (verified):
+     *  - -1001420355232 — "Test hasikit channel which is for testing purpose" (@testhasikit)
+     *  - -1004421643973 — fallback title derived from the chat id; no username invented
      */
-    val officialSources: List<TelegramSource> = listOf(
-        TelegramSource(
-            identifier = "@testhasikit",
-            displayName = "TestHasikit",
-            isOfficial = true
-        ),
-        TelegramSource(
-            identifier = "-1001420355232",
-            displayName = "Hasikit",
-            isOfficial = true,
-            inviteLink = "https://t.me/+KxXHaRdAledkYjM9"
+    val officialSources: List<TelegramSource> = buildList {
+        add(
+            TelegramSource(
+                identifier = "@testhasikit",
+                displayName = "Test hasikit channel which is for testing purpose",
+                isOfficial = true
+            )
         )
-    )
+        add(
+            TelegramSource(
+                identifier = "-1001420355232",
+                displayName = "Test hasikit channel which is for testing purpose",
+                isOfficial = true,
+                inviteLink = "https://t.me/+KxXHaRdAledkYjM9"
+            )
+        )
+        add(
+            TelegramSource(
+                identifier = "-1004421643973",
+                // Fallback title derived from the chat id — username is NOT known, so
+                // none is invented. The real title resolves at runtime from TDLib chat data.
+                displayName = "Channel -1004421643973",
+                isOfficial = true
+            )
+        )
+        // CI/env-configured source channel (TELEGRAM_SOURCE_CHANNEL from local.properties /
+        // GitHub environment secrets). Blank by default — nothing is added when unset.
+        if (BuildConfig.TELEGRAM_SOURCE_CHANNEL.isNotBlank()) {
+            val raw = BuildConfig.TELEGRAM_SOURCE_CHANNEL.trim()
+            add(
+                TelegramSource(
+                    identifier = raw,
+                    displayName = raw,
+                    isOfficial = true
+                )
+            )
+        }
+    }
 
     /** User-added sources stored in DataStore (serialised as comma-separated "identifier|name" pairs) */
     val userSourcesFlow: Flow<List<TelegramSource>> = context.sourcesDataStore.data

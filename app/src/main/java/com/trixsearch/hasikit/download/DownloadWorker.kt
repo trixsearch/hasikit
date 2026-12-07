@@ -1,7 +1,12 @@
 package com.trixsearch.hasikit.download
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -10,13 +15,18 @@ import androidx.work.workDataOf
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.DownloadTask
 import com.trixsearch.hasikit.domain.repository.VideoRepository
+import com.trixsearch.hasikit.telegram.service.TdlibPriorities
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.telegram.service.TelegramFloodWaitException
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
-import java.io.File
 import kotlin.coroutines.resume
 
 private const val TAG = "DownloadWorker"
@@ -32,8 +42,14 @@ const val KEY_PROGRESS = "progress"
 const val KEY_LOCAL_PATH = "localPath"
 const val KEY_ERROR = "error"
 
-// Stall detection — mark FAILED after this many consecutive inactive polls
+// Stall detection — mark FAILED after this many consecutive silent periods (W8 fix:
+// the old code never counted stalls in the file==null branch → infinite loop)
 private const val STALL_THRESHOLD = 5
+// W8 fix: Result.retry() was never called — the configured exponential backoff was dead
+// config. Now transient failures retry up to this many attempts.
+private const val MAX_RETRY_ATTEMPTS = 3
+private const val DOWNLOAD_CHANNEL_ID = "hasikit_downloads"
+private const val DOWNLOAD_NOTIFICATION_ID = 1001
 
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
@@ -43,42 +59,96 @@ class DownloadWorker @AssistedInject constructor(
     private val telegramClientService: TelegramClientService
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result {
-        val videoId = inputData.getString(KEY_VIDEO_ID) ?: return Result.failure()
-        val fileIdStr = inputData.getString(KEY_TELEGRAM_FILE_ID) ?: return Result.failure()
-        val title = inputData.getString(KEY_VIDEO_TITLE) ?: videoId
-        val destDir = inputData.getString(KEY_DEST_DIR)
-        val fileId = fileIdStr.toLongOrNull()?.toInt() ?: return Result.failure()
+    private val videoId: String get() = inputData.getString(KEY_VIDEO_ID) ?: ""
+    private val fileId: Int get() = inputData.getString(KEY_TELEGRAM_FILE_ID)
+        ?.toLongOrNull()?.toInt() ?: 0
+    private val title: String get() = inputData.getString(KEY_VIDEO_TITLE) ?: videoId
+    private val destDir: String? get() = inputData.getString(KEY_DEST_DIR)
 
-        Log.d(TAG, "doWork START videoId=$videoId fileId=$fileId")
+    override suspend fun doWork(): Result {
+        if (videoId.isBlank() || fileId == 0) return Result.failure()
+        Log.d(TAG, "doWork START videoId=$videoId fileId=$fileId attempt=$runAttemptCount")
 
         // Mark as DOWNLOADING in DB so UI reflects state immediately
         repository.saveDownload(
             DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = 0f)
         )
 
-        // Tell TDLib to start downloading with high priority
-        val startResult = startTdlibDownload(fileId)
-        if (startResult == null) {
-            Log.e(TAG, "doWork TDLib DownloadFile failed videoId=$videoId")
-            repository.saveDownload(
-                DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = 0f)
-            )
-            return Result.failure(workDataOf(KEY_ERROR to "TDLib DownloadFile failed"))
+        // P1 Downloads UX: run as a foreground service while active so the download
+        // survives Doze and shows live progress in the notification shade.
+        try {
+            setForeground(createForegroundInfo(title, 0))
+        } catch (e: Exception) {
+            // Foreground not permitted (e.g. notification permission denied) — the
+            // download continues as a normal WorkManager job.
+            Log.w(TAG, "setForeground unavailable — downloading in background: ${e.message}")
         }
 
-        // Poll TDLib until download completes, fails, or is cancelled
+        // Tell TDLib to start downloading — W2 fix: ACTIVE_DOWNLOAD priority (28),
+        // NOT 1 (the lowest). Playback windows (32) still preempt bulk downloads.
+        try {
+            val started = startTdlibDownload(fileId)
+            if (started == null) {
+                Log.e(TAG, "doWork TDLib DownloadFile failed videoId=$videoId")
+                return fail("TDLib DownloadFile failed")
+            }
+        } catch (e: TelegramFloodWaitException) {
+            // W6: FLOOD_WAIT — honour retry-after via the existing backoff instead of failing
+            Log.w(TAG, "doWork FLOOD_WAIT retryAfter=${e.retryAfterSeconds}s videoId=$videoId")
+            if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                delay(e.retryAfterSeconds * 1000L.coerceAtMost(60_000L))
+                return Result.retry()
+            }
+            return fail("FLOOD_WAIT: retry after ${e.retryAfterSeconds}s")
+        }
+
+        // W3 fix: event-driven progress. TDLib pushes UpdateFile events; the old code
+        // polled GetFile every second and wrote Room on every poll. Now progress waits
+        // on the event flow and Room writes are throttled to ~2/s at most.
+        return coroutineScopeWithEvents()
+    }
+
+    /**
+     * State machine: waits on UpdateFile events (with 2 s watchdog timeouts so stalls
+     * are still detected), throttles DB writes, and reconciles completion.
+     * The event collector is a child of doWork's scope — cancelled automatically
+     * when the worker returns.
+     */
+    private suspend fun coroutineScopeWithEvents(): Result = kotlinx.coroutines.coroutineScope {
+        val events = Channel<TdApi.File>(Channel.CONFLATED)
+        launch {
+            telegramClientService.fileUpdates
+                .filter { it.id == fileId }
+                .collect { events.trySend(it) }
+        }
+        try {
+            downloadLoop(events)
+        } finally {
+            events.cancel()
+        }
+    }
+
+    private suspend fun downloadLoop(events: Channel<TdApi.File>): Result {
         var stallCount = 0
+        var lastDbWrite = 0L
         while (true) {
-            // Check if worker was cancelled (user paused or deleted)
             if (isStopped) {
-                Log.d(TAG, "doWork STOPPED videoId=$videoId")
+                Log.d(TAG, "downloadLoop STOPPED videoId=$videoId")
                 return Result.failure(workDataOf(KEY_ERROR to "cancelled"))
             }
 
-            val file = getFileInfo(fileId)
+            // Current truth — from the service's event-fed cache, or a fresh GetFile
+            val file = telegramClientService.getFileState(fileId) ?: telegramClientService.getFile(fileId)
             if (file == null) {
-                delay(2000)
+                // W8 fix: this branch used to `delay(2000); continue` forever without
+                // counting a stall — a persistent TdApi.Error made the worker loop
+                // infinitely. Now it counts toward the stall threshold.
+                stallCount++
+                Log.w(TAG, "downloadLoop no file state videoId=$videoId stall=$stallCount")
+                if (stallCount >= STALL_THRESHOLD) {
+                    return retryOrFail("file state unavailable")
+                }
+                withTimeoutOrNull(2_000L) { events.receive() }
                 continue
             }
 
@@ -89,7 +159,16 @@ class DownloadWorker @AssistedInject constructor(
                 local.isDownloadingCompleted -> {
                     // Copy file to permanent destination
                     val destPath = copyToDestination(local.path, title, videoId, destDir)
-                    Log.d(TAG, "doWork COMPLETE videoId=$videoId path=$destPath")
+                    Log.d(TAG, "downloadLoop COMPLETE videoId=$videoId path=$destPath")
+
+                    // W8 fix: stop 2x disk usage — delete the TDLib cache copy now that the
+                    // file lives at its destination (unless the "destination" IS the cache
+                    // file, i.e. the copy fell back to the source itself).
+                    if (destPath != local.path) {
+                        telegramClientService.send(TdApi.DeleteFile(fileId)) { result ->
+                            Log.d(TAG, "downloadLoop DeleteFile result=$result")
+                        }
+                    }
 
                     repository.saveDownload(
                         DownloadTask(
@@ -112,40 +191,104 @@ class DownloadWorker @AssistedInject constructor(
                     stallCount = 0
                     // Report progress to WorkManager so UI can observe it
                     setProgress(workDataOf(KEY_PROGRESS to progress))
-                    // Update DB progress so HomeScreen download bar reflects current state
-                    repository.saveDownload(
-                        DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = progress)
-                    )
-                    delay(1000)
+                    // Throttled Room write (~every 500 ms) instead of once per poll tick
+                    val now = System.currentTimeMillis()
+                    if (now - lastDbWrite >= 500L) {
+                        lastDbWrite = now
+                        repository.saveDownload(
+                            DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = progress)
+                        )
+                        // Notification progress refresh (~2 Hz → throttled to 1 Hz here)
+                        updateForegroundNotification(progress)
+                    }
+                    // Wait for the next UpdateFile event, or tick at ~1 s for staleness checks
+                    withTimeoutOrNull(1_000L) { events.receive() }
                 }
 
                 else -> {
                     stallCount++
                     if (stallCount >= STALL_THRESHOLD) {
-                        Log.w(TAG, "doWork STALLED videoId=$videoId after $stallCount polls")
-                        repository.saveDownload(
-                            DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = progress)
-                        )
-                        return Result.failure(workDataOf(KEY_ERROR to "stalled"))
+                        Log.w(TAG, "downloadLoop STALLED videoId=$videoId after $stallCount silent periods")
+                        return retryOrFail("stalled")
                     }
-                    delay(2000)
+                    withTimeoutOrNull(2_000L) { events.receive() }
                 }
             }
         }
     }
 
+    /**
+     * W8 fix: transient failures use Result.retry() (activating the exponential backoff
+     * configured at enqueue time); only the last allowed attempt is terminal.
+     */
+    private suspend fun retryOrFail(reason: String): Result {
+        return if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
+            Log.w(TAG, "retryOrFail reason=$reason videoId=$videoId attempt=$runAttemptCount → RETRY")
+            Result.retry()
+        } else {
+            fail(reason)
+        }
+    }
+
+    private suspend fun fail(reason: String): Result {
+        Log.e(TAG, "fail reason=$reason videoId=$videoId")
+        repository.saveDownload(
+            DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = 0f)
+        )
+        return Result.failure(workDataOf(KEY_ERROR to reason))
+    }
+
+    // ── Foreground notification (P1 Downloads UX) ─────────────────────────────
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(DOWNLOAD_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        DOWNLOAD_CHANNEL_ID,
+                        "Downloads",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
+        }
+    }
+
+    private fun createForegroundInfo(title: String, progressPct: Int): androidx.work.ForegroundInfo {
+        ensureChannel()
+        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+            .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
+            .setContentTitle("Downloading $title")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setProgress(100, progressPct, progressPct == 0)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            androidx.work.ForegroundInfo(
+                DOWNLOAD_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            androidx.work.ForegroundInfo(DOWNLOAD_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private suspend fun updateForegroundNotification(progress: Float) {
+        val pct = (progress * 100).toInt()
+        try {
+            setForeground(createForegroundInfo(title, pct))
+        } catch (e: Exception) {
+            Log.w(TAG, "foreground notification refresh failed: ${e.message}")
+        }
+    }
+
     private suspend fun startTdlibDownload(fileId: Int): TdApi.File? =
         suspendCancellableCoroutine { cont ->
-            telegramClientService.send(TdApi.DownloadFile(fileId, 1, 0, 0, false)) { result ->
-                cont.resume(if (result is TdApi.File) result else null)
-            }
-            cont.invokeOnCancellation {}
-        }
-
-    private suspend fun getFileInfo(fileId: Int): TdApi.File? =
-        suspendCancellableCoroutine { cont ->
-            telegramClientService.send(TdApi.GetFile(fileId)) { result ->
-                cont.resume(if (result is TdApi.File) result else null)
+            // W2 fix: priority 1 was the LOWEST TDLib priority — active user downloads
+            // now use ACTIVE_DOWNLOAD (28) so they outrank thumbnails (5).
+            telegramClientService.send(TdApi.DownloadFile(fileId, TdlibPriorities.ACTIVE_DOWNLOAD, 0, 0, false)) { result ->
+                cont.resume(result as? TdApi.File)
             }
             cont.invokeOnCancellation {}
         }

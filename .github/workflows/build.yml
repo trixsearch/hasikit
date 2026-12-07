@@ -1,0 +1,73 @@
+# CI — builds the app with the TDLib credentials injected from the
+# LOCAL_PROPERTIES environment secrets (TELEGRAM_API_ID, TELEGRAM_API_HASH,
+# TELEGRAM_SOURCE_CHANNEL), exactly like a developer machine's local.properties.
+name: Build & Test
+
+on:
+  push:
+    branches: ['*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # The secrets live in the repository environment "LOCAL_PROPERTIES"
+    environment: LOCAL_PROPERTIES
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Write local.properties from environment secrets
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SOURCE_CHANNEL: ${{ secrets.TELEGRAM_SOURCE_CHANNEL }}
+        run: |
+          cat > local.properties <<PROPS
+          sdk.dir=${ANDROID_HOME}
+          TELEGRAM_API_ID=${TELEGRAM_API_ID}
+          TELEGRAM_API_HASH=${TELEGRAM_API_HASH}
+          TELEGRAM_SOURCE_CHANNEL=${TELEGRAM_SOURCE_CHANNEL}
+          PROPS
+          # Guard against empty/misconfigured secrets — fail fast with a readable error
+          if [ -z "$TELEGRAM_API_ID" ] || [ -z "$TELEGRAM_API_HASH" ]; then
+            echo "::error::TELEGRAM_API_ID / TELEGRAM_API_HASH secrets are empty in the LOCAL_PROPERTIES environment"
+            exit 1
+          fi
+          echo "local.properties written (api_id set: $([ -n "$TELEGRAM_API_ID" ] && echo yes || echo no))"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hasikit-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest
+          retention-days: 7

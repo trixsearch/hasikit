@@ -12,6 +12,8 @@ import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
@@ -28,8 +30,37 @@ class VideoRepositoryImpl @Inject constructor(
     override suspend fun getVideoById(id: String): Video? =
         videoDao.getVideoById(id)?.toDomain()
 
-    override suspend fun insertVideo(video: Video) =
-        videoDao.insertVideo(video.toEntity())
+    // Merge-preserve upsert: a REPLACE that would wipe DB-only facts (download state,
+    // indexed fileName/caption/uploadDate) keeps them instead — prevents feed refreshes
+    // and favorites from destroying indexed/downloaded metadata.
+    override suspend fun insertVideo(video: Video) {
+        val existing = videoDao.getVideoById(video.id)
+        videoDao.insertVideo(mergeWithExisting(video.toEntity(), existing))
+    }
+
+    // W5: batch feed indexing — upserts a page of feed items into videos (the FTS
+    // table follows via Room's sync triggers). Runs off the UI thread.
+    override suspend fun indexFeedVideos(videos: List<Video>) {
+        if (videos.isEmpty()) return
+        val merged = videos.map { v ->
+            mergeWithExisting(v.toEntity(), videoDao.getVideoById(v.id))
+        }
+        videoDao.insertVideos(merged)
+    }
+
+    private fun mergeWithExisting(newRow: VideoEntity, existing: VideoEntity?): VideoEntity {
+        if (existing == null) return newRow
+        return newRow.copy(
+            localPath = newRow.localPath ?: existing.localPath,
+            isDownloaded = newRow.isDownloaded || existing.isDownloaded,
+            downloadProgress = maxOf(newRow.downloadProgress, existing.downloadProgress),
+            fileName = if (newRow.fileName.isBlank()) existing.fileName else newRow.fileName,
+            caption = if (newRow.caption.isBlank()) existing.caption else newRow.caption,
+            uploadDate = if (newRow.uploadDate != 0) newRow.uploadDate else existing.uploadDate,
+            thumbnail = newRow.thumbnail ?: existing.thumbnail,
+            videoUrl = if (newRow.videoUrl.isNotBlank()) newRow.videoUrl else existing.videoUrl
+        )
+    }
 
     override suspend fun updateVideo(video: Video) =
         videoDao.updateVideo(video.toEntity())
@@ -37,9 +68,25 @@ class VideoRepositoryImpl @Inject constructor(
     override suspend fun deleteVideo(video: Video) =
         videoDao.deleteVideo(video.toEntity())
 
-    // Stage 1 local search — SQL LIKE on title and sourceLabel
+    // Stage 1 local search — SQL LIKE on title and sourceLabel (FTS fallback)
     override fun searchVideos(query: String): Flow<List<Video>> =
         videoDao.searchVideos(query).map { it.map { e -> e.toDomain() } }
+
+    // W5: FTS4-backed Stage-1 search. Raw user text is sanitized to alphanumeric
+    // prefix tokens (`pushpa 1080p` → `pushpa* 1080p*`) so MATCH is both typo-safe
+    // (no FTS query syntax errors) and prefix-matching like users expect.
+    override fun searchVideosFts(rawQuery: String): Flow<List<Video>> {
+        val matchQuery = buildFtsMatchQuery(rawQuery)
+        if (matchQuery.isBlank()) return flowOf(emptyList())
+        return videoDao.searchVideosFts(matchQuery).map { it.map { e -> e.toDomain() } }
+    }
+
+    private fun buildFtsMatchQuery(rawQuery: String): String =
+        rawQuery.split(Regex("[^a-zA-Z0-9]+"))
+            .filter { it.isNotBlank() && it.length > 1 }
+            .map { "$it*" }
+            .take(8)
+            .joinToString(" ")
 
     // Search within downloaded videos only (Library Downloads tab)
     override fun searchDownloadedVideos(query: String): Flow<List<Video>> =
@@ -64,6 +111,12 @@ class VideoRepositoryImpl @Inject constructor(
     // Continue Watching — SQL JOIN with watch_progress, ordered by most recently watched
     override fun getVideosWithProgress(): Flow<List<Video>> =
         videoDao.getVideosWithProgress().map { it.map { e -> e.toDomain() } }
+
+    // P2: single JOIN — video + progress pairs, capped in SQL
+    override fun getContinueWatching(limit: Int): Flow<List<Pair<Video, WatchProgress>>> =
+        videoDao.getContinueWatching(limit).map { rows ->
+            rows.map { row -> row.video.toDomain() to row.progress.toDomain() }
+        }
 
     // Storage stats — SQL aggregates
     override suspend fun countDownloadedVideos(): Int =
@@ -91,6 +144,10 @@ class VideoRepositoryImpl @Inject constructor(
 
     override fun getAllDownloads(): Flow<List<DownloadTask>> =
         videoDao.getAllDownloads().map { it.map { e -> e.toDomain() } }
+
+    // One-shot snapshot for startup reconciliation (W8)
+    override suspend fun getAllDownloadsOnce(): List<DownloadTask> =
+        videoDao.getAllDownloads().first().map { it.toDomain() }
 
     // Active downloads only (DOWNLOADING, QUEUED, PAUSED) — SQL filter, not Kotlin filter
     override fun getActiveDownloads(): Flow<List<DownloadTask>> =

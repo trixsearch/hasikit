@@ -9,15 +9,41 @@ import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
 import com.trixsearch.hasikit.telegram.domain.model.AuthResult
 import com.trixsearch.hasikit.telegram.domain.model.TelegramUser
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val TAG = "TelegramClientService"
+
+// TDLib download priorities (docs: 1–32, higher = downloaded earlier).
+// W2 fix — previous code inverted these (playback at 1 while thumbnails ran at 32).
+object TdlibPriorities {
+    /** Active playback window / foreground download — must preempt everything. */
+    const val PLAYBACK = 32
+    /** Background user-initiated download. */
+    const val ACTIVE_DOWNLOAD = 28
+    /** Thumbnails / profile photos — decorative, must never preempt playback. */
+    const val THUMBNAIL = 5
+}
+
+/**
+ * Typed FLOOD_WAIT / Too Many Requests error — W6 fix.
+ * TDLib surfaces 429 with "Too Many Requests: retry after N".
+ */
+class TelegramFloodWaitException(val retryAfterSeconds: Int) :
+    Exception("FLOOD_WAIT: retry after $retryAfterSeconds seconds")
 
 @Singleton
 class TelegramClientService @Inject constructor(
@@ -33,6 +59,62 @@ class TelegramClientService @Inject constructor(
 
     private val tdlibDbDir: String
         get() = File(context.filesDir, "tdlib").absolutePath
+
+    // ── UpdateFile event pipeline (W3 fix) ────────────────────────────────────
+    // TDLib pushes download progress as TdApi.UpdateFile events. Previously these
+    // fell into `else -> Unit` and were dropped; everything polled GetFile at 1 Hz.
+    // ExtraBufferCapacity so the TDLib thread never blocks on a slow collector.
+    private val _fileUpdates = MutableSharedFlow<TdApi.File>(
+        replay = 64, extraBufferCapacity = 256
+    )
+
+    /** Live download progress for every file TDLib is touching, event-driven. */
+    val fileUpdates: SharedFlow<TdApi.File> = _fileUpdates.asSharedFlow()
+
+    // Current truth per file — kept fresh by UpdateFile events (W3).
+    private val fileStates = ConcurrentHashMap<Int, TdApi.File>()
+
+    // No-replay change signal per fileId — collectors only see future events,
+    // so waiters can block until the next real change without replay-looping.
+    private val _fileChanges = MutableSharedFlow<Int>(extraBufferCapacity = 256)
+    val fileChanges: SharedFlow<Int> = _fileChanges.asSharedFlow()
+
+    /** Latest known state of a TDLib file, or null if never seen. */
+    fun getFileState(fileId: Int): TdApi.File? = fileStates[fileId]
+
+    /** Synchronous GetFile — refreshes the cached state and returns it. */
+    suspend fun getFile(fileId: Int): TdApi.File? {
+        val result = suspendCancellableCoroutine<TdApi.Object?> { cont ->
+            send(TdApi.GetFile(fileId)) { r -> cont.resume(r) }
+            cont.invokeOnCancellation {}
+        }
+        val f = result as? TdApi.File
+        if (f != null) fileStates[fileId] = f
+        return f
+    }
+
+    /**
+     * Blocks (suspending) until the predicate holds for the latest state of [fileId],
+     * or the timeout expires. Returns the satisfying state or null on timeout.
+     * Used by TdlibStreamDataSource to await byte availability.
+     */
+    suspend fun awaitFileState(
+        fileId: Int,
+        timeoutMs: Long,
+        predicate: (TdApi.File) -> Boolean
+    ): TdApi.File? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            fileStates[fileId]?.let { f -> if (predicate(f)) return f }
+            val waited = withTimeoutOrNull(1_000L) {
+                _fileChanges.first { it == fileId }
+            }
+            // On 1 s of silence, refresh the state via GetFile — covers the case where
+            // the subscription raced between the map check and the flow collection.
+            if (waited == null) getFile(fileId)?.let { f -> if (predicate(f)) return f }
+        }
+        return fileStates[fileId]?.takeIf(predicate)
+    }
 
     // ── Init ──────────────────────────────────────────────────────────────────
 
@@ -87,6 +169,14 @@ class TelegramClientService @Inject constructor(
                     Log.i(TAG, "TDLIB_VERSION=${(update.value as TdApi.OptionValueString).value}")
                 }
             }
+            is TdApi.UpdateFile -> {
+                // W3: route download progress into the flow instead of dropping it.
+                val f = update.file
+                fileStates[f.id] = f
+                _fileUpdates.tryEmit(f)
+                _fileChanges.tryEmit(f.id)
+            }
+            else -> Unit
         }
     }
 
@@ -290,6 +380,31 @@ class TelegramClientService @Inject constructor(
     }
 
     /**
+     * Send a TDLib request and suspend for its result, mapping 429 FLOOD_WAIT into
+     * [TelegramFloodWaitException] (W6) so callers can back off deterministically.
+     * Awaits are best-effort; TDLib always answers, so no separate timeout is needed here —
+     * callers that need a wall-clock bound wrap this in withTimeout.
+     */
+    suspend fun sendSuspend(query: TdApi.Function<*>): TdApi.Object = suspendCancellableCoroutine { cont ->
+        send(query) { result ->
+            if (result is TdApi.Error && result.code == 429) {
+                val retryAfter = parseRetryAfterSeconds(result.message)
+                Log.w(TAG, "FLOOD_WAIT code=429 retryAfter=${retryAfter}s msg=${result.message}")
+                cont.resumeWithException(TelegramFloodWaitException(retryAfter))
+                return@send
+            }
+            cont.resume(result)
+        }
+        cont.invokeOnCancellation {}
+    }
+
+    /** Parses "Too Many Requests: retry after N" — W6. */
+    private fun parseRetryAfterSeconds(message: String): Int {
+        val match = Regex("retry after (\\d+)", RegexOption.IGNORE_CASE).find(message)
+        return match?.groupValues?.get(1)?.toIntOrNull() ?: 30
+    }
+
+    /**
      * Downloads the current user's profile photo small thumbnail.
      * TDLib caches the file locally — subsequent calls return the same path without re-downloading.
      */
@@ -306,8 +421,8 @@ class TelegramClientService @Inject constructor(
                     cont.resume(fileResult.local.path)
                     return@send
                 }
-                // Download with low priority (32 = lowest) to not block media loading
-                client?.send(TdApi.DownloadFile(smallFileId, 32, 0, 0, true)) { dlResult ->
+                // W2 fix: thumbnails must NOT preempt media playback — use THUMBNAIL (low) priority.
+                client?.send(TdApi.DownloadFile(smallFileId, TdlibPriorities.THUMBNAIL, 0, 0, true)) { dlResult ->
                     cont.resume(if (dlResult is TdApi.File && dlResult.local.path.isNotBlank()) dlResult.local.path else null)
                 }
             }

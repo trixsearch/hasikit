@@ -14,16 +14,22 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.telegram.streaming.TdlibStreamDataSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -42,7 +48,9 @@ data class TrackInfo(val groupIndex: Int, val trackIndex: Int, val label: String
 
 @Singleton
 class HasikitPlayer @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    // TDLib streaming — provides the offset-download DataSource (W1/W7 fix)
+    private val telegramClientService: TelegramClientService
 ) {
     private var exoPlayer: ExoPlayer? = null
     // MediaSession — exposes playback to lock screen, notification, Bluetooth, Android Auto
@@ -79,6 +87,98 @@ class HasikitPlayer @Inject constructor(
     private val _subtitleTracks = MutableStateFlow<List<TrackInfo>>(emptyList())
     val subtitleTracks: StateFlow<List<TrackInfo>> = _subtitleTracks
 
+    // ── P2 Player extras (VLC-grade): sleep timer + A-B repeat ────────────────────
+
+    data class SleepTimerState(val minutesLeft: Int, val totalMinutes: Int) {
+        override fun toString(): String =
+            if (minutesLeft > 0) "${minutesLeft} min" else "paused"
+    }
+
+    private val _sleepTimer = MutableStateFlow<SleepTimerState?>(null)
+    val sleepTimer: StateFlow<SleepTimerState?> = _sleepTimer
+
+    private var sleepTimerJob: Job? = null
+
+    /** P2: sleep timer — pauses playback after [minutes] (1-minute resolution). 0 = off. */
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes <= 0) {
+            _sleepTimer.value = null
+            Log.d(TAG, "[SLEEP_TIMER] off")
+            return
+        }
+        Log.d(TAG, "[SLEEP_TIMER] set to $minutes min")
+        _sleepTimer.value = SleepTimerState(minutes, minutes)
+        sleepTimerJob = playerScope.launch {
+            var left = minutes
+            while (left > 0 && isActive) {
+                kotlinx.coroutines.delay(60_000L)
+                left--
+                _sleepTimer.value = SleepTimerState(left, minutes)
+            }
+            Log.d(TAG, "[SLEEP_TIMER] fired — pausing")
+            _sleepTimer.value = null
+            exoPlayer?.pause()
+        }
+    }
+
+    fun cancelSleepTimer() = setSleepTimer(0)
+
+    /** P2: A-B repeat — loop playback between two positions. */
+    private var repeatPointA: Long? = null
+    private var repeatPointB: Long? = null
+    private var abRepeatJob: Job? = null
+
+    fun setRepeatA(): String? {
+        repeatPointA = exoPlayer?.currentPosition ?: return null
+        repeatPointB = null
+        stopAbLoop()
+        Log.d(TAG, "[AB_REPEAT] A=${repeatPointA}ms")
+        return "A set"
+    }
+
+    fun setRepeatB(): String? {
+        val a = repeatPointA ?: return null
+        val b = exoPlayer?.currentPosition ?: return null
+        if (b <= a) return null
+        repeatPointB = b
+        Log.d(TAG, "[AB_REPEAT] B=$b ms — looping A→B")
+        startAbLoop()
+        return "A-B loop on"
+    }
+
+    fun clearAbRepeat() {
+        repeatPointA = null
+        repeatPointB = null
+        stopAbLoop()
+        Log.d(TAG, "[AB_REPEAT] cleared")
+    }
+
+    val abRepeatActive: Boolean get() = repeatPointB != null
+
+    private fun startAbLoop() {
+        stopAbLoop()
+        abRepeatJob = playerScope.launch {
+            val a = repeatPointA ?: return@launch
+            val b = repeatPointB ?: return@launch
+            while (isActive) {
+                kotlinx.coroutines.delay(300L)
+                val pos = exoPlayer?.currentPosition ?: continue
+                if (pos >= b || pos < a) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        exoPlayer?.seekTo(a)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopAbLoop() {
+        abRepeatJob?.cancel()
+        abRepeatJob = null
+    }
+
     data class PlaybackError(
         val message: String,
         val httpStatusCode: Int? = null,
@@ -99,7 +199,11 @@ class HasikitPlayer @Inject constructor(
             .setUserAgent(USER_AGENT)
             .setDefaultRequestProperties(mapOf("Accept" to "video/*, */*", "Accept-Encoding" to "identity"))
 
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+        // W1/W7 fix: TdlibStreamDataSource serves tdlib-stream:// URIs from TDLib offset
+        // downloads (seekable streaming incl. documents). DefaultDataSource keeps handling
+        // file://, http(s):// itself and delegates unknown schemes to our factory.
+        val tdlibStreamFactory = DataSource.Factory { TdlibStreamDataSource(telegramClientService) }
+        val dataSourceFactory = DefaultDataSource.Factory(context, tdlibStreamFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
 
         exoPlayer = ExoPlayer.Builder(context)
@@ -135,13 +239,20 @@ class HasikitPlayer @Inject constructor(
                         val subs = mutableListOf<TrackInfo>()
                         tracks.groups.forEachIndexed { gi, group ->
                             val type = group.type
-                            val format = if (group.length > 0) group.getTrackFormat(0) else null
                             val selected = (0 until group.length).any { group.isTrackSelected(it) }
-                            val label = format?.label ?: format?.language ?: "Track ${gi + 1}"
-                            Log.d(TAG, "[TRACKS] group[$gi] type=$type selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
-                            when (type) {
-                                C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, 0, label, selected))
-                                C.TRACK_TYPE_TEXT -> subs.add(TrackInfo(gi, 0, label, selected))
+                            // P2 fix: enumerate EVERY track in the group (the old code
+                            // only ever exposed track 0 — TrackInfo(groupIndex, 0)).
+                            for (ti in 0 until group.length) {
+                                val format = group.getTrackFormat(ti)
+                                val label = format?.label ?: format?.language ?: "Track ${gi + 1}.${ti + 1}"
+                                Log.d(TAG, "[TRACKS] group[$gi] type=$type track[$ti] selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
+                                when (type) {
+                                    C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
+                                    C.TRACK_TYPE_TEXT -> subs.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
+                                }
+                            }
+                            if (selected && group.length == 0) {
+                                Log.d(TAG, "[TRACKS] group[$gi] type=$type selected=$selected (empty)")
                             }
                         }
                         _audioTracks.value = audio
@@ -223,17 +334,23 @@ class HasikitPlayer @Inject constructor(
         return parts.joinToString(" | ")
     }
 
-    private fun mimeTypeForUrl(url: String): String? = when {
-        url.endsWith(".mp4", ignoreCase = true) || url.endsWith(".m4v", ignoreCase = true) -> MimeTypes.VIDEO_MP4
-        url.endsWith(".webm", ignoreCase = true) -> MimeTypes.VIDEO_WEBM
-        url.endsWith(".mkv", ignoreCase = true) -> MimeTypes.VIDEO_MATROSKA
-        // MOV and QT use MP4 container parser in ExoPlayer
-        url.endsWith(".mov", ignoreCase = true) || url.endsWith(".qt", ignoreCase = true) -> MimeTypes.VIDEO_MP4
-        // 3GP is natively supported by ExoPlayer via MP4 parser
-        url.endsWith(".3gp", ignoreCase = true) || url.endsWith(".3g2", ignoreCase = true) -> "video/3gpp"
-        // AVI, FLV, WMV, MTS, SVI — not natively supported by ExoPlayer/Media3
-        // Returning null lets ExoPlayer attempt auto-detection; may result in playback error
-        else -> null
+    private fun mimeTypeForUrl(url: String): String? {
+        // tdlib-stream URIs carry the extension as ?ext= — e.g. tdlib-stream://123?ext=mkv
+        val ext = url.substringAfterLast("ext=", "")
+            .substringBefore("&").substringBefore("#").lowercase()
+        val effective = if (ext.isNotBlank()) "." + ext else url
+        return when {
+            effective.endsWith(".mp4", ignoreCase = true) || effective.endsWith(".m4v", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+            effective.endsWith(".webm", ignoreCase = true) -> MimeTypes.VIDEO_WEBM
+            effective.endsWith(".mkv", ignoreCase = true) -> MimeTypes.VIDEO_MATROSKA
+            // MOV and QT use MP4 container parser in ExoPlayer
+            effective.endsWith(".mov", ignoreCase = true) || effective.endsWith(".qt", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+            // 3GP is natively supported by ExoPlayer via MP4 parser
+            effective.endsWith(".3gp", ignoreCase = true) || effective.endsWith(".3g2", ignoreCase = true) -> "video/3gpp"
+            // AVI, FLV, WMV, MTS, SVI — not natively supported by ExoPlayer/Media3
+            // Returning null lets ExoPlayer attempt auto-detection; may result in playback error
+            else -> null
+        }
     }
 
     fun playVideo(url: String, startPosition: Long = 0L, videoId: String = "", title: String = "", thumbnailPath: String? = null) {
@@ -329,6 +446,8 @@ class HasikitPlayer @Inject constructor(
     // Stops playback and resets media without destroying the ExoPlayer instance
     fun stop() {
         Log.d(TAG, "[STOP] pos=${exoPlayer?.currentPosition}ms")
+        cancelSleepTimer()
+        clearAbRepeat()
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
         _isPlaying.value = false
@@ -389,7 +508,7 @@ class HasikitPlayer @Inject constructor(
         Log.d(TAG, "[REPEAT] mode=$next")
     }
 
-    fun selectAudioTrack(groupIndex: Int) {
+    fun selectAudioTrack(groupIndex: Int, trackIndex: Int = 0) {
         val player = exoPlayer ?: return
         // Bug fix #3: restore volume when user selects a real audio track after muting
         unmuteIfMuted()
@@ -398,13 +517,18 @@ class HasikitPlayer @Inject constructor(
         val tracks = player.currentTracks
         if (groupIndex < tracks.groups.size) {
             val group = tracks.groups[groupIndex]
-            params.addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, 0))
+            // P2 fix: select the actual track in the group (was always index 0)
+            params.addOverride(
+                androidx.media3.common.TrackSelectionOverride(
+                    group.mediaTrackGroup, trackIndex.coerceIn(0, group.length - 1)
+                )
+            )
         }
         player.trackSelectionParameters = params.build()
-        Log.d(TAG, "[AUDIO_TRACK] selected groupIndex=$groupIndex")
+        Log.d(TAG, "[AUDIO_TRACK] selected groupIndex=$groupIndex trackIndex=$trackIndex")
     }
 
-    fun selectSubtitleTrack(groupIndex: Int?) {
+    fun selectSubtitleTrack(groupIndex: Int?, trackIndex: Int = 0) {
         val player = exoPlayer ?: return
         val params = player.trackSelectionParameters.buildUpon()
         if (groupIndex == null) {
@@ -415,9 +539,13 @@ class HasikitPlayer @Inject constructor(
             val tracks = player.currentTracks
             if (groupIndex < tracks.groups.size) {
                 val group = tracks.groups[groupIndex]
-                params.addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, 0))
+                params.addOverride(
+                    androidx.media3.common.TrackSelectionOverride(
+                        group.mediaTrackGroup, trackIndex.coerceIn(0, group.length - 1)
+                    )
+                )
             }
-            Log.d(TAG, "[SUBTITLE] selected groupIndex=$groupIndex")
+            Log.d(TAG, "[SUBTITLE] selected groupIndex=$groupIndex trackIndex=$trackIndex")
         }
         player.trackSelectionParameters = params.build()
     }

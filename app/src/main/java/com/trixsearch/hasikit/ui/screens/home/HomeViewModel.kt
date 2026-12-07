@@ -17,16 +17,21 @@ import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramAuthRepository
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
 import com.trixsearch.hasikit.search.SearchEngine
+import java.util.Collections
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 private const val TAG = "HomeViewModel"
@@ -79,34 +84,32 @@ class HomeViewModel @Inject constructor(
 
     val downloadTasks = downloadManager.downloadTasks
 
-    val continueWatching: StateFlow<List<Pair<Video, WatchProgress>>> =
-        repository.getAllWatchProgress()
-            .map { progressList ->
-                progressList.take(5).mapNotNull { progress ->
-                    val video = repository.getVideoById(progress.videoId) ?: return@mapNotNull null
+    // W11 fix: keyed selector — items subscribe to THEIR task only; a progress tick for
+    // one download no longer recomposes every visible card (was a whole-map read per item).
+    fun downloadTaskFlow(videoId: String): Flow<com.trixsearch.hasikit.domain.model.DownloadTask?> =
+        downloadManager.downloadTasks
+            .map { it[videoId] }
+            .distinctUntilChanged()
 
-                    // Continue Watching cleanup: if the video is marked downloaded but the file
-                    // no longer exists on disk, treat it as not downloaded
+    // P2 Continue Watching fix: single JOIN query (getContinueWatching) instead of the
+    // N+1 pattern (getAllWatchProgress + getVideoById per row inside a map). Entries
+    // whose downloaded file vanished from disk are dropped; since W7 made every item
+    // streamable, only truly-dead localPath entries get pruned.
+    val continueWatching: StateFlow<List<Pair<Video, WatchProgress>>> =
+        repository.getContinueWatching(limit = 10)
+            .map { rows ->
+                rows.mapNotNull { (video, progress) ->
                     val fileExists = video.localPath?.let { java.io.File(it).exists() } ?: false
                     val effectivelyDownloaded = video.isDownloaded && fileExists
-
-                    // If video is not streamable AND not effectively downloaded, the entry is dead—
-                    // remove it from Continue Watching to prevent dead entries
-                    if (!video.isStreamable && !effectivelyDownloaded) {
-                        Log.d(TAG, "continueWatching: removing dead entry videoId=${video.id} — not streamable and file missing")
-                        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            repository.deleteWatchProgress(video.id)
-                        }
+                    if (!video.isStreamable && !effectivelyDownloaded && video.localPath != null) {
+                        Log.d(TAG, "continueWatching: pruning dead local entry videoId=${video.id}")
+                        viewModelScope.launch(Dispatchers.IO) { repository.deleteWatchProgress(video.id) }
                         return@mapNotNull null
                     }
-
-                    // If file was deleted but video is streamable, keep the entry (can stream)
-                    // Update the video's isDownloaded flag if file is missing
-                    val correctedVideo = if (video.isDownloaded && !fileExists) {
+                    val corrected = if (video.isDownloaded && !fileExists) {
                         video.copy(isDownloaded = false, localPath = null)
                     } else video
-
-                    correctedVideo to progress
+                    corrected to progress
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -309,6 +312,12 @@ class HomeViewModel @Inject constructor(
                 // hasMore based on rawCount so non-video messages don't prematurely stop pagination
                 val hasMore = rawCount >= PAGE_SIZE
                 Log.d(TAG, "loadPage '${source.displayName}' fetched=${page.size} raw=$rawCount total=${allMedia.size} oldestMsgId=$oldestMessageId hasMore=$hasMore")
+
+                // W5 fix: index every fetched feed page into Room (videos + FTS4) so local
+                // Stage-1 search returns real hits. Previously only explicitly interacted
+                // videos (favorite/watch-later/download) were ever inserted.
+                indexFeedMedia(source.displayName, page)
+
                 SourcePage(
                     source = source,
                     chatId = chatId,
@@ -317,6 +326,33 @@ class HomeViewModel @Inject constructor(
                     hasMore = hasMore
                 )
             }
+    }
+
+    // W5: map TelegramMedia → Video rows and upsert them into the local index (Room + FTS).
+    private suspend fun indexFeedMedia(sourceDisplayName: String, media: List<TelegramMedia>) {
+        if (media.isEmpty()) return
+        try {
+            val rows = media.map { m ->
+                Video(
+                    id = "${m.channelId}_${m.messageId}",
+                    title = m.title.ifBlank { m.fileName },
+                    thumbnail = null, // resolved lazily by fetchThumbnails
+                    videoUrl = "",
+                    telegramFileId = m.fileId.toString(),
+                    duration = m.duration.toLong() * 1000L,
+                    size = m.size,
+                    sourceLabel = sourceDisplayName,
+                    isStreamable = m.isStreamable,
+                    fileName = m.fileName,
+                    caption = m.caption,
+                    uploadDate = m.uploadDate
+                )
+            }
+            repository.indexFeedVideos(rows)
+            Log.d(TAG, "[FEED_INDEX] indexed ${rows.size} items from '$sourceDisplayName' into Room+FTS")
+        } catch (e: Exception) {
+            Log.w(TAG, "[FEED_INDEX] failed: ${e.message}")
+        }
     }
 
     val prefetchThreshold: Int get() = PREFETCH_THRESHOLD
@@ -359,18 +395,45 @@ class HomeViewModel @Inject constructor(
         loadAllSources(isStartup = false)
     }
 
+    // P1/W11 fix: thumbnails are fetched in PARALLEL (Semaphore cap 4 — was a strictly
+    // sequential forEach of TDLib calls), and the thumbnail cache StateFlow is flushed in
+    // BATCHES (every 8 arrivals + one final) instead of once per thumbnail — the old
+    // O(N²) total recombine churn was the feed's biggest recomposition storm.
     private fun fetchThumbnails(mediaList: List<TelegramMedia>) {
-        viewModelScope.launch {
-            mediaList
+        viewModelScope.launch(Dispatchers.IO) {
+            val toFetch = mediaList
                 .filter { it.thumbnailFileId != null && !_thumbnailCache.value.containsKey(it.thumbnailFileId) }
                 .distinctBy { it.thumbnailFileId }
-                .forEach { media ->
-                    val fileId = media.thumbnailFileId ?: return@forEach
-                    val path = channelRepository.downloadThumbnail(fileId)
-                    Log.d(TAG, "[THUMBNAIL] fetched fileId=$fileId path=$path")
-                    _thumbnailCache.value = _thumbnailCache.value + (fileId to path)
+            if (toFetch.isEmpty()) return@launch
+
+            val semaphore = kotlinx.coroutines.sync.Semaphore(4)
+            val batch = java.util.concurrent.ConcurrentLinkedQueue<Pair<Long, String?>>()
+
+            coroutineScope {
+                toFetch.map { media ->
+                    launch {
+                        semaphore.withPermit {
+                            val fileId = media.thumbnailFileId ?: return@withPermit
+                            val path = channelRepository.downloadThumbnail(fileId)
+                            Log.d(TAG, "[THUMBNAIL] fetched fileId=$fileId path=$path")
+                            if (path != null) batch.add(fileId to path)
+                            if (batch.size >= 8) flushThumbnailBatch(batch)
+                        }
+                    }
                 }
+            }
+            flushThumbnailBatch(batch)
         }
+    }
+
+    private fun flushThumbnailBatch(batch: java.util.concurrent.ConcurrentLinkedQueue<Pair<Long, String?>>) {
+        val entries = mutableMapOf<Long, String?>()
+        while (true) {
+            val e = batch.poll() ?: break
+            entries[e.first] = e.second
+        }
+        if (entries.isEmpty()) return
+        _thumbnailCache.value = _thumbnailCache.value + entries
     }
 
     // Bug fix #4: Thumbnail reload — invalidate in-memory cache and re-fetch all thumbnails
@@ -407,6 +470,10 @@ class HomeViewModel @Inject constructor(
     // Active search job — cancelled when a new query arrives (debounce + cancellation)
     private var searchJob: Job? = null
 
+    // Per-source wall-clock bound (W4 fix — one slow source previously stalled the
+    // whole pipeline, and results were emitted only after ALL sources finished).
+    private val searchSourceTimeoutMs = 15_000L
+
     fun searchTelegram(query: String) {
         if (query.isBlank()) { clearSearch(); return }
 
@@ -426,26 +493,34 @@ class HomeViewModel @Inject constructor(
             _searchIntent.value = intent
             Log.d(TAG, "[SEARCH] query='$query' normalizedName='${intent.normalizedName}' year=${intent.year} audio=${intent.audioLanguage} quality=${intent.quality} variants=${intent.toTelegramQueryVariants()}")
 
-            // Stage 1: Room search on IO thread — never block the UI thread
-            // Broad DB fetch first, fuzzy scoring filters/ranks below
+            // Stage 1: instant local search on IO thread (W5: FTS4-backed with LIKE fallback)
             val localVideos = withContext(Dispatchers.IO) {
-                val byName = repository.searchVideos(intent.movieName).first()
-                if (byName.isNotEmpty()) byName else repository.searchVideos(query).first()
+                try {
+                    val fts = repository.searchVideosFts(intent.movieName).first()
+                    if (fts.isNotEmpty()) fts else repository.searchVideosFts(query).first()
+                } catch (e: Exception) {
+                    Log.w(TAG, "[SEARCH] FTS query failed, falling back to LIKE: ${e.message}")
+                    emptyList()
+                }.ifEmpty {
+                    runCatching { repository.searchVideos(query).first() }.getOrDefault(emptyList())
+                }
             }
 
-            // Score and rank local results — fuzzy matching applied only to candidates
+            // Score and rank local results — fuzzy matching applied only to candidates.
+            // W5 fix: fileName now comes from video.fileName (was video.telegramFileId, a
+            // digit string, making local fuzzy file-name matching meaningless).
             val localRanked = localVideos.mapNotNull { video ->
-                val s = SearchEngine.scoreVideo(
+                val sc = SearchEngine.scoreVideo(
                     intent,
                     SearchEngine.VideoFields(
                         title = video.title,
-                        fileName = video.telegramFileId,
-                        caption = "",
+                        fileName = video.fileName,
+                        caption = video.caption,
                         sourceLabel = video.sourceLabel
                     )
                 )
-                if (s >= SearchEngine.SCORE_IGNORE_BELOW)
-                    SearchEngine.SearchResult(video, s, "local")
+                if (sc >= SearchEngine.SCORE_IGNORE_BELOW)
+                    SearchEngine.SearchResult(video, sc, "local")
                 else null
             }
             // Emit local results immediately so UI is not blank during Telegram search
@@ -454,101 +529,108 @@ class HomeViewModel @Inject constructor(
                 Log.d(TAG, "[SEARCH] Stage-1 local: ${localRanked.size} results emitted in ${System.currentTimeMillis() - searchStart}ms")
             }
 
-            // Stage 2: Telegram search runs asynchronously on IO — does not block UI thread
-            val telegramResults = mutableListOf<Video>()
-            val seenIds = mutableSetOf<String>()
+            // Stage 2 (W4 fix): sources run in PARALLEL, each bounded by withTimeoutOrNull,
+            // and results are emitted INCREMENTALLY as each source lands (instead of one
+            // emit after everything). Cancellation (typing again) stops pagination within
+            // one batch via isActive checks in searchChannelMediaMulti.
             val queryVariants = intent.toTelegramQueryVariants()
+            val seenIds = mutableSetOf<String>()
+            val telegramResults = Collections.synchronizedList(mutableListOf<Video>())
+            val pendingScores = java.util.concurrent.ConcurrentLinkedQueue<SearchEngine.SearchResult<Video>>()
+
+            // W4: incremental emission — re-rank and publish as EACH source lands so
+            // results appear immediately instead of waiting for the slowest source.
+            val emitLock = Any()
+            fun mergeAndEmit() {
+                synchronized(emitLock) {
+                    val all = mutableListOf<SearchEngine.SearchResult<Video>>()
+                    val seen = mutableSetOf<String>()
+                    localRanked.forEach { r -> if (seen.add(r.item.id)) all.add(r) }
+                    pendingScores.toList().forEach { r -> if (seen.add(r.item.id)) all.add(r) }
+                    _searchResults.value = SearchEngine.rank(all).map { it.item }
+                }
+            }
 
             withContext(Dispatchers.IO) {
-                _sourcePages.value.forEach { page ->
-                    val mediaList = channelRepository.searchChannelMediaMulti(
-                        page.chatId, queryVariants, 100
-                    ).getOrNull() ?: return@forEach
+                val sourceJobs = _sourcePages.value.map { page ->
+                    async(Dispatchers.IO) {
+                        val mediaList = withTimeoutOrNull(searchSourceTimeoutMs) {
+                            try {
+                                channelRepository.searchChannelMediaMulti(page.chatId, queryVariants, 100)
+                                    .getOrNull()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w(TAG, "[SEARCH] Stage-2 source='${page.source.displayName}' failed: ${e.message}")
+                                null
+                            }
+                        } ?: run {
+                            Log.w(TAG, "[SEARCH] Stage-2 source='${page.source.displayName}' timed out after ${searchSourceTimeoutMs}ms")
+                            null
+                        }
+                        mediaList ?: return@async null
+                        Log.d(TAG, "[SEARCH] Stage-2 source='${page.source.displayName}' raw=${mediaList.size}")
 
-                    Log.d(TAG, "[SEARCH] Stage-2 source='${page.source.displayName}' raw=${mediaList.size}")
-
-                    mediaList.forEach { media ->
-                        val id = "${media.channelId}_${media.messageId}"
-                        if (!seenIds.add(id)) return@forEach
-
-                        // Stage 3: Score each Telegram result — fuzzy matching on candidates only
-                        val s = SearchEngine.scoreVideo(
-                            intent,
-                            SearchEngine.VideoFields(
-                                title = media.title,
-                                fileName = media.fileName,
-                                caption = media.caption,
-                                sourceLabel = page.source.displayName
-                            )
-                        )
-                        if (s >= SearchEngine.SCORE_IGNORE_BELOW) {
-                            telegramResults.add(
-                                Video(
-                                    id = id,
-                                    title = media.title.ifBlank { media.fileName },
-                                    thumbnail = _thumbnailCache.value[media.thumbnailFileId],
-                                    videoUrl = "",
-                                    telegramFileId = media.fileId.toString(),
-                                    duration = media.duration.toLong() * 1000L,
-                                    size = media.size,
-                                    localPath = null,
-                                    isDownloaded = false,
-                                    sourceLabel = page.source.displayName,
-                                    isStreamable = media.isStreamable
+                        val scored = mediaList.mapNotNull { media ->
+                            val id = "${media.channelId}_${media.messageId}"
+                            if (!seenIds.add(id)) return@mapNotNull null
+                            val sc = SearchEngine.scoreVideo(
+                                intent,
+                                SearchEngine.VideoFields(
+                                    title = media.title,
+                                    fileName = media.fileName,
+                                    caption = media.caption,
+                                    sourceLabel = page.source.displayName
                                 )
                             )
+                            if (sc >= SearchEngine.SCORE_IGNORE_BELOW) {
+                                SearchEngine.SearchResult(
+                                    Video(
+                                        id = id,
+                                        title = media.title.ifBlank { media.fileName },
+                                        thumbnail = _thumbnailCache.value[media.thumbnailFileId],
+                                        videoUrl = "",
+                                        telegramFileId = media.fileId.toString(),
+                                        duration = media.duration.toLong() * 1000L,
+                                        size = media.size,
+                                        localPath = null,
+                                        isDownloaded = false,
+                                        sourceLabel = page.source.displayName,
+                                        isStreamable = media.isStreamable,
+                                        fileName = media.fileName,
+                                        caption = media.caption,
+                                        uploadDate = media.uploadDate
+                                    ),
+                                    sc,
+                                    "telegram"
+                                )
+                            } else null
                         }
+                        pendingScores.addAll(scored)
+                        mergeAndEmit()
+                        mediaList
                     }
                 }
+                sourceJobs.awaitAll()
             }
 
-            // Merge local + Telegram results, re-rank the combined set
+            // Merge local + Telegram results, re-rank the combined set, single final emission
             val allCandidates = mutableListOf<SearchEngine.SearchResult<Video>>()
-
-            localVideos.forEach { video ->
-                val s = SearchEngine.scoreVideo(
-                    intent,
-                    SearchEngine.VideoFields(
-                        title = video.title,
-                        fileName = video.telegramFileId,
-                        caption = "",
-                        sourceLabel = video.sourceLabel
-                    )
-                )
-                if (s >= SearchEngine.SCORE_IGNORE_BELOW && !seenIds.contains(video.id)) {
-                    seenIds.add(video.id)
-                    allCandidates.add(SearchEngine.SearchResult(video, s, "local"))
-                }
-            }
-
-            telegramResults.forEach { video ->
-                val s = SearchEngine.scoreVideo(
-                    intent,
-                    SearchEngine.VideoFields(
-                        title = video.title,
-                        fileName = video.telegramFileId,
-                        caption = "",
-                        sourceLabel = video.sourceLabel
-                    )
-                )
-                allCandidates.add(SearchEngine.SearchResult(video, s, "telegram"))
-            }
+            val mergedSeenIds = mutableSetOf<String>()
+            localRanked.forEach { r -> if (mergedSeenIds.add(r.item.id)) allCandidates.add(r) }
+            pendingScores.forEach { r -> if (mergedSeenIds.add(r.item.id)) allCandidates.add(r) }
 
             val ranked = SearchEngine.rank(allCandidates)
             val elapsed = System.currentTimeMillis() - searchStart
-            val accepted = ranked.size
-            val rejected = allCandidates.size - accepted
-            Log.d(TAG, "[SEARCH] done: candidates=${allCandidates.size} accepted=$accepted rejected=$rejected (local=${localRanked.size} telegram=${telegramResults.size}) totalTime=${elapsed}ms")
+            Log.d(TAG, "[SEARCH] done: candidates=${allCandidates.size} accepted=${ranked.size} (local=${localRanked.size} telegram=${pendingScores.size}) totalTime=${elapsed}ms")
 
             _searchResults.value = ranked.map { it.item }
             _isSearching.value = false
 
             // Fetch thumbnails for new Telegram results in background
+            val resultIds = ranked.map { it.item.id }.toSet()
             val newMedia = _sourcePages.value.flatMap { it.media }
-                .filter { media ->
-                    val id = "${media.channelId}_${media.messageId}"
-                    telegramResults.any { it.id == id }
-                }
+                .filter { media -> resultIds.contains("${media.channelId}_${media.messageId}") }
             if (newMedia.isNotEmpty()) fetchThumbnails(newMedia)
         }
     }

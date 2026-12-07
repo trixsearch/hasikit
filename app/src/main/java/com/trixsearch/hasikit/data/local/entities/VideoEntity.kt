@@ -23,7 +23,11 @@ data class VideoEntity(
     // Added v3: streamability flag — MessageVideo=true, MessageDocument=false
     val isStreamable: Boolean = true,
     // Added v3: Telegram message upload date (Unix seconds) — enables SQL ORDER BY uploadDate
-    val uploadDate: Int = 0
+    val uploadDate: Int = 0,
+    // Added v4: raw Telegram file name — indexed into FTS4 for local search (W5 fix)
+    val fileName: String = "",
+    // Added v4: Telegram message caption — indexed into FTS4 for local search (W5 fix)
+    val caption: String = ""
 )
 
 fun VideoEntity.toDomain() = Video(
@@ -38,7 +42,9 @@ fun VideoEntity.toDomain() = Video(
     isDownloaded = isDownloaded,
     downloadProgress = downloadProgress,
     sourceLabel = sourceLabel,
-    isStreamable = isStreamable
+    isStreamable = isStreamable,
+    fileName = fileName,
+    caption = caption
 )
 
 fun Video.toEntity() = VideoEntity(
@@ -53,5 +59,8 @@ fun Video.toEntity() = VideoEntity(
     isDownloaded = isDownloaded,
     downloadProgress = downloadProgress,
     sourceLabel = sourceLabel,
-    isStreamable = isStreamable
+    isStreamable = isStreamable,
+    uploadDate = uploadDate,
+    fileName = fileName,
+    caption = caption
 )

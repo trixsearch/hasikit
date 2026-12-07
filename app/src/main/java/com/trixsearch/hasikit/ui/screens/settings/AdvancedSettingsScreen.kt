@@ -10,11 +10,17 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+
+// P2 ControlLayout persistence key — shared with PlayerScreen
+val playerControlLayoutKey = androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -25,6 +31,13 @@ fun AdvancedSettingsScreen(
 ) {
     val cacheSize by viewModel.cacheSize.collectAsState()
     val customAspectRatios by viewModel.customAspectRatios.collectAsState()
+    // P2 ControlLayout: persisted player control layout (Advanced Settings editor)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val playerControlLayoutRaw by context.settingsDataStore.data
+        .map { it[playerControlLayoutKey] }
+        .collectAsState(initial = null)
+    val playerControlLayout = com.trixsearch.hasikit.player.ControlLayout.parse(playerControlLayoutRaw)
+    val editorScope = rememberCoroutineScope()
 
     // FIX #7 — Separate dialogs for each clear action
     var showClearCacheDialog by remember { mutableStateOf(false) }
@@ -166,6 +179,41 @@ fun AdvancedSettingsScreen(
                         trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                         modifier = Modifier.clickable { showAddRatioDialog = true }
                     )
+                }
+            }
+
+            // P2: Player Control editor (vega PlayerControlEditor pattern) — toggle which
+            // top-bar controls the player shows; capped at 5 by ControlLayout.
+            item {
+                SettingsGroup("Player Controls (${playerControlLayout.size}/${com.trixsearch.hasikit.player.ControlLayout.MAX_TOP_CONTROLS})", Icons.Default.Tune) {
+                    com.trixsearch.hasikit.player.PlayerControl.entries.forEach { control ->
+                        val enabled = control in playerControlLayout
+                        ListItem(
+                            headlineContent = { Text(control.label, fontWeight = FontWeight.Medium) },
+                            supportingContent = {
+                                Text(
+                                    if (enabled) "Shown in player top bar" else "Hidden",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            leadingContent = { Icon(Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary) },
+                            trailingContent = {
+                                androidx.compose.material3.Switch(
+                                    checked = enabled,
+                                    onCheckedChange = { on ->
+                                        editorScope.launch {
+                                            val raw = context.settingsDataStore
+                                            val updated = com.trixsearch.hasikit.player.ControlLayout.toggle(
+                                                playerControlLayoutRaw, control
+                                            )
+                                            raw.edit { it[playerControlLayoutKey] = updated }
+                                        }
+                                    }
+                                )
+                            }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
 

@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -100,7 +102,14 @@ fun HomeScreen(
     // Bug fix #9/#10: use Telegram search results when query is active, else show full feed
     val displayVideos = if (searchQuery.isBlank()) videos else searchResults
     val downloadedVideos = remember(videos) { videos.filter { it.isDownloaded } }
-    val recentlyAdded = remember(videos) { videos.take(5) }
+    // P1 fix: "Recently Added" was just videos.take(5) — the first five feed items, not
+    // recency. Now sorted by actual Telegram uploadDate (fallback: feed order).
+    val recentlyAdded = remember(videos) {
+        if (videos.any { it.uploadDate > 0 }) videos.sortedByDescending { it.uploadDate }.take(10)
+        else videos.take(5)
+    }
+    // P1 visual: hero/featured rail — top feed item as a full-width 16:9 banner
+    val heroVideo = remember(videos) { videos.firstOrNull() }
 
     Scaffold(
         topBar = {
@@ -329,6 +338,11 @@ fun HomeScreen(
                     return@LazyColumn
                 }
 
+                // P1 visual: hero/featured rail with gradient scrim (top feed item)
+                if (searchQuery.isBlank() && heroVideo != null) {
+                    item { HeroCard(heroVideo) { navController.navigate(Screen.Player.createRoute(heroVideo.id)) } }
+                }
+
                 // Continue Watching
                 if (continueWatching.isNotEmpty()) {
                     item { SectionHeader("Continue Watching") }
@@ -369,7 +383,8 @@ fun HomeScreen(
                 item { SectionHeader("All Videos") }
                 items(videos, key = { "all_${it.id}" }) { video ->
                     // Pass download state and controls to all-videos cards
-                    val dlTask = viewModel.downloadTasks.collectAsState().value[video.id]
+                    // W11 fix: keyed selector flow instead of whole-map collectAsState per item
+                    val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
                     HorizontalVideoCard(
                         video = video,
                         onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
@@ -409,33 +424,46 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
-    )
+private fun SectionHeader(title: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        if (actionText != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(actionText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
 }
 
+// P1 visual: 16:9 card system (160x90) — W11 fix: infinite marquee dropped (truncate
+// with ellipsis instead; only the full-screen player title keeps a marquee).
 @Composable
 fun RecentCard(video: Video, onClick: () -> Unit) {
     Card(modifier = Modifier.width(160.dp).clickable { onClick() }, shape = RoundedCornerShape(12.dp), elevation = CardDefaults.cardElevation(3.dp)) {
         Box {
             // Pass localPath for video frame fallback when Telegram thumbnail is absent
-            VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(95.dp))
-            Box(modifier = Modifier.fillMaxWidth().height(95.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
-            // Marquee title — auto-scrolls right-to-left when title overflows card width
+            VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(90.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(90.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
             Text(
                 video.title,
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -447,22 +475,31 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
     Card(modifier = Modifier.width(190.dp).clickable { onClick() }, shape = RoundedCornerShape(12.dp), elevation = CardDefaults.cardElevation(4.dp)) {
         Box {
             // Pass localPath for video frame fallback when Telegram thumbnail is absent
-            VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(108.dp))
-            Box(modifier = Modifier.fillMaxWidth().height(108.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
+            VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(107.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(107.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
             Icon(Icons.Default.PlayCircle, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.align(Alignment.Center).size(36.dp))
-            // Marquee title — auto-scrolls right-to-left when title overflows card width
             Text(
                 video.title,
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 6.dp, end = 6.dp, bottom = 10.dp)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
             )
-            LinearProgressIndicator(progress = { percent }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = Color.Red, trackColor = Color.Gray.copy(alpha = 0.4f))
+            // P2 Continue Watching enrichment: minutes-left label
+            Text(
+                com.trixsearch.hasikit.util.Formatters.formatTimeRemaining(progress.lastPosition, progress.duration),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 6.dp, bottom = 10.dp)
+            )
+            // W12 fix: theme color instead of hardcoded Color.Red
+            LinearProgressIndicator(progress = { percent }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.primary, trackColor = Color.Gray.copy(alpha = 0.4f))
         }
     }
 }
@@ -471,27 +508,26 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
 fun DownloadedCard(video: Video, onClick: () -> Unit) {
     Card(modifier = Modifier.width(150.dp).clickable { onClick() }, shape = RoundedCornerShape(12.dp), elevation = CardDefaults.cardElevation(3.dp)) {
         Box {
-            // Pass localPath for video frame fallback when Telegram thumbnail is absent
-            VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(95.dp))
-            Box(modifier = Modifier.fillMaxWidth().height(95.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
-            Surface(modifier = Modifier.align(Alignment.TopEnd).padding(5.dp), shape = RoundedCornerShape(4.dp), color = Color(0xFF1DB954).copy(alpha = 0.9f)) {
+            VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(84.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(84.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
+            // W12 fix: theme color instead of hardcoded 0xFF1DB954; 11sp min text
+            Surface(modifier = Modifier.align(Alignment.TopEnd).padding(5.dp), shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)) {
                 Row(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.DownloadDone, null, tint = Color.White, modifier = Modifier.size(10.dp))
                     Spacer(Modifier.width(2.dp))
-                    Text("Saved", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    Text("Saved", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            // Marquee title — auto-scrolls right-to-left when title overflows card width
             Text(
                 video.title,
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -531,14 +567,9 @@ fun HorizontalVideoCard(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             // Long-press opens context menu; single tap plays/downloads
             .combinedClickable(
-                onClick = {
-                    if (!video.isStreamable && !video.isDownloaded) {
-                        android.widget.Toast.makeText(context, "Video must be downloaded before playback.", android.widget.Toast.LENGTH_SHORT).show()
-                        onDownloadClick()
-                    } else {
-                        onClick()
-                    }
-                },
+                // W7 fix: TDLib offset-download streaming plays documents too — the old
+                // "download first" gate is gone.
+                onClick = { onClick() },
                 onLongClick = { showContextMenu = true }
             ),
         shape = RoundedCornerShape(12.dp),
@@ -558,17 +589,17 @@ fun HorizontalVideoCard(
                     }
                 }
                 if (video.isDownloaded) {
-                    Icon(Icons.Default.DownloadDone, null, tint = Color(0xFF1DB954), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
+                    Icon(Icons.Default.DownloadDone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
                 }
             }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                // Marquee title — auto-scrolls right-to-left instead of truncating with ellipsis
+                // W11 fix: infinite marquee dropped — ellipsis instead
                 Text(
                     video.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (video.sourceLabel.isNotBlank()) Text(video.sourceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
@@ -580,14 +611,14 @@ fun HorizontalVideoCard(
                     DownloadState.DOWNLOADING -> {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             LinearProgressIndicator(progress = { video.downloadProgress }, modifier = Modifier.weight(1f).height(2.dp))
-                            Text("${(video.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontSize = 9.sp)
+                            Text("${(video.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                         }
                     }
                     DownloadState.PAUSED -> {
                         Text("Paused", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DownloadState.COMPLETED -> {
-                        Text("Downloaded", style = MaterialTheme.typography.labelSmall, color = Color(0xFF1DB954))
+                        Text("Downloaded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                     DownloadState.FAILED -> {
                         Text("Failed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -617,9 +648,9 @@ fun HorizontalVideoCard(
                         },
                         "Download",
                         tint = when (downloadState) {
-                            DownloadState.COMPLETED -> Color(0xFF1DB954)
+                            DownloadState.COMPLETED -> MaterialTheme.colorScheme.primary
                             DownloadState.FAILED -> MaterialTheme.colorScheme.error
-                            else -> if (video.isDownloaded) Color(0xFF1DB954) else MaterialTheme.colorScheme.onSurface
+                            else -> if (video.isDownloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         }
                     )
                 }
@@ -673,12 +704,7 @@ fun HorizontalVideoCard(
                         leadingIcon = { Icon(Icons.Default.PlayCircle, null, modifier = Modifier.size(20.dp)) },
                         onClick = {
                             showContextMenu = false
-                            if (!video.isStreamable && !video.isDownloaded) {
-                                android.widget.Toast.makeText(context, "Video must be downloaded before playback.", android.widget.Toast.LENGTH_SHORT).show()
-                                onDownloadClick()
-                            } else {
-                                onClick()
-                            }
+                            onClick()
                         }
                     )
                     HorizontalDivider()
@@ -860,34 +886,53 @@ fun HorizontalVideoCard(
         )
     }
 }
+// W11 fix: MediaMetadataRetriever frame extraction moved OFF the main thread (was
+// synchronous inside remember{} during composition → jank) with a small LRU cache.
+private object ThumbnailFrameCache {
+    val lru = object : android.util.LruCache<String, android.graphics.Bitmap>(32) {}
+}
+
 @Composable
 fun VideoThumbnail(url: String?, localVideoPath: String? = null, modifier: Modifier = Modifier) {
     // TDLib returns raw file paths — prefix with file:// for Coil
-    val model = remember(url, localVideoPath) {
+    val pathModel = remember(url, localVideoPath) {
         when {
             !url.isNullOrBlank() -> when {
                 url.startsWith("file://") || url.startsWith("content://") || url.startsWith("http") -> url
                 url.startsWith("/") -> "file://$url"
                 else -> url
             }
-            // No Telegram thumbnail — generate from local video file if available
-            !localVideoPath.isNullOrBlank() -> {
-                try {
-                    val retriever = MediaMetadataRetriever()
-                    val path = if (localVideoPath.startsWith("file://")) localVideoPath.removePrefix("file://") else localVideoPath
-                    retriever.setDataSource(path)
-                    // Extract frame at 10% of duration for a representative thumbnail
-                    val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    val durationMs = durationStr?.toLongOrNull() ?: 0L
-                    val frameTimeUs = (durationMs * 0.1 * 1000).toLong().coerceAtLeast(0L)
-                    retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } catch (e: Exception) {
-                    null
-                }
-            }
             else -> null
         }
     }
+    // No Telegram thumbnail — generate a frame from the local video file asynchronously
+    val fallbackFrame by produceState<android.graphics.Bitmap?>(
+        initialValue = null,
+        url, localVideoPath
+    ) {
+        if (!pathModel.isNullOrBlank() || localVideoPath.isNullOrBlank()) return@produceState
+        value = withContext(Dispatchers.IO) {
+            val path = if (localVideoPath.startsWith("file://")) localVideoPath.removePrefix("file://") else localVideoPath
+            ThumbnailFrameCache.lru.get(path)?.let { return@withContext it }
+            try {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(path)
+                    val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    val durationMs = durationStr?.toLongOrNull() ?: 0L
+                    val frameTimeUs = (durationMs * 0.1 * 1000).toLong().coerceAtLeast(0L)
+                    val frame = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (frame != null) ThumbnailFrameCache.lru.put(path, frame)
+                    frame
+                } finally {
+                    retriever.release()
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    val model = pathModel ?: fallbackFrame
     SubcomposeAsyncImage(
         model = model,
         contentDescription = null,
@@ -911,21 +956,64 @@ fun VideoThumbnail(url: String?, localVideoPath: String? = null, modifier: Modif
     )
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_073_741_824L -> "%.1f GB".format(bytes / 1_073_741_824.0)
-    bytes >= 1_048_576L     -> "%.1f MB".format(bytes / 1_048_576.0)
-    bytes >= 1024L          -> "%.1f KB".format(bytes / 1024.0)
-    else                    -> "$bytes B"
-}
+// P2 dedup: delegate to the shared Formatters object (was duplicated in Home+Library+Player)
+private fun formatBytes(bytes: Long): String = com.trixsearch.hasikit.util.Formatters.formatBytes(bytes)
+private fun formatTime(ms: Long): String = com.trixsearch.hasikit.util.Formatters.formatTime(ms)
 
-private fun formatTime(ms: Long): String {
-    if (ms <= 0) return ""
-    val totalSeconds = ms / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds)
-    else "%02d:%02d".format(minutes, seconds)
+
+// ── P1 visual: hero/featured rail ─────────────────────────────────────────────
+// Full-width 16:9 banner using the newest feed item, gradient scrim, title and
+// metadata overlay, one-tap play (Netflix-style featured rail).
+@Composable
+private fun HeroCard(video: Video, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .height(200.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+    ) {
+        VideoThumbnail(
+            url = video.thumbnail,
+            localVideoPath = video.localPath,
+            modifier = Modifier.fillMaxSize()
+        )
+        // Bottom gradient scrim + text overlay
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .align(Alignment.BottomCenter)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(12.dp)
+        ) {
+            Text(
+                video.title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (video.sourceLabel.isNotBlank()) Text(video.sourceLabel, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                if (video.duration > 0L) Text(formatTime(video.duration), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                if (video.size > 0L) Text(formatBytes(video.size), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Icon(
+            Icons.Default.PlayCircle,
+            null,
+            tint = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.align(Alignment.Center).size(52.dp)
+        )
+    }
 }
 
 // ─── Preview Helpers ────────────────────────────────────────────────────────

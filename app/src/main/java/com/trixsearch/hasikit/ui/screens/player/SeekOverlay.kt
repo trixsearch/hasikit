@@ -1,0 +1,134 @@
+package com.trixsearch.hasikit.ui.screens.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.trixsearch.hasikit.player.HasikitPlayer
+import com.trixsearch.hasikit.util.Formatters
+
+/**
+ * P1 PlayerScreen decomposition (W10) — overlay/feedback visuals extracted from the
+ * former 1,117-line PlayerScreen.kt: feedback pills, drag-seek timestamp, buffering
+ * indicator, end-of-video countdown, and the playback error panel with a Retry that
+ * actually re-resolves the stream.
+ */
+@Composable
+fun FeedbackPill(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
+}
+
+/** Large timestamp shown while the horizontal drag-seek gesture is active. */
+@Composable
+fun SeekPreviewOverlay(
+    seekPreviewTime: Long,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = Formatters.formatTime(seekPreviewTime),
+            color = Color.White,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+/** Centered buffering spinner — hidden while an error panel is visible. */
+@Composable
+fun BufferingIndicator(isBuffering: Boolean, errorVisible: Boolean, modifier: Modifier = Modifier) {
+    if (isBuffering && !errorVisible) {
+        CircularProgressIndicator(
+            modifier = modifier,
+            color = Color.White,
+            strokeWidth = 3.dp
+        )
+    }
+}
+
+/** End-of-video countdown — 5 s before auto-advance/repeat, cancellable. */
+@Composable
+fun EndCountdownOverlay(
+    autoplayNext: Boolean,
+    endCountdown: Int,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 28.dp, vertical = 20.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                if (autoplayNext) "Playing next in $endCountdown…" else "Replaying in $endCountdown…",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(12.dp))
+            TextButton(onClick = onCancel) {
+                Text("Cancel", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+/**
+ * Playback error panel. The Retry button (W9 fix) re-resolves the stream URL when the
+ * original play URL is empty — previously it was a no-op in the streaming path.
+ */
+@Composable
+fun ErrorOverlay(
+    error: HasikitPlayer.PlaybackError,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Default.Error, null, tint = Color.Red)
+        Spacer(Modifier.height(8.dp))
+        Text(error.userMessage, color = Color.White, style = MaterialTheme.typography.bodyLarge)
+        if (error.httpStatusCode != null) {
+            Text("HTTP ${error.httpStatusCode}", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        }
+        Text(error.message, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors()) { Text("Retry") }
+    }
+}

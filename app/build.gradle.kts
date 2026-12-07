@@ -54,6 +54,12 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // P2 tests: SearchEngine.scoreVideo logs via android.util.Log — return default
+    // values instead of throwing "not mocked" in local unit tests.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {

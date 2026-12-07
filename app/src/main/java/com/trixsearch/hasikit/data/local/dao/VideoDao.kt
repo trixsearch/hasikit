@@ -1,6 +1,7 @@
 package com.trixsearch.hasikit.data.local.dao
 
 import androidx.room.*
+import com.trixsearch.hasikit.data.local.dao.VideoDao.ContinueWatchingRow
 import com.trixsearch.hasikit.data.local.entities.DownloadEntity
 import com.trixsearch.hasikit.data.local.entities.FavoriteEntity
 import com.trixsearch.hasikit.data.local.entities.VideoEntity
@@ -46,6 +47,10 @@ interface VideoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVideo(video: VideoEntity)
 
+    // W5: batch feed indexing — one insert statement for a whole page
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideos(videos: List<VideoEntity>)
+
     @Update
     suspend fun updateVideo(video: VideoEntity)
 
@@ -61,6 +66,17 @@ interface VideoDao {
         ORDER BY uploadDate DESC
     """)
     fun searchVideos(query: String): Flow<List<VideoEntity>>
+
+    // W5 fix: FTS4-backed Stage-1 search — inverted-index MATCH instead of a LIKE scan
+    // of every row. `videos_fts MATCH :matchQuery` uses the table-name pseudo-column.
+    @Query("""
+        SELECT v.* FROM videos v
+        JOIN videos_fts ON v.rowid = videos_fts.docid
+        WHERE videos_fts MATCH :matchQuery
+        ORDER BY v.uploadDate DESC
+        LIMIT 200
+    """)
+    fun searchVideosFts(matchQuery: String): Flow<List<VideoEntity>>
 
     // Search within downloaded videos only (Library Downloads tab search bar)
     @Query("""
@@ -81,6 +97,32 @@ interface VideoDao {
         LIMIT 10
     """)
     fun getVideosWithProgress(): Flow<List<VideoEntity>>
+
+    // P2 Continue Watching fix: the old flow did getVideoById per progress row inside a
+    // map (N+1 sequential DB reads + dead-entry filtering in Kotlin). This single JOIN
+    // returns both halves at once and caps the list in SQL.
+    @Query("""
+        SELECT v.id AS v_id, v.title AS v_title, v.thumbnail AS v_thumbnail, v.videoUrl AS v_videoUrl,
+               v.telegramFileId AS v_telegramFileId, v.duration AS v_duration, v.size AS v_size,
+               v.localPath AS v_localPath, v.isDownloaded AS v_isDownloaded,
+               v.downloadProgress AS v_downloadProgress, v.sourceLabel AS v_sourceLabel,
+               v.isStreamable AS v_isStreamable, v.uploadDate AS v_uploadDate,
+               v.fileName AS v_fileName, v.caption AS v_caption,
+               wp.videoId AS wp_videoId, wp.lastPosition AS wp_lastPosition,
+               wp.duration AS wp_duration, wp.lastWatchedAt AS wp_lastWatchedAt
+        FROM videos v
+        INNER JOIN watch_progress wp ON v.id = wp.videoId
+        WHERE wp.lastPosition > 0
+        ORDER BY wp.lastWatchedAt DESC
+        LIMIT :limit
+    """)
+    fun getContinueWatching(limit: Int): Flow<List<ContinueWatchingRow>>
+
+    /** P2: JOIN row — video columns + watch progress columns in one query. */
+    data class ContinueWatchingRow(
+        @Embedded(prefix = "v_") val video: VideoEntity,
+        @Embedded(prefix = "wp_") val progress: WatchProgressEntity
+    )
 
     // Count downloaded videos — used by storage stats without loading full list
     @Query("SELECT COUNT(*) FROM videos WHERE isDownloaded = 1")
