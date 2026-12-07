@@ -89,17 +89,33 @@ class TelegramSourceConfig @Inject constructor(
                 isOfficial = true
             )
         )
-        // CI/env-configured source channel (TELEGRAM_SOURCE_CHANNEL from local.properties /
+        // CI/env-configured source channel(s) (TELEGRAM_SOURCE_CHANNEL from local.properties /
         // GitHub environment secrets). Blank by default — nothing is added when unset.
+        // Accepts a single identifier ("@channel" / "-1001234567890" / invite link) or a
+        // comma-separated list of them. Identifiers already covered by the seeds above
+        // (matched by username or chat id) are deduplicated.
         if (BuildConfig.TELEGRAM_SOURCE_CHANNEL.isNotBlank()) {
-            val raw = BuildConfig.TELEGRAM_SOURCE_CHANNEL.trim()
-            add(
-                TelegramSource(
-                    identifier = raw,
-                    displayName = raw,
-                    isOfficial = true
-                )
-            )
+            BuildConfig.TELEGRAM_SOURCE_CHANNEL.split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .forEach { raw ->
+                    // `this` is the list being built (buildList receiver) — dedupe
+                    // against what has already been added.
+                    val dupe = this.any { existing ->
+                        existing.identifier == raw ||
+                            (raw.startsWith("@") && existing.username == raw.removePrefix("@")) ||
+                            (existing.isChatId && raw == existing.identifier)
+                    }
+                    if (!dupe) {
+                        add(
+                            TelegramSource(
+                                identifier = raw,
+                                displayName = raw,
+                                isOfficial = true
+                            )
+                        )
+                    }
+                }
         }
     }
 

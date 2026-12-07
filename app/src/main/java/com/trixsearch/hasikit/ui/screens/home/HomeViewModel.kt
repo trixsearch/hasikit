@@ -264,6 +264,11 @@ class HomeViewModel @Inject constructor(
                         }
                 }
             }.awaitAll().filterNotNull()
+                // Two source entries can resolve to the same chat (e.g. seed
+                // "@testhasikit" and its numeric chat id "-1001420355232", or an
+                // env-configured channel that duplicates a seed) — keep one feed
+                // page per chat.
+                .distinctBy { it.chatId }
 
             if (resolvedPages.isEmpty()) {
                 _noAccessMessage.value = "You currently do not have access to any Hasikit content sources.\n\nPlease contact:\n@hasikit_m_bot"
