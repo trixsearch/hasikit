@@ -92,24 +92,31 @@ abstract class HasikitDatabase : RoomDatabase() {
                     "INSERT INTO `videos_fts`(docid, `title`, `fileName`, `caption`, `sourceLabel`) " +
                         "SELECT `rowid`, `title`, `fileName`, `caption`, `sourceLabel` FROM `videos`"
                 )
-                // Sync triggers — mirror the trigger DDL Room generates for fresh installs.
+                // Sync triggers — byte-identical to the DDL Room generates for fresh
+                // databases (verified against HasikitDatabase_Impl): BEFORE_UPDATE deletes
+                // the old FTS row, AFTER_UPDATE/AFTER_INSERT re-insert it, BEFORE_DELETE
+                // removes it. Existing installs therefore behave exactly like new ones.
                 db.execSQL(
                     "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_videos_fts_BEFORE_UPDATE " +
                         "BEFORE UPDATE ON `videos` BEGIN " +
-                        "DELETE FROM `videos_fts` WHERE `docid`=old.`rowid`; " +
-                        "INSERT INTO `videos_fts`(`docid`, `title`, `fileName`, `caption`, `sourceLabel`) " +
-                        "VALUES (new.`rowid`, new.`title`, new.`fileName`, new.`caption`, new.`sourceLabel`); END"
+                        "DELETE FROM `videos_fts` WHERE `docid`=OLD.`rowid`; END"
                 )
                 db.execSQL(
                     "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_videos_fts_BEFORE_DELETE " +
                         "BEFORE DELETE ON `videos` BEGIN " +
-                        "DELETE FROM `videos_fts` WHERE `docid`=old.`rowid`; END"
+                        "DELETE FROM `videos_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_videos_fts_AFTER_UPDATE " +
+                        "AFTER UPDATE ON `videos` BEGIN " +
+                        "INSERT INTO `videos_fts`(`docid`, `title`, `fileName`, `caption`, `sourceLabel`) " +
+                        "VALUES (NEW.`rowid`, NEW.`title`, NEW.`fileName`, NEW.`caption`, NEW.`sourceLabel`); END"
                 )
                 db.execSQL(
                     "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_videos_fts_AFTER_INSERT " +
                         "AFTER INSERT ON `videos` BEGIN " +
                         "INSERT INTO `videos_fts`(`docid`, `title`, `fileName`, `caption`, `sourceLabel`) " +
-                        "VALUES (new.`rowid`, new.`title`, new.`fileName`, new.`caption`, new.`sourceLabel`); END"
+                        "VALUES (NEW.`rowid`, NEW.`title`, NEW.`fileName`, NEW.`caption`, NEW.`sourceLabel`); END"
                 )
             }
         }

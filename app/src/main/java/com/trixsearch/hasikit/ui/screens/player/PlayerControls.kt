@@ -81,7 +81,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import com.trixsearch.hasikit.player.ControlLayout
 import com.trixsearch.hasikit.player.HasikitPlayer
+import com.trixsearch.hasikit.player.PlayerControl
 import com.trixsearch.hasikit.player.TrackInfo
 import com.trixsearch.hasikit.util.Formatters
 import kotlinx.coroutines.delay
@@ -120,7 +122,8 @@ fun BoxScope.PlayerControls(
     hasNextInQueue: Boolean,
     onPlayNext: () -> Unit,
     durationState: androidx.compose.runtime.MutableLongState,
-    seekThumbnail: (Long) -> android.graphics.Bitmap?
+    seekThumbnail: (Long) -> android.graphics.Bitmap?,
+    enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet()
 ) {
     val context = LocalContext.current
 
@@ -164,12 +167,16 @@ fun BoxScope.PlayerControls(
                 .basicMarquee(iterations = Int.MAX_VALUE),
             maxLines = 1
         )
-        IconButton(onClick = onCycleFitMode) { Icon(Icons.Default.AspectRatio, "Aspect Ratio", tint = Color.White) }
-        TextButton(onClick = onSpeedSheet) {
-            Text("${playbackSpeed}x", color = Color.White, fontSize = 13.sp)
+        if (PlayerControl.ASPECT_RATIO in enabledControls) {
+            IconButton(onClick = onCycleFitMode) { Icon(Icons.Default.AspectRatio, "Aspect Ratio", tint = Color.White) }
         }
-        // Audio track selector — always shown; includes Original Audio and Mute options
-        Box {
+        if (PlayerControl.SPEED in enabledControls) {
+            TextButton(onClick = onSpeedSheet) {
+                Text("${playbackSpeed}x", color = Color.White, fontSize = 13.sp)
+            }
+        }
+        // Audio track selector — includes Original Audio and Mute options
+        if (PlayerControl.AUDIO_TRACKS in enabledControls) Box {
             IconButton(onClick = { showAudioMenu = true }) { Icon(Icons.Default.Audiotrack, "Audio", tint = Color.White) }
             DropdownMenu(expanded = showAudioMenu, onDismissRequest = { showAudioMenu = false }) {
                 if (audioTracks.isEmpty()) {
@@ -192,7 +199,7 @@ fun BoxScope.PlayerControls(
                 )
             }
         }
-        Box {
+        if (PlayerControl.SUBTITLES in enabledControls) Box {
             IconButton(onClick = { showSubtitleMenu = true }) { Icon(Icons.Default.ClosedCaption, "Subtitles", tint = Color.White) }
             DropdownMenu(expanded = showSubtitleMenu, onDismissRequest = { showSubtitleMenu = false }) {
                 DropdownMenuItem(text = { Text("Off") }, onClick = { player.selectSubtitleTrack(null); showSubtitleMenu = false })
@@ -224,8 +231,10 @@ fun BoxScope.PlayerControls(
                 }
             }
         }
-        IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (PlayerControl.ROTATE in enabledControls) {
+            IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
+        }
+        if (PlayerControl.PIP in enabledControls && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val activity = context as? Activity
             IconButton(onClick = {
                 val vw = player.getVideoWidth()
@@ -371,7 +380,8 @@ private fun PositionBar(
     hasNextInQueue: Boolean,
     onPlayNext: () -> Unit,
     durationState: androidx.compose.runtime.MutableLongState,
-    seekThumbnail: (Long) -> android.graphics.Bitmap?
+    seekThumbnail: (Long) -> android.graphics.Bitmap?,
+    enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet()
 ) {
     var currentPosition by remember { mutableLongStateOf(0L) }
     var videoDuration by remember { mutableLongStateOf(0L) }

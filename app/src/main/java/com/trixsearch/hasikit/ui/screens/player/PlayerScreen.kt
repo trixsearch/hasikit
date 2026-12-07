@@ -85,6 +85,8 @@ private val KEY_PAUSE_ON_HEADPHONE = booleanPreferencesKey("pause_on_headphone_r
 private val KEY_BACKGROUND_AUDIO = booleanPreferencesKey("background_audio")
 // Autoplay settings keys — read by PlayerScreen to decide what to do after video ends
 private val KEY_AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next_video")
+// P2 ControlLayout: persisted user layout (comma-separated PlayerControl ids)
+val KEY_PLAYER_CONTROL_LAYOUT = androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
 
 enum class VideoFitMode(val label: String, val resizeMode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
@@ -222,6 +224,10 @@ fun PlayerScreen(
     val autoplayNext by context.settingsDataStore.data
         .map { it[KEY_AUTOPLAY_NEXT] ?: true }
         .collectAsState(initial = true)
+    // P2 ControlLayout: which top-bar controls the user enabled (Advanced Settings editor)
+    val playerControlLayout by context.settingsDataStore.data
+        .map { prefs -> com.trixsearch.hasikit.player.ControlLayout.parse(prefs[KEY_PLAYER_CONTROL_LAYOUT]) }
+        .collectAsState(initial = com.trixsearch.hasikit.player.ControlLayout.DEFAULT_TOP_CONTROLS)
 
     // Track whether playback was interrupted by a phone call so we can resume
     var wasPlayingBeforeCall by remember { mutableStateOf(false) }
@@ -607,7 +613,8 @@ fun PlayerScreen(
                         hasNextInQueue = queue.isNotEmpty(),
                         onPlayNext = { queue.firstOrNull()?.let(onPlayVideo) },
                         durationState = durationState,
-                        seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) }
+                        seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) },
+                        enabledControls = playerControlLayout.toSet()
                     )
                 } else {
                     // Minimal locked state: only the unlock affordance
