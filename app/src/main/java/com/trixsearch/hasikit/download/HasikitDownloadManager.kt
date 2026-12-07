@@ -2,6 +2,7 @@ package com.trixsearch.hasikit.download
 
 import android.content.Context
 import android.util.Log
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -14,12 +15,15 @@ import com.trixsearch.hasikit.domain.model.DownloadTask
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.drinkless.tdlib.TdApi
@@ -56,6 +60,15 @@ class HasikitDownloadManager @Inject constructor(
     // clearing thumbnail cache; HomeViewModel observes it and calls invalidateAndReloadThumbnails()
     val thumbnailCacheVersion = MutableStateFlow(0)
 
+    // P1 Downloads UX fix: the "Wi-Fi only" setting was previously shown in Settings but
+    // NEVER enforced — WorkManager constraints were always NetworkType.CONNECTED. Now the
+    // manager reads the same preference (same DataStore instance as SettingsScreen) and
+    // builds UNMETERED constraints when enabled.
+    private val KEY_WIFI_ONLY_MGR = booleanPreferencesKey("wifi_only_downloads")
+    val wifiOnly: StateFlow<Boolean> = context.settingsDataStore.data
+        .map { it[KEY_WIFI_ONLY_MGR] ?: false }
+        .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), false)
+
     init {
         // Sync in-memory state from Room DB on startup
         scope.launch {
@@ -63,7 +76,33 @@ class HasikitDownloadManager @Inject constructor(
                 _downloadTasks.value = tasks.associateBy { it.videoId }
             }
         }
+        // W8 fix: reconcile stale DOWNLOADING/QUEUED rows after process death. A worker
+        // killed with the process leaves the DB row stuck at DOWNLOADING forever; there
+        // is no live WorkManager job after restart, so mark them PAUSED (resumable).
+        scope.launch { reconcileStaleDownloads() }
         Log.d(TAG, "HasikitDownloadManager initialized (WorkManager mode)")
+    }
+
+    /**
+     * W8: rows marked DOWNLOADING/QUEUED with no matching live WorkManager job are
+     * reset to PAUSED so the UI shows a resumable state instead of a phantom spinner.
+     */
+    private suspend fun reconcileStaleDownloads() {
+        try {
+            val active = repository.getAllDownloadsOnce()
+            for (task in active) {
+                if (task.state != DownloadState.DOWNLOADING && task.state != DownloadState.QUEUED) continue
+                val workInfos = workManager.getWorkInfosForUniqueWork(DownloadWorker.workName(task.videoId)).get()
+                val running = workInfos.any { !it.state.isFinished && it.state != WorkInfo.State.CANCELLED }
+                if (!running) {
+                    Log.w(TAG, "reconcileStaleDownloads — resetting stale ${task.state} → PAUSED for videoId=${task.videoId}")
+                    repository.saveDownload(task.copy(state = DownloadState.PAUSED))
+                }
+            }
+            Log.d(TAG, "reconcileStaleDownloads done — checked ${active.size} download rows")
+        } catch (e: Exception) {
+            Log.e(TAG, "reconcileStaleDownloads failed", e)
+        }
     }
 
     // Bug fix #12: Download location — always read customDownloadPath at enqueue time
@@ -107,11 +146,7 @@ class HasikitDownloadManager @Inject constructor(
 
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(inputData)
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
-                )
+                .setConstraints(buildConstraints())
                 // Exponential backoff — retry after 30s on transient failures
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
@@ -122,8 +157,20 @@ class HasikitDownloadManager @Inject constructor(
                 ExistingWorkPolicy.KEEP,
                 request
             )
-            Log.d(TAG, "startDownload enqueued WorkManager job for videoId=${video.id}")
+            Log.d(TAG, "startDownload enqueued WorkManager job for videoId=${video.id} (wifiOnly=${wifiOnly.value})")
         }
+    }
+
+    /** P1: honours the Wi-Fi only setting — UNMETERED + battery-not-low when enabled. */
+    private fun buildConstraints(): Constraints {
+        val builder = Constraints.Builder()
+        if (wifiOnly.value) {
+            builder.setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiresBatteryNotLow(true)
+        } else {
+            builder.setRequiredNetworkType(NetworkType.CONNECTED)
+        }
+        return builder.build()
     }
 
     // Pause — cancels the WorkManager worker and marks state as PAUSED in DB
@@ -170,11 +217,7 @@ class HasikitDownloadManager @Inject constructor(
 
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(inputData)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
+            .setConstraints(buildConstraints())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
 
@@ -260,16 +303,27 @@ class HasikitDownloadManager @Inject constructor(
     // Check trash for a previously deleted file and restore it if found.
     // Called by startDownload before enqueuing a new WorkManager job.
     // Returns the restored local path if successful, null otherwise.
+    // P1 fix: prefix matching used take(80) here while DownloadWorker writes take(60)
+    // names — the prefix never matched, so trash restore was dead. Also restores into
+    // customDownloadPath when set instead of always app-private Movies.
     fun restoreFromTrash(title: String): String? {
         val trash = trashDir()
         if (!trash.exists()) return null
-        // Match by sanitised title prefix — same logic DownloadWorker uses for file naming
-        val sanitised = title.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").take(80)
+        // Same sanitisation + truncation the worker uses when naming files
+        val sanitised = title.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").take(60)
         val match = trash.listFiles()?.firstOrNull { it.name.startsWith(sanitised) } ?: return null
-        val dest = File(
-            context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES) ?: context.filesDir,
-            match.name
-        )
+        val destDir = customDownloadPath.value
+            ?.takeIf { it.isNotBlank() && !it.startsWith("content://") }
+            ?.let(::File)
+        val dest = if (destDir != null) {
+            destDir.mkdirs()
+            File(destDir, match.name)
+        } else {
+            File(
+                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES) ?: context.filesDir,
+                match.name
+            )
+        }
         return if (match.renameTo(dest)) {
             Log.d(TAG, "restoreFromTrash restored ${match.name} → ${dest.absolutePath}")
             dest.absolutePath

@@ -25,7 +25,12 @@ object DatabaseModule {
         )
             // Migration 1→2: adds favorites, watch_later, watch_history tables
             // Migration 2→3: adds sourceLabel, isStreamable, uploadDate to videos table
-            .addMigrations(HasikitDatabase.MIGRATION_1_2, HasikitDatabase.MIGRATION_2_3)
+            // Migration 3→4: adds fileName/caption + FTS4 videos_fts (local search index)
+            .addMigrations(
+                HasikitDatabase.MIGRATION_1_2,
+                HasikitDatabase.MIGRATION_2_3,
+                HasikitDatabase.MIGRATION_3_4
+            )
             .build()
     }
 

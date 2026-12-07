@@ -1,0 +1,434 @@
+package com.trixsearch.hasikit.ui.screens.player
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Build
+import android.util.Log
+import android.util.Rational
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPicture
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import com.trixsearch.hasikit.player.HasikitPlayer
+import com.trixsearch.hasikit.player.TrackInfo
+import com.trixsearch.hasikit.util.Formatters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+
+/**
+ * P1 PlayerScreen decomposition (W10): the controls overlay extracted from the former
+ * 1,117-line composable. The position/duration polling lives ONLY inside
+ * [PositionBar] (W10 fix), so the ~2 Hz tick no longer re-executes the whole screen.
+ *
+ * P1 chrome fixes (W9):
+ *  - seek bar commits seekTo on RELEASE (was: a seek per drag tick)
+ *  - buffered-position percentage shown on the track row
+ *  - "Up Next" button when a queue exists
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun BoxScope.PlayerControls(
+    title: String,
+    player: HasikitPlayer,
+    isPlaying: Boolean,
+    isEnded: Boolean,
+    playbackSpeed: Float,
+    repeatMode: Int,
+    audioTracks: List<TrackInfo>,
+    subtitleTracks: List<TrackInfo>,
+    fitMode: VideoFitMode,
+    videoScale: Float,
+    onBack: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onCycleFitMode: () -> Unit,
+    onLock: () -> Unit,
+    onRotate: () -> Unit,
+    onSpeedSheet: () -> Unit,
+    onResetZoom: () -> Unit,
+    hasNextInQueue: Boolean,
+    onPlayNext: () -> Unit,
+    durationState: androidx.compose.runtime.MutableLongState
+) {
+    val context = LocalContext.current
+
+    var showAudioMenu by remember { mutableStateOf(false) }
+    var showSubtitleMenu by remember { mutableStateOf(false) }
+    var localSubtitleUri by remember { mutableStateOf<android.net.Uri?>(null) }
+
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            localSubtitleUri = uri
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+                Log.w("PlayerControls", "takePersistableUriPermission failed: ${e.message}")
+            }
+            player.loadLocalSubtitle(uri.toString())
+        }
+    }
+
+    // Top bar — safe-area padded for notches/punch holes
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .align(Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.displayCutout)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+        Text(
+            text = title,
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier
+                .weight(1f)
+                .basicMarquee(iterations = Int.MAX_VALUE),
+            maxLines = 1
+        )
+        IconButton(onClick = onCycleFitMode) { Icon(Icons.Default.AspectRatio, "Aspect Ratio", tint = Color.White) }
+        TextButton(onClick = onSpeedSheet) {
+            Text("${playbackSpeed}x", color = Color.White, fontSize = 13.sp)
+        }
+        // Audio track selector — always shown; includes Original Audio and Mute options
+        Box {
+            IconButton(onClick = { showAudioMenu = true }) { Icon(Icons.Default.Audiotrack, "Audio", tint = Color.White) }
+            DropdownMenu(expanded = showAudioMenu, onDismissRequest = { showAudioMenu = false }) {
+                if (audioTracks.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("Original Audio", fontWeight = FontWeight.Bold) },
+                        onClick = { player.setVolume(100); showAudioMenu = false }
+                    )
+                } else {
+                    audioTracks.forEach { track ->
+                        DropdownMenuItem(
+                            text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { player.selectAudioTrack(track.groupIndex); showAudioMenu = false }
+                        )
+                    }
+                }
+                DropdownMenuItem(
+                    text = { Text("Mute Audio") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeOff, null, modifier = Modifier.size(18.dp)) },
+                    onClick = { player.muteAudio(); showAudioMenu = false }
+                )
+            }
+        }
+        Box {
+            IconButton(onClick = { showSubtitleMenu = true }) { Icon(Icons.Default.ClosedCaption, "Subtitles", tint = Color.White) }
+            DropdownMenu(expanded = showSubtitleMenu, onDismissRequest = { showSubtitleMenu = false }) {
+                DropdownMenuItem(text = { Text("Off") }, onClick = { player.selectSubtitleTrack(null); showSubtitleMenu = false })
+                subtitleTracks.forEach { track ->
+                    DropdownMenuItem(
+                        text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = { player.selectSubtitleTrack(track.groupIndex); showSubtitleMenu = false }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Load Local Subtitle") },
+                    leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        showSubtitleMenu = false
+                        subtitlePickerLauncher.launch(arrayOf(
+                            "application/x-subrip",
+                            "text/x-ssa",
+                            "text/vtt",
+                            "application/octet-stream",
+                            "text/plain"
+                        ))
+                    }
+                )
+                if (localSubtitleUri != null) {
+                    DropdownMenuItem(
+                        text = { Text("✓ ${localSubtitleUri?.lastPathSegment ?: "subtitle"}", fontWeight = FontWeight.Bold, maxLines = 1) },
+                        onClick = { showSubtitleMenu = false }
+                    )
+                }
+            }
+        }
+        IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val activity = context as? Activity
+            IconButton(onClick = {
+                val vw = player.getVideoWidth()
+                val vh = player.getVideoHeight()
+                val rational = if (vw > 0 && vh > 0) {
+                    val ratio = vw.toFloat() / vh
+                    val clamped = ratio.coerceIn(1f / 2.39f, 2.39f)
+                    if (clamped >= 1f) Rational((clamped * 100).toInt(), 100)
+                    else Rational(100, (100 / clamped).toInt().coerceAtLeast(1))
+                } else Rational(16, 9)
+                activity?.enterPictureInPictureMode(
+                    android.app.PictureInPictureParams.Builder().setAspectRatio(rational).build()
+                )
+            }) {
+                Icon(Icons.Default.PictureInPicture, "PiP", tint = Color.White)
+            }
+        }
+    }
+
+    // Center controls
+    Row(
+        modifier = Modifier.align(Alignment.Center),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        IconButton(onClick = { player.seekTo(player.getCurrentPosition() - SEEK_INCREMENT_MS) }) {
+            Icon(Icons.Default.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(44.dp))
+        }
+        IconButton(onClick = onTogglePlay, modifier = Modifier.size(64.dp)) {
+            Icon(
+                when {
+                    isEnded -> Icons.Default.Replay
+                    isPlaying -> Icons.Default.Pause
+                    else -> Icons.Default.PlayArrow
+                },
+                "Play/Pause",
+                tint = Color.White,
+                modifier = Modifier.size(64.dp)
+            )
+        }
+        IconButton(onClick = { player.seekTo(player.getCurrentPosition() + SEEK_INCREMENT_MS) }) {
+            Icon(Icons.Default.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(44.dp))
+        }
+    }
+
+    // Bottom bar — position/duration polling scoped to this leaf ONLY (W10)
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        PositionBar(
+            player = player,
+            hasNextInQueue = hasNextInQueue,
+            onPlayNext = onPlayNext,
+            durationState = durationState
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { player.cycleRepeatMode() }) {
+                Icon(
+                    if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                    "Repeat",
+                    tint = if (repeatMode != Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (kotlin.math.abs(videoScale - 1f) > 0.05f) {
+                TextButton(onClick = onResetZoom) { Text("Reset Zoom", color = Color.White, fontSize = 11.sp) }
+            }
+            // Lock button — tap to lock
+            IconButton(onClick = onLock) {
+                Icon(Icons.Default.LockOpen, "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+/**
+ * W10 fix: this leaf alone polls position/duration/buffered — the old screen-wide
+ * 500 ms state writes recomposed the whole 823-line composable ~2×/s.
+ * W9 fix: Slider commits the seek ONLY on release (onValueChangeFinished); while
+ * dragging it just previews the target position, and the buffered percentage is
+ * shown next to the clock so the user can see how far ahead the stream is.
+ */
+@Composable
+private fun PositionBar(
+    player: HasikitPlayer,
+    hasNextInQueue: Boolean,
+    onPlayNext: () -> Unit,
+    durationState: androidx.compose.runtime.MutableLongState
+) {
+    var currentPosition by remember { mutableLongStateOf(0L) }
+    var videoDuration by remember { mutableLongStateOf(0L) }
+    var bufferedPct by remember { mutableStateOf(0) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubPosition by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            currentPosition = player.getCurrentPosition()
+            videoDuration = player.getDuration()
+            bufferedPct = player.getBufferedPercentage()
+            durationState.longValue = videoDuration
+            delay(500)
+        }
+    }
+
+    val displayedPosition = if (scrubbing) scrubPosition else currentPosition
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (hasNextInQueue) {
+            IconButton(onClick = onPlayNext) {
+                Icon(Icons.Default.SkipNext, "Play Next", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+        Text(
+            Formatters.formatTime(displayedPosition),
+            color = Color.White,
+            fontSize = 12.sp
+        )
+        Slider(
+            value = displayedPosition.toFloat().coerceIn(0f, videoDuration.toFloat().coerceAtLeast(1f)),
+            onValueChange = { v ->
+                // W9: preview only — no player.seekTo during the drag
+                scrubbing = true
+                scrubPosition = v.toLong()
+            },
+            onValueChangeFinished = {
+                // Commit the seek once, on release
+                scrubbing = false
+                player.seekTo(scrubPosition)
+            },
+            valueRange = 0f..videoDuration.toFloat().coerceAtLeast(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = Color.Gray
+            ),
+            thumb = {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                )
+            },
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    sliderState = sliderState,
+                    modifier = Modifier.height(3.dp),
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = Color.Gray
+                    )
+                )
+            }
+        )
+        Text(
+            "${Formatters.formatTime(videoDuration)}  (${bufferedPct}%)",
+            color = Color.White,
+            fontSize = 12.sp,
+            maxLines = 1
+        )
+    }
+}
+
+/** Speed bottom sheet. */
+@Composable
+fun SpeedBottomSheet(
+    currentSpeed: Float,
+    onSpeedSelected: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF1A1A2E)) {
+        Text(
+            "Playback Speed",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+        )
+        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+            items(SPEED_OPTIONS) { speed ->
+                val selected = speed == currentSpeed
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+                        .pointerInput(Unit) { detectTapGestures(onTap = { onSpeedSelected(speed) }) }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "${speed}x",
+                        color = if (selected) Color(0xFF2AABEE) else Color.White,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 16.sp
+                    )
+                    if (selected) Icon(Icons.Default.Check, null, tint = Color(0xFF2AABEE), modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}

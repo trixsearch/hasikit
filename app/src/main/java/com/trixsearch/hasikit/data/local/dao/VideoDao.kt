@@ -46,6 +46,10 @@ interface VideoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVideo(video: VideoEntity)
 
+    // W5: batch feed indexing — one insert statement for a whole page
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideos(videos: List<VideoEntity>)
+
     @Update
     suspend fun updateVideo(video: VideoEntity)
 
@@ -61,6 +65,17 @@ interface VideoDao {
         ORDER BY uploadDate DESC
     """)
     fun searchVideos(query: String): Flow<List<VideoEntity>>
+
+    // W5 fix: FTS4-backed Stage-1 search — inverted-index MATCH instead of a LIKE scan
+    // of every row. `videos_fts MATCH :matchQuery` uses the table-name pseudo-column.
+    @Query("""
+        SELECT v.* FROM videos v
+        JOIN videos_fts ON v.rowid = videos_fts.docid
+        WHERE videos_fts MATCH :matchQuery
+        ORDER BY v.uploadDate DESC
+        LIMIT 200
+    """)
+    fun searchVideosFts(matchQuery: String): Flow<List<VideoEntity>>
 
     // Search within downloaded videos only (Library Downloads tab search bar)
     @Query("""

@@ -121,6 +121,9 @@ fun NavGraph(
             val videos by homeViewModel.videos.collectAsState()
             val video = videos.find { it.id == videoId }
             if (video != null) {
+                // P1 Queue / Up Next — the rest of the current feed becomes the play queue;
+                // auto-advance at 95% watched (maybeAdvanceQueue) drives onPlayVideo.
+                val queue = videos.dropWhile { it.id != videoId }.drop(1).filter { it.telegramFileId.isNotBlank() }
                 PlayerScreen(
                     videoId = videoId,
                     title = video.title,
@@ -128,8 +131,13 @@ fun NavGraph(
                     videoUrl = video.videoUrl,
                     localPath = video.localPath,
                     telegramFileId = video.telegramFileId,
-                    isStreamable = video.isStreamable,
-                    isDownloaded = video.isDownloaded,
+                    fileName = video.fileName,
+                    queue = queue,
+                    onPlayVideo = { next ->
+                        navController.navigate(Screen.Player.createRoute(next.id)) {
+                            popUpTo(Screen.Player.route) { inclusive = true }
+                        }
+                    },
                     onBack = { navController.popBackStack() }
                 )
             } else {

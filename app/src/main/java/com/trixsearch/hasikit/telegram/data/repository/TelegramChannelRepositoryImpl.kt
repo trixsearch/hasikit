@@ -4,8 +4,11 @@ import android.util.Log
 import com.trixsearch.hasikit.telegram.config.TelegramSource
 import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
+import com.trixsearch.hasikit.telegram.service.TdlibPriorities
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.isActive
+import kotlin.coroutines.coroutineContext
 import org.drinkless.tdlib.TdApi
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -315,6 +318,12 @@ class TelegramChannelRepositoryImpl @Inject constructor(
             var fromMessageId = 0L
             var variantCount = 0
             while (true) {
+                // W4 fix: stop paginating as soon as the calling coroutine is cancelled
+                // (rapid typing previously stacked cancelled-but-still-running scans).
+                if (!coroutineContext.isActive) {
+                    Log.d(TAG, "[SEARCH] cancelled between Stage-A video batches — returning ${allMedia.size} so far")
+                    return Result.success(allMedia)
+                }
                 val batch = suspendCancellableCoroutine<Result<SearchBatchResult>> { cont ->
                     clientService.send(
                         TdApi.SearchChatMessages(
@@ -355,6 +364,11 @@ class TelegramChannelRepositoryImpl @Inject constructor(
             var fromMessageId = 0L
             var variantCount = 0
             while (true) {
+                // W4 fix: cancellation check between document-search batches too
+                if (!coroutineContext.isActive) {
+                    Log.d(TAG, "[SEARCH] cancelled between Stage-A2 doc batches — returning ${allMedia.size} so far")
+                    return Result.success(allMedia)
+                }
                 val batch = suspendCancellableCoroutine<Result<SearchBatchResult>> { cont ->
                     clientService.send(
                         TdApi.SearchChatMessages(
@@ -397,6 +411,11 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         var historyBatches = 0
         val maxHistoryBatches = 20 // cap at 2000 messages to avoid infinite scan
         while (historyBatches < maxHistoryBatches) {
+            // W4 fix: cancellation check between history-scan batches
+            if (!coroutineContext.isActive) {
+                Log.d(TAG, "[SEARCH] cancelled between Stage-B history batches — returning ${allMedia.size} so far")
+                return Result.success(allMedia)
+            }
             val historyResult = suspendCancellableCoroutine<TdApi.Messages?> { cont ->
                 clientService.send(
                     TdApi.GetChatHistory(chatId, historyOffset, 0, 100, false)
@@ -481,8 +500,9 @@ class TelegramChannelRepositoryImpl @Inject constructor(
                     cont.resume(fileResult.local.path)
                     return@send
                 }
+                // W2 fix: thumbnails must not preempt active playback — THUMBNAIL priority (5).
                 clientService.send(
-                    TdApi.DownloadFile(thumbnailFileId.toInt(), 32, 0, 0, true)
+                    TdApi.DownloadFile(thumbnailFileId.toInt(), TdlibPriorities.THUMBNAIL, 0, 0, true)
                 ) { result ->
                     when (result) {
                         is TdApi.File -> {
@@ -537,8 +557,9 @@ private fun TdApi.Message.toTelegramMedia(chatId: Long): TelegramMedia? {
                 thumbnailFileId = doc.thumbnail?.file?.id?.toLong(),
                 mimeType = doc.mimeType,
                 uploadDate = date,
-                // MessageDocument requires full download before playback
-                isStreamable = false
+                // W7 fix: TDLib offset downloads (TdlibStreamDataSource) can stream any
+                // byte range of any file, so MessageDocument items are streamable now.
+                isStreamable = true
             )
         }
         else -> null

@@ -14,12 +14,15 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.telegram.streaming.TdlibStreamDataSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +45,9 @@ data class TrackInfo(val groupIndex: Int, val trackIndex: Int, val label: String
 
 @Singleton
 class HasikitPlayer @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    // TDLib streaming — provides the offset-download DataSource (W1/W7 fix)
+    private val telegramClientService: TelegramClientService
 ) {
     private var exoPlayer: ExoPlayer? = null
     // MediaSession — exposes playback to lock screen, notification, Bluetooth, Android Auto
@@ -99,7 +104,11 @@ class HasikitPlayer @Inject constructor(
             .setUserAgent(USER_AGENT)
             .setDefaultRequestProperties(mapOf("Accept" to "video/*, */*", "Accept-Encoding" to "identity"))
 
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+        // W1/W7 fix: TdlibStreamDataSource serves tdlib-stream:// URIs from TDLib offset
+        // downloads (seekable streaming incl. documents). DefaultDataSource keeps handling
+        // file://, http(s):// itself and delegates unknown schemes to our factory.
+        val tdlibStreamFactory = DataSource.Factory { TdlibStreamDataSource(telegramClientService) }
+        val dataSourceFactory = DefaultDataSource.Factory(context, tdlibStreamFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
 
         exoPlayer = ExoPlayer.Builder(context)
@@ -223,17 +232,23 @@ class HasikitPlayer @Inject constructor(
         return parts.joinToString(" | ")
     }
 
-    private fun mimeTypeForUrl(url: String): String? = when {
-        url.endsWith(".mp4", ignoreCase = true) || url.endsWith(".m4v", ignoreCase = true) -> MimeTypes.VIDEO_MP4
-        url.endsWith(".webm", ignoreCase = true) -> MimeTypes.VIDEO_WEBM
-        url.endsWith(".mkv", ignoreCase = true) -> MimeTypes.VIDEO_MATROSKA
-        // MOV and QT use MP4 container parser in ExoPlayer
-        url.endsWith(".mov", ignoreCase = true) || url.endsWith(".qt", ignoreCase = true) -> MimeTypes.VIDEO_MP4
-        // 3GP is natively supported by ExoPlayer via MP4 parser
-        url.endsWith(".3gp", ignoreCase = true) || url.endsWith(".3g2", ignoreCase = true) -> "video/3gpp"
-        // AVI, FLV, WMV, MTS, SVI — not natively supported by ExoPlayer/Media3
-        // Returning null lets ExoPlayer attempt auto-detection; may result in playback error
-        else -> null
+    private fun mimeTypeForUrl(url: String): String? {
+        // tdlib-stream URIs carry the extension as ?ext= — e.g. tdlib-stream://123?ext=mkv
+        val ext = url.substringAfterLast("ext=", "")
+            .substringBefore("&").substringBefore("#").lowercase()
+        val effective = if (ext.isNotBlank()) "." + ext else url
+        return when {
+            effective.endsWith(".mp4", ignoreCase = true) || effective.endsWith(".m4v", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+            effective.endsWith(".webm", ignoreCase = true) -> MimeTypes.VIDEO_WEBM
+            effective.endsWith(".mkv", ignoreCase = true) -> MimeTypes.VIDEO_MATROSKA
+            // MOV and QT use MP4 container parser in ExoPlayer
+            effective.endsWith(".mov", ignoreCase = true) || effective.endsWith(".qt", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+            // 3GP is natively supported by ExoPlayer via MP4 parser
+            effective.endsWith(".3gp", ignoreCase = true) || effective.endsWith(".3g2", ignoreCase = true) -> "video/3gpp"
+            // AVI, FLV, WMV, MTS, SVI — not natively supported by ExoPlayer/Media3
+            // Returning null lets ExoPlayer attempt auto-detection; may result in playback error
+            else -> null
+        }
     }
 
     fun playVideo(url: String, startPosition: Long = 0L, videoId: String = "", title: String = "", thumbnailPath: String? = null) {

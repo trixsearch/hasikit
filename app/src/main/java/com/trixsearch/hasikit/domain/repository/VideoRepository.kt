@@ -14,11 +14,15 @@ interface VideoRepository {
     fun getDownloadedVideos(): Flow<List<Video>>
     suspend fun getVideoById(id: String): Video?
     suspend fun insertVideo(video: Video)
+    // W5: batch feed indexing — upserts a page of feed items into videos + FTS
+    suspend fun indexFeedVideos(videos: List<Video>)
     suspend fun updateVideo(video: Video)
     suspend fun deleteVideo(video: Video)
 
     // Stage 1 local search — instant results from Room before Telegram search completes
     fun searchVideos(query: String): Flow<List<Video>>
+    // W5: FTS4-backed instant search (inverted index; microseconds even on 100k rows)
+    fun searchVideosFts(query: String): Flow<List<Video>>
     // Search within downloaded videos only (Library Downloads tab)
     fun searchDownloadedVideos(query: String): Flow<List<Video>>
 
@@ -44,6 +48,8 @@ interface VideoRepository {
 
     // ── Downloads ─────────────────────────────────────────────────────────────
     fun getAllDownloads(): Flow<List<DownloadTask>>
+    // One-shot list — used by startup reconciliation (W8)
+    suspend fun getAllDownloadsOnce(): List<DownloadTask>
     fun getActiveDownloads(): Flow<List<DownloadTask>>
     suspend fun getDownload(videoId: String): DownloadTask?
     suspend fun saveDownload(download: DownloadTask)
