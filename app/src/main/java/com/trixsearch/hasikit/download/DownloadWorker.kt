@@ -320,7 +320,8 @@ class DownloadWorker @AssistedInject constructor(
             .setSilent(true)
             .setProgress(100, progressPct, progressPct == 0)
             // v1.1.4: pause + stop straight from the notification shade
-            .addActions(actionButtons())
+            // (addAction per action — NotificationCompat.Builder has no List variant)
+            .apply { actionButtons().forEach { addAction(it) } }
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             androidx.work.ForegroundInfo(

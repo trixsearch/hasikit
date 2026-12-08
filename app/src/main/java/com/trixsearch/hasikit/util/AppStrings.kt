@@ -240,7 +240,7 @@ object AppStrings {
         "verification_code" to "Verification Code",
         "verify_code" to "Verify Code",
         "wrong_number" to "Wrong number? Go back",
-        "tos_note" to "By continuing you agree to Telegram's Terms of Service.\nHasikit does not store your credentials."
+        "tos_note" to "By continuing you agree to Telegram's Terms of Service.\nHasikit does not store your credentials.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "Theme Style",
@@ -455,7 +455,7 @@ object AppStrings {
         "verification_code" to "वेरिफिकेशन कोड",
         "verify_code" to "कोड सत्यापित करें",
         "wrong_number" to "गलत नंबर? वापस जाएँ",
-        "tos_note" to "आगे बढ़कर आप टेलीग्राम की सेवा शर्तें मानते हैं।\nHasikit आपकी जानकारी सेव नहीं करता।"
+        "tos_note" to "आगे बढ़कर आप टेलीग्राम की सेवा शर्तें मानते हैं।\nHasikit आपकी जानकारी सेव नहीं करता।",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "थीम स्टाइल",
@@ -670,7 +670,7 @@ object AppStrings {
         "verification_code" to "वेरिफिकेशन कोड",
         "verify_code" to "कोड सत्यापित करा",
         "wrong_number" to "चुकीचा नंबर? मागे जा",
-        "tos_note" to "पुढे जाऊन तुम्ही टेलिग्रामच्या सेवा अटी मान्य करता.\nHasikit तुमची माहिती साठवत नाही."
+        "tos_note" to "पुढे जाऊन तुम्ही टेलिग्रामच्या सेवा अटी मान्य करता.\nHasikit तुमची माहिती साठवत नाही.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "थीम शैली",
@@ -885,7 +885,7 @@ object AppStrings {
         "verification_code" to "சரிபார்ப்புக் குறியீடு",
         "verify_code" to "குறியீட்டை உறுதிப்படுத்து",
         "wrong_number" to "தவறான எண்? பின்னால் செல்",
-        "tos_note" to "தொடர்வதன் மூலம் டெலிகிராம் சேவை விதிகளை ஏற்கிறீர்கள்.\nHasikit உங்கள் விவரங்களைச் சேமிக்காது."
+        "tos_note" to "தொடர்வதன் மூலம் டெலிகிராம் சேவை விதிகளை ஏற்கிறீர்கள்.\nHasikit உங்கள் விவரங்களைச் சேமிக்காது.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "தீம் நடை",
@@ -1100,7 +1100,7 @@ object AppStrings {
         "verification_code" to "వెరిఫికేషన్ కోడ్",
         "verify_code" to "కోడ్ ధృవీకరించు",
         "wrong_number" to "నంబర్ తప్పా? వెనుకకు వెళ్ళు",
-        "tos_note" to "కొనసాగడం ద్వారా టెలిగ్రామ్ సేవా నిబంధనలను అంగీకరిస్తున్నారు.\nHasikit మీ సమాచారాన్ని నిలువ చేయదు."
+        "tos_note" to "కొనసాగడం ద్వారా టెలిగ్రామ్ సేవా నిబంధనలను అంగీకరిస్తున్నారు.\nHasikit మీ సమాచారాన్ని నిలువ చేయదు.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "థీమ్ శైలి",
@@ -1315,7 +1315,7 @@ object AppStrings {
         "verification_code" to "ವೆರಿಫಿಕೇಶನ್ ಕೋಡ್",
         "verify_code" to "ಕೋಡ್ ದೃಢೀಕರಿಸು",
         "wrong_number" to "ಸಂಖ್ಯೆ ತಪ್ಪಾ? ಹಿಂದೆ ಹೋಗಿ",
-        "tos_note" to "ಮುಂದುವರಿಸುವ ಮೂಲಕ ಟೆಲಿಗ್ರಾಂ ಸೇವಾ ನಿಯಮಗಳನ್ನು ಒಪ್ಪುತ್ತೀರಿ.\nHasikit ನಿಮ್ಮ ಮಾಹಿತಿ ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ."
+        "tos_note" to "ಮುಂದುವರಿಸುವ ಮೂಲಕ ಟೆಲಿಗ್ರಾಂ ಸೇವಾ ನಿಯಮಗಳನ್ನು ಒಪ್ಪುತ್ತೀರಿ.\nHasikit ನಿಮ್ಮ ಮಾಹಿತಿ ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "ಥೀಮ್ ಶೈಲಿ",
@@ -1530,7 +1530,7 @@ object AppStrings {
         "verification_code" to "വെരിഫിക്കേഷൻ കോഡ്",
         "verify_code" to "കോഡ് സ്ഥിരീകരിക്കുക",
         "wrong_number" to "നമ്പർ തെറ്റാണോ? പിന്നോട്ട് പോകുക",
-        "tos_note" to "തുടരുന്നതിലൂടെ ടെലിഗ്രാം സേവന നിബന്ധനകൾ അംഗീകരിക്കുന്നു.\nHasikit നിങ്ങളുടെ വിവരങ്ങൾ സൂക്ഷിക്കില്ല."
+        "tos_note" to "തുടരുന്നതിലൂടെ ടെലിഗ്രാം സേവന നിബന്ധനകൾ അംഗീകരിക്കുന്നു.\nHasikit നിങ്ങളുടെ വിവരങ്ങൾ സൂക്ഷിക്കില്ല.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "തീം ശൈലി",
@@ -1745,7 +1745,7 @@ object AppStrings {
         "verification_code" to "વેરિફિકેશન કોડ",
         "verify_code" to "કોડ ચકાસો",
         "wrong_number" to "ખોટો નંબર? પાછળ જાઓ",
-        "tos_note" to "આગળ વધીને તમે ટેલિગ્રામની સેવા શરતો સ્વીકારો છો.\nHasikit તમારી માહિતી સંગ્રહતું નથી."
+        "tos_note" to "આગળ વધીને તમે ટેલિગ્રામની સેવા શરતો સ્વીકારો છો.\nHasikit તમારી માહિતી સંગ્રહતું નથી.",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "થીમ શૈલી",
@@ -1960,7 +1960,7 @@ object AppStrings {
         "verification_code" to "ਵੈਰੀਫਿਕੇਸ਼ਨ ਕੋਡ",
         "verify_code" to "ਕੋਡ ਤਸਦੀਕ ਕਰੋ",
         "wrong_number" to "ਗ਼ਲਤ ਨੰਬਰ? ਵਾਪਸ ਜਾਓ",
-        "tos_note" to "ਅੱਗੇ ਵਧ ਕੇ ਤੁਸੀਂ ਟੈਲੀਗ੍ਰਾਮ ਦੀਆਂ ਸੇਵਾ ਸ਼ਰਤਾਂ ਮੰਨਦੇ ਹੋ।\nHasikit ਤੁਹਾਡੀ ਜਾਣਕਾਰੀ ਸਾਂਭਦਾ ਨਹੀਂ।"
+        "tos_note" to "ਅੱਗੇ ਵਧ ਕੇ ਤੁਸੀਂ ਟੈਲੀਗ੍ਰਾਮ ਦੀਆਂ ਸੇਵਾ ਸ਼ਰਤਾਂ ਮੰਨਦੇ ਹੋ।\nHasikit ਤੁਹਾਡੀ ਜਾਣਕਾਰੀ ਸਾਂਭਦਾ ਨਹੀਂ।",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "ਥੀਮ ਸਟਾਈਲ",
@@ -2175,7 +2175,7 @@ object AppStrings {
         "verification_code" to "ভেরিফিকেশন কোড",
         "verify_code" to "কোড নিশ্চিত করুন",
         "wrong_number" to "নম্বর ভুল? ফিরে যান",
-        "tos_note" to "চালিয়ে গেলে আপনি টেলিগ্রামের সেবা শর্ত মেনে নিচ্ছেন।\nHasikit আপনার তথ্য রাখে না।"
+        "tos_note" to "চালিয়ে গেলে আপনি টেলিগ্রামের সেবা শর্ত মেনে নিচ্ছেন।\nHasikit আপনার তথ্য রাখে না।",
         // v1.1.4 additions — theme style, in-app channel join, chat
         // attachments, login-screen strings, notification actions
         "theme_style" to "থিম স্টাইল",
