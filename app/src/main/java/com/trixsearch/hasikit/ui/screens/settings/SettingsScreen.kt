@@ -44,6 +44,9 @@ import com.trixsearch.hasikit.BuildConfig
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.download.HasikitDownloadManager
 import com.trixsearch.hasikit.themeDataStore
+import com.trixsearch.hasikit.ui.components.WavySlider
+import com.trixsearch.hasikit.util.HapticLevel
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.ui.theme.AppTheme
 import com.trixsearch.hasikit.ui.theme.ThemeStyle
 import com.trixsearch.hasikit.ACCENT_KEY
@@ -646,13 +649,15 @@ private fun allSections(): List<SettingsSection> = listOf(
     SettingsSection("account", t("settings_account"), Icons.Default.AccountCircle, listOf("account", "telegram", "login", "profile", "phone", "user")),
     SettingsSection("sources", t("settings_sources"), Icons.Default.Subscriptions, listOf("source", "channel", "telegram", "media", "content")),
     SettingsSection("player", t("settings_player"), Icons.Default.PlayCircle, listOf("player", "playback", "auto", "quality", "speed", "stream", "call", "headphone", "background", "audio", "lock")),
+    // v1.1.5: whole-app touch vibration — Sanskrit intensity levels निम्न/मध्यम/उच्च/अति-उच्च
+    SettingsSection("haptics", t("settings_haptics"), Icons.Default.Vibration, listOf("haptic", "vibration", "touch", "feedback", "nimna", "madhyam", "uchch", "ati")),
     SettingsSection("downloads", t("settings_downloads"), Icons.Default.Download, listOf("download", "wifi", "network", "location", "folder")),
     SettingsSection("appearance", t("settings_appearance"), Icons.Default.Palette, listOf("appearance", "theme", "dark", "light", "color")),
     SettingsSection("language", t("settings_language"), Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
     // Advanced settings section — dangerous options moved here from main settings
     SettingsSection("advanced", t("settings_advanced"), Icons.Default.Tune, listOf("advanced", "cache", "clear", "delete", "telegram", "reset", "aspect", "ratio", "custom")),
     SettingsSection("request", t("settings_request"), Icons.Default.MovieFilter, listOf("request", "movie", "anime", "series", "content", "bot")),
-    SettingsSection("about", t("settings_about"), Icons.Default.Info, listOf("about", "version", "developer", "github", "website", "trixsearch")),
+    SettingsSection("about", t("settings_about"), Icons.Default.Info, listOf("about", "version", "developer", "github", "website", "trixsearch", "update")),
     // Sign Out moved to bottom — users rarely need it
     SettingsSection("signout", t("settings_sign_out"), Icons.AutoMirrored.Filled.ExitToApp, listOf("logout", "sign out", "exit", "session"))
 )
@@ -786,6 +791,8 @@ fun SettingsScreen(
                             autoplayNext = autoplayNext,
                             onAutoplayNext = viewModel::setAutoplayNext
                         )
+                        // v1.1.5: touch-vibration section — enable/disable + Sanskrit levels
+                        "haptics" -> HapticsSection()
                         "downloads" -> DownloadsSection(
                             wifiOnly = wifiOnly,
                             onWifiOnly = viewModel::setWifiOnly,
@@ -1428,12 +1435,100 @@ private fun StorageSection(
     }
 }
 
+/**
+ * v1.1.5: whole-app TOUCH VIBRATION section (request: "add vibration in the whole
+ * app, and the vibration is by default set on low, but there sould be an option to
+ * disable touch vibration in the whole app … in the option make a progress bar
+ * someone can select how much vibration he needs Nimna, Madhyam, Uchch, ati-uccha
+ * … when someone select give a response back with same amount of vibration he
+ * selects with icons low = half moon, medium is full moon, high is sun, very high
+ * is Angry sun … make sure the sanskrit names are always be there").
+ *
+ *  - Toggle: touch vibration ON/OFF (whole app; default ON at निम्न).
+ *  - Wavy M3-Expressive slider with the four Sanskrit levels — every selection
+ *    answers with exactly that much vibration.
+ */
+@Composable
+private fun HapticsSection() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf<Boolean?>(null) }
+    var level by remember { mutableStateOf<HapticLevel?>(null) }
+    LaunchedEffect(Unit) {
+        context.settingsDataStore.data.collect { prefs ->
+            if (enabled == null) enabled = prefs[Haptics.KEY_ENABLED] ?: true
+            if (level == null) level = HapticLevel.fromKey(prefs[Haptics.KEY_LEVEL])
+        }
+    }
+    val on = enabled ?: true
+    val currentLevel = level ?: HapticLevel.NIMNA
+
+    fun pick(l: HapticLevel) {
+        level = l
+        // Response back with the SAME amount of vibration the user selects
+        Haptics.perform(l)
+        Haptics.setLevel(context, l)
+    }
+
+    SettingsGroup(t("settings_haptics"), Icons.Default.Vibration) {
+        SettingsToggleRow(
+            icon = Icons.Default.Vibration,
+            title = t("haptics_touch"),
+            subtitle = t("haptics_touch_hint"),
+            checked = on,
+            onCheckedChange = { v ->
+                Haptics.tap()
+                enabled = v
+                Haptics.setEnabled(context, v)
+            }
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        ListItem(
+            headlineContent = { Text(t("haptics_level"), fontWeight = FontWeight.Medium) },
+            supportingContent = { Text(t("haptics_level_hint"), style = MaterialTheme.typography.bodySmall) },
+            leadingContent = { Icon(currentLevel.icon, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = {
+                // Sanskrit name ALWAYS present — "निम्न (Nimna)" style
+                Text(currentLevel.label, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            }
+        )
+        // The intensity "progress bar" — the M3 Expressive WAVY slider, 4 steps
+        WavySlider(
+            value = currentLevel.ordinal.toFloat(),
+            onValueChange = { v ->
+                val snapped = HapticLevel.entries[v.toInt().coerceIn(0, HapticLevel.entries.lastIndex)]
+                if (snapped != level) pick(snapped)
+            },
+            onValueChangeFinished = { level?.let { Haptics.setLevel(context, it) } },
+            valueRange = 0f..HapticLevel.entries.lastIndex.toFloat(),
+            steps = HapticLevel.entries.size - 2,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        // The four levels as icon chips — half moon / full moon / sun / angry sun
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HapticLevel.entries.forEach { l ->
+                FilterChip(
+                    selected = l == currentLevel,
+                    onClick = { pick(l) },
+                    label = { Text(l.devanagari, style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = { Icon(l.icon, null, Modifier.size(16.dp)) }
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun AboutSection(onOpenChat: () -> Unit) {
     val context = LocalContext.current
-    // PDF: in-app update check (soft 1.x→1.y, forced on major bump) + dynamic version
+    // v1.1.5 update policy (request): the About row NO LONGER auto-checks on every
+    // Settings visit — checks run on app open / day change (HomeViewModel) and ONLY
+    // on an explicit tap here. No-update → the M3 animated "already latest" popup.
     var update by remember { mutableStateOf<com.trixsearch.hasikit.update.AppUpdate?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var upToDate by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val runCheck: () -> Unit = {
         if (!checking) {
@@ -1441,12 +1536,15 @@ private fun AboutSection(onOpenChat: () -> Unit) {
                 checking = true
                 update = com.trixsearch.hasikit.update.AppUpdateChecker(context).checkForUpdate()
                 checking = false
+                if (update == null) upToDate = true
             }
         }
     }
-    LaunchedEffect(Unit) { runCheck() }
     update?.let { u ->
         com.trixsearch.hasikit.update.UpdateDialog(update = u, onDismiss = { update = null })
+    }
+    if (upToDate) {
+        com.trixsearch.hasikit.update.UpToDateDialog(onDismiss = { upToDate = false })
     }
     SettingsGroup(t("settings_about"), Icons.Default.Info) {
         Row(
@@ -1503,7 +1601,7 @@ private fun AboutSection(onOpenChat: () -> Unit) {
                 else Icon(Icons.Default.Update, null, tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             },
             trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-            modifier = Modifier.clickable { runCheck() }
+            modifier = Modifier.clickable { Haptics.tap(); runCheck() }
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsLinkRow(
@@ -1554,7 +1652,9 @@ private fun SettingsToggleRow(icon: ImageVector, title: String, subtitle: String
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
         leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) }
+        trailingContent = {
+            Switch(checked = checked, onCheckedChange = { v -> Haptics.tap(); onCheckedChange(v) })
+        }
     )
 }
 
@@ -1571,7 +1671,7 @@ private fun SettingsClickRow(
         supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
         leadingContent = { Icon(icon, null, tint = tintColor) },
         trailingContent = { Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier.clickable { Haptics.tap(); onClick() }
     )
 }
 
@@ -1608,7 +1708,7 @@ private fun AccentSwatch(
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
             .size(34.dp)
-            .clickable(onClick = onClick)
+            .clickable { Haptics.tap(); onClick() }
             .background(color, CircleShape),
         contentAlignment = Alignment.Center
     ) {

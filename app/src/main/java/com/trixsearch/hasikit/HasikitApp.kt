@@ -28,6 +28,9 @@ class HasikitApp : Application(), Configuration.Provider {
         super.onCreate()
         Log.d(TAG, "Application started — packageName=$packageName")
         Log.d(TAG, "Android SDK=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MODEL}")
+        // v1.1.5: whole-app touch vibration — the haptics engine caches the Vibrator
+        // and mirrors the enabled/level prefs (निम्न/मध्यम/उच्च/अति-उच्च) from DataStore.
+        com.trixsearch.hasikit.util.Haptics.initialize(this)
         logBuildConfig()
         logStorageInfo()
         // v1.1.3 updater cleanup: delete update APKs left in the public Downloads

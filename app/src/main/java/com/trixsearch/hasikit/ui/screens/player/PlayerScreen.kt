@@ -20,14 +20,20 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -53,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -155,7 +162,6 @@ fun PlayerScreen(
     var volumeFeedback by remember { mutableStateOf<String?>(null) }
     var brightnessFeedback by remember { mutableStateOf<String?>(null) }
     var speedFeedback by remember { mutableStateOf<String?>(null) }
-    var lockedTapMessage by remember { mutableStateOf<String?>(null) }
     var videoScale by remember { mutableFloatStateOf(1f) }
     var isLandscape by remember { mutableStateOf(true) }
     // Horizontal seek preview — shows target timestamp while finger is dragging
@@ -164,8 +170,6 @@ fun PlayerScreen(
     // End countdown overlay
     var endCountdown by remember { mutableIntStateOf(0) }
     var showEndCountdown by remember { mutableStateOf(false) }
-    // Locked-tap unlock chip visibility (W9 vega pattern: temporary unlock button)
-    var showUnlockChip by remember { mutableStateOf(false) }
     // Black screen fix: tracks when player.initialize() has completed
     var playerInitialized by remember { mutableStateOf(false) }
     // Shared duration holder — written by PositionBar's leaf poller (W10), read by the
@@ -180,14 +184,6 @@ fun PlayerScreen(
         if (showControls && !isLocked) {
             delay(CONTROLS_HIDE_DELAY)
             showControls = false
-        }
-    }
-
-    // Locked-tap unlock chip auto-dismisses after 10 s
-    LaunchedEffect(showUnlockChip) {
-        if (showUnlockChip) {
-            delay(LOCKED_TAP_DISMISS_MS)
-            showUnlockChip = false
         }
     }
 
@@ -518,12 +514,14 @@ fun PlayerScreen(
                 scope = controlsScope
             )
         } else {
-            // LOCKED — full screen tap reveals a temporary unlock chip (W9 vega pattern)
+            // LOCKED — inert full-screen layer that swallows taps so they never reach
+            // the AndroidView below (v1.1.5: no more temporary unlock chip; the
+            // always-visible unlock button at the bottom of the Box is the affordance).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        detectTapGestures(onTap = { showUnlockChip = true })
+                        detectTapGestures(onTap = { })
                     }
             )
         }
@@ -540,7 +538,6 @@ fun PlayerScreen(
         volumeFeedback?.let { FeedbackPill(it, Modifier.align(Alignment.CenterStart).padding(start = 40.dp, bottom = 80.dp)) }
         brightnessFeedback?.let { FeedbackPill(it, Modifier.align(Alignment.CenterEnd).padding(end = 40.dp, bottom = 80.dp)) }
         fitOverlayText?.let { FeedbackPill(it, Modifier.align(Alignment.Center).padding(bottom = 80.dp)) }
-        lockedTapMessage?.let { FeedbackPill(it, Modifier.align(Alignment.Center).padding(bottom = 80.dp)) }
 
         BufferingIndicator(
             isBuffering = isBuffering,
@@ -557,21 +554,53 @@ fun PlayerScreen(
             )
         }
 
-        // Locked-tap unlock chip (W9 vega pattern: temporary unlock button, 10 s auto-dismiss)
-        if (isLocked) {
-            AnimatedVisibility(visible = showUnlockChip, enter = fadeIn(), exit = fadeOut()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                        .clickable { isLocked = false; showControls = true; showUnlockChip = false }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Lock, null, tint = Color.Yellow)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Unlock", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
+        // v1.1.5: the old temporary center unlock chip is REPLACED by the
+        // always-visible unlock button below (white, black border, grey shadow).
+
+        // v1.1.5: LOCKED-STATE UNLOCK BUTTON — always visible while locked, bottom
+        // centre, rendered LAST so it is the topmost (fully clickable) element.
+        // White fill + black border + grey shadow per the request ("the unlock
+        // button goes all the way Up, which is not clickable, make it clickable and
+        // make it of white color with black border and grey shadow"). Pops in with
+        // the M3 expressive spring scale.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isLocked,
+            enter = androidx.compose.animation.scaleIn(
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                )
+            ) + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 24.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = CircleShape,
+                        ambientColor = Color(0xFF9E9E9E),
+                        spotColor = Color(0xFF6E6E6E)
+                    )
+                    .background(Color.White, CircleShape)
+                    .border(2.dp, Color.Black, CircleShape)
+                    .clickable {
+                        com.trixsearch.hasikit.util.Haptics.tap()
+                        isLocked = false
+                        showControls = true
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.LockOpen,
+                    contentDescription = "Unlock player",
+                    tint = Color.Black,
+                    modifier = Modifier.size(28.dp)
+                )
             }
         }
 
@@ -599,9 +628,8 @@ fun PlayerScreen(
 
         // Controls overlay — W9: auto-hides after 3 s; any tap toggles
         AnimatedVisibility(visible = showControls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (isLocked) 0.2f else 0.45f))) {
-                if (!isLocked) {
-                    PlayerControls(
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))) {
+                PlayerControls(
                         title = title,
                         player = player,
                         isPlaying = isPlaying,
@@ -639,15 +667,6 @@ fun PlayerScreen(
                         seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) },
                         enabledControls = playerControlLayout.toSet()
                     )
-                } else {
-                    // Minimal locked state: only the unlock affordance
-                    IconButton(
-                        onClick = { isLocked = false; showControls = true },
-                        modifier = Modifier.align(Alignment.Center)
-                    ) {
-                        Icon(Icons.Default.LockOpen, "Unlock", tint = Color.White)
-                    }
-                }
             }
         }
 

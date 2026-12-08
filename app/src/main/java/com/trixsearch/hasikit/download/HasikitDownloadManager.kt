@@ -91,6 +91,17 @@ class HasikitDownloadManager @Inject constructor(
         try {
             val active = repository.getAllDownloadsOnce()
             for (task in active) {
+                val video = repository.getVideoById(task.videoId)
+                // v1.1.5 HEAL: rows stuck at FAILED while the video IS downloaded
+                // (leftovers from pre-v1.1.5 late-failures — the main screen showed
+                // "Failed" on fully downloaded videos) are restored to COMPLETED.
+                if (task.state == DownloadState.FAILED && video?.isDownloaded == true) {
+                    Log.w(TAG, "reconcileStaleDownloads — healing FAILED→COMPLETED videoId=${task.videoId}")
+                    repository.saveDownload(
+                        task.copy(state = DownloadState.COMPLETED, progress = 1f, localPath = task.localPath ?: video?.localPath)
+                    )
+                    continue
+                }
                 if (task.state != DownloadState.DOWNLOADING && task.state != DownloadState.QUEUED) continue
                 val workInfos = workManager.getWorkInfosForUniqueWork(DownloadWorker.workName(task.videoId)).get()
                 val running = workInfos.any { !it.state.isFinished && it.state != WorkInfo.State.CANCELLED }

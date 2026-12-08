@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -60,6 +64,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.ui.components.CurvyLoader
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.t
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -296,10 +301,13 @@ fun MaintainerChatScreen(
     }
 
     Scaffold(
-        // v1.1.4 keyboard-gap fix: only the IME inset pads the content (the outer
-        // main Scaffold already handles the bottom navigation bar area); the
-        // previous default systemBars inset double-padded against imePadding and
-        // left the reported "big space between the chat input and the keyboard".
+        // v1.1.5 keyboard-gap fix round 2: the outer MainActivity Scaffold no longer
+        // shows the bottom NavigationBar on this route (it was the ~80dp gap between
+        // the input bar and the keyboard), and this column pads the UNION of the IME
+        // and navigation-bar insets — exactly one of the two is ever active, so the
+        // input sticks flush to the keyboard when open and to the gesture bar when
+        // closed (request: "message typing area is too much above from real keyboard,
+        // make it stick too it, remove all the padding").
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
@@ -339,7 +347,7 @@ fun MaintainerChatScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -410,7 +418,7 @@ fun MaintainerChatScreen(
                 ) {
                     // v1.1.4: Attach files (request) — any file type
                     IconButton(
-                        onClick = { runCatching { attachLauncher.launch("*/*") } },
+                        onClick = { Haptics.tap(); runCatching { attachLauncher.launch("*/*") } },
                         enabled = ui.botChatId != null
                     ) {
                         Icon(
@@ -431,6 +439,7 @@ fun MaintainerChatScreen(
                     Spacer(Modifier.width(8.dp))
                     IconButton(
                         onClick = {
+                            Haptics.tap()
                             viewModel.send(input.trim())
                             input = ""
                         },

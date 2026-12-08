@@ -71,7 +71,12 @@ val THEME_STYLE_KEY = stringPreferencesKey("theme_style")
 private val HIDE_BOTTOM_NAV_ROUTES = setOf(
     Screen.Auth.route,
     Screen.Splash.route,
-    Screen.Player.route
+    Screen.Player.route,
+    // v1.1.5: full-screen chat UIs hide the bottom bar — its ~80dp height was
+    // the gap between the chat input bar and the keyboard (request: "message
+    // typing area is too much above from real keyboard, make it stick to it").
+    Screen.MaintainerChat.route,
+    Screen.RequestContent.route
 )
 
 @AndroidEntryPoint
@@ -238,6 +243,7 @@ class MainActivity : ComponentActivity() {
                                         },
                                         selected = selected,
                                         onClick = {
+                                            com.trixsearch.hasikit.util.Haptics.tap()
                                             navController.navigate(screen.route) {
                                                 popUpTo(Screen.Home.route) {
                                                     saveState = true

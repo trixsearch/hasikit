@@ -20,6 +20,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.util.AppLanguage
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.LanguageManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -84,6 +85,7 @@ fun LanguageScreen(
                         }
                     },
                     modifier = Modifier.clickable {
+                        Haptics.tap()
                         // v1.1.4 single-click fix: write the SharedPreferences SYNCHRONOUSLY
                         // first, THEN trigger the async DataStore write and recreate —
                         // attachBaseContext reads the prefs file during recreate and the

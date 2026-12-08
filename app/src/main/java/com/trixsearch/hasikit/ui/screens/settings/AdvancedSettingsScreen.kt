@@ -19,6 +19,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.download.DownloadGate
+import com.trixsearch.hasikit.ui.components.WavySlider
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.t
 
 // P2 ControlLayout persistence key — shared with PlayerScreen
@@ -151,7 +153,10 @@ fun AdvancedSettingsScreen(
                         leadingContent = { Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary) },
                         trailingContent = { Text("$limit", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
                     )
-                    Slider(
+                    // v1.1.5: M3 Expressive WAVY slider (request: "use the
+                    // expressive things only … change all the components of this
+                    // from app bar, slider") — the recent-searches count picker.
+                    WavySlider(
                         value = limit.toFloat(),
                         onValueChange = { v ->
                             val snapped = v.toInt().coerceIn(
@@ -161,6 +166,7 @@ fun AdvancedSettingsScreen(
                             historyLimit = snapped
                         },
                         onValueChangeFinished = {
+                            Haptics.tap()
                             editorScope.launch {
                                 context.settingsDataStore.edit {
                                     it[com.trixsearch.hasikit.search.SearchHistoryManager.limitKey] = limit

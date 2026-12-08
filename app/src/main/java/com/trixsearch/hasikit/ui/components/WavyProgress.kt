@@ -33,13 +33,16 @@ import androidx.compose.ui.unit.dp
  * actually LinearWavyProgressIndicator … use CircularWavyProgressIndicator with pixel
  * theme with Wavy one", see m3.material.io/components/progress-indicators).
  *
- * Faithful Material 3 Expressive "wavy" indicator pair implemented on Canvas so it
- * runs on the app's current Compose stack without a dependency upgrade:
+ * v1.1.5 FIX: the wave rendered as a STRAIGHT line on device (request: "I see
+ * LinearWavyProgressIndicator bar, but the line that shows it lacks is straight") —
+ * the old canvas was only stroke*2.2 ≈ 9dp tall and the amplitude was further
+ * damped by progress (0.3+0.7p), so the sine never became visible. Now the canvas
+ * is at least 14dp tall, amplitude fills the full half-height and stays constant
+ * while animating — the m3.material.io loading-indicator wave is clearly readable.
  *
  *  - LinearWavyProgressIndicator  — use where there is WIDTH/space (download rows,
- *    cards, dialogs). Sine-wave stroke whose AMPLITUDE ramps with progress (M3
- *    behavior: waves flatten while animating to a new value, grow when resting),
- *    faint track + stop indicator dot at the track end.
+ *    cards, dialogs). Sine-wave stroke, faint straight track + stop indicator dot
+ *    at the track end.
  *  - CircularWavyProgressIndicator — use where space is tight (buttons, inline
  *    rows, search spinners). Wavy circular arc that indeterminately rotates.
  *
@@ -57,8 +60,8 @@ fun LinearWavyProgressIndicator(
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
     stroke: Dp = 4.dp,
-    amplitude: Float = 0.9f,        // 0..1 — fraction of the height the wave reaches
-    wavelength: Dp = 18.dp,
+    amplitude: Float = 1f,            // 0..1 — fraction of the half-height the wave reaches
+    wavelength: Dp = 24.dp,
     indeterminate: Boolean = false
 ) {
     val wavePhase by rememberInfiniteTransition(label = "wavyLinear").animateFloat(
@@ -73,7 +76,8 @@ fun LinearWavyProgressIndicator(
 
     val strokePx = with(LocalDensity.current) { stroke.toPx() }
     val wavelengthPx = with(LocalDensity.current) { wavelength.toPx() }
-    val height = stroke * 2.2f
+    // v1.1.5: minimum 14dp canvas so the wave is actually VISIBLE (was stroke*2.2 ≈ 9dp)
+    val height = maxOf(stroke * 3.5f, 14.dp)
 
     Canvas(
         modifier = modifier
@@ -86,6 +90,7 @@ fun LinearWavyProgressIndicator(
         val h = size.height
         val mid = h / 2f
         val p = progress().coerceIn(0f, 1f)
+        // v1.1.5: full half-height amplitude (minus the stroke) — no progress damping
         val ampPx = (h / 2f - strokePx / 2f) * amplitude
 
         // Track — straight faint line (M3 wavy track is flat with a gap around the wave)
@@ -114,20 +119,17 @@ fun LinearWavyProgressIndicator(
                 val path = Path()
                 var started = false
                 var x = strokePx / 2f
-                val step = wavelengthPx / 12f
+                val step = wavelengthPx / 16f
                 while (x <= span + step) {
-                    val frac = ((x - strokePx / 2f) / maxOf(span, 1f)).coerceIn(0f, 1f)
-                    // Amplitude eases in over the first wave so the head stays readable
-                    val a = ampPx * (0.35f + 0.65f * frac.coerceAtMost(1f)) *
-                        (if (indeterminate) 1f else (0.3f + 0.7f * p))
-                    val y = mid + a * kotlin.math.sin(
-                        (2f * Math.PI.toFloat() * x / wavelengthPx) + phase
+                    val cx = x.coerceAtMost(span)
+                    val y = mid + ampPx * kotlin.math.sin(
+                        (2f * Math.PI.toFloat() * cx / wavelengthPx) + phase
                     )
                     if (!started) {
-                        path.moveTo(x, y)
+                        path.moveTo(cx, y)
                         started = true
                     } else {
-                        path.lineTo(x, y)
+                        path.lineTo(cx, y)
                     }
                     x += step
                 }
@@ -148,7 +150,7 @@ fun LinearWavyProgressIndicator(
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
     stroke: Dp = 4.dp,
-    wavelength: Dp = 18.dp
+    wavelength: Dp = 24.dp
 ) {
     LinearWavyProgressIndicator(
         progress = { 0.42f },
@@ -176,8 +178,8 @@ fun CircularWavyProgressIndicator(
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
     strokeWidth: Dp = 3.dp,
     diameter: Dp = 32.dp,
-    amplitude: Float = 0.5f,        // 0..1 — wave depth relative to the ring radius
-    wavelengthPoints: Int = 14      // number of wave crests around the circle
+    amplitude: Float = 0.85f,       // 0..1 — wave depth relative to the ring radius
+    wavelengthPoints: Int = 12      // number of wave crests around the circle
 ) {
     val rotation by rememberInfiniteTransition(label = "wavyCircular").animateFloat(
         initialValue = 0f,
@@ -213,7 +215,7 @@ fun CircularWavyProgressIndicator(
         val c = minOf(size.width, size.height) / 2f
         val radius = c - strokePx / 2f - 2f
         val centre = Offset(c, c)
-        val ampPx = radius * 0.16f * amplitude * 2f
+        val ampPx = radius * 0.22f * amplitude * 2f
 
         fun wavyRadius(theta: Float): Float {
             val wave = kotlin.math.sin(

@@ -43,6 +43,7 @@ import com.trixsearch.hasikit.util.APP_LANGUAGE_KEY
 import com.trixsearch.hasikit.util.AppLanguage
 import com.trixsearch.hasikit.util.LocalAppLanguage
 import com.trixsearch.hasikit.util.appLanguageDataStore
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.t
 import com.trixsearch.hasikit.util.Countries
 import com.trixsearch.hasikit.util.Country
@@ -165,12 +166,12 @@ private fun PhoneScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = lang == AppLanguage.HINDI,
-                onClick = { switchLoginLanguage(AppLanguage.HINDI) },
+                onClick = { Haptics.tap(); switchLoginLanguage(AppLanguage.HINDI) },
                 label = { Text("हिन्दी", style = MaterialTheme.typography.labelLarge) }
             )
             FilterChip(
                 selected = lang == AppLanguage.ENGLISH,
-                onClick = { switchLoginLanguage(AppLanguage.ENGLISH) },
+                onClick = { Haptics.tap(); switchLoginLanguage(AppLanguage.ENGLISH) },
                 label = { Text("English", style = MaterialTheme.typography.labelLarge) }
             )
         }
@@ -230,7 +231,7 @@ private fun PhoneScreen(
         if (errorMessage != null) { Spacer(Modifier.height(10.dp)); ErrorBanner(errorMessage) }
         Spacer(Modifier.height(24.dp))
         Button(
-            onClick = { onSendCode(fullPhone) },
+            onClick = { Haptics.tap(); onSendCode(fullPhone) },
             enabled = fullPhone.length > 5 && !isLoading,
             modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(16.dp),
@@ -315,7 +316,7 @@ private fun OtpScreen(
         if (errorMessage != null) { Spacer(Modifier.height(10.dp)); ErrorBanner(errorMessage) }
         Spacer(Modifier.height(24.dp))
         Button(
-            onClick = { onVerify(code) },
+            onClick = { Haptics.tap(); onVerify(code) },
             enabled = code.length >= 4 && !isLoading,
             modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(16.dp),

@@ -255,9 +255,20 @@ class DownloadWorker @AssistedInject constructor(
 
     private suspend fun fail(reason: String): Result {
         Log.e(TAG, "fail reason=$reason videoId=$videoId")
-        repository.saveDownload(
-            DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = 0f)
-        )
+        // v1.1.5: a late worker failure must NOT clobber an already-completed
+        // download — after watching a fully downloaded video the main screen kept
+        // showing "Failed" because a stale/stalled worker overwrote the COMPLETED
+        // task row. A finished download always wins.
+        val existingTask = repository.getDownload(videoId)
+        val existingVideo = repository.getVideoById(videoId)
+        val alreadyDone = existingTask?.state == DownloadState.COMPLETED || (existingVideo?.isDownloaded == true)
+        if (!alreadyDone) {
+            repository.saveDownload(
+                DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = 0f)
+            )
+        } else {
+            Log.w(TAG, "fail suppressed — videoId=$videoId is already downloaded")
+        }
         return Result.failure(workDataOf(KEY_ERROR to reason))
     }
 

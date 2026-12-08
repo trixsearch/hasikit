@@ -89,7 +89,9 @@ import com.trixsearch.hasikit.player.ControlLayout
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.player.PlayerControl
 import com.trixsearch.hasikit.player.TrackInfo
+import com.trixsearch.hasikit.ui.components.WavySlider
 import com.trixsearch.hasikit.util.Formatters
+import com.trixsearch.hasikit.util.Haptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -267,10 +269,13 @@ fun BoxScope.PlayerControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        IconButton(onClick = { player.seekTo(player.getCurrentPosition() - SEEK_INCREMENT_MS) }) {
+        IconButton(onClick = { Haptics.tap(); player.seekTo(player.getCurrentPosition() - SEEK_INCREMENT_MS) }) {
             Icon(Icons.Default.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(44.dp))
         }
-        IconButton(onClick = onTogglePlay, modifier = Modifier.size(64.dp)) {
+        IconButton(
+            onClick = { Haptics.tap(); onTogglePlay() },
+            modifier = Modifier.size(64.dp)
+        ) {
             Icon(
                 when {
                     isEnded -> Icons.Default.Replay
@@ -282,7 +287,7 @@ fun BoxScope.PlayerControls(
                 modifier = Modifier.size(64.dp)
             )
         }
-        IconButton(onClick = { player.seekTo(player.getCurrentPosition() + SEEK_INCREMENT_MS) }) {
+        IconButton(onClick = { Haptics.tap(); player.seekTo(player.getCurrentPosition() + SEEK_INCREMENT_MS) }) {
             Icon(Icons.Default.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(44.dp))
         }
     }
@@ -371,7 +376,7 @@ fun BoxScope.PlayerControls(
                 TextButton(onClick = onResetZoom) { Text("Reset Zoom", color = Color.White, fontSize = 11.sp) }
             }
             // Lock button — tap to lock
-            IconButton(onClick = onLock) {
+            IconButton(onClick = { Haptics.tap(); onLock() }) {
                 Icon(Icons.Default.LockOpen, "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
@@ -445,7 +450,7 @@ private fun PositionBar(
             color = Color.White,
             fontSize = 12.sp
         )
-        Slider(
+        WavySlider(
             value = displayedPosition.toFloat().coerceIn(0f, videoDuration.toFloat().coerceAtLeast(1f)),
             onValueChange = { v ->
                 // W9: preview only — no player.seekTo during the drag
@@ -454,6 +459,7 @@ private fun PositionBar(
             },
             onValueChangeFinished = {
                 // Commit the seek once, on release
+                Haptics.tap()
                 scrubbing = false
                 player.seekTo(scrubPosition)
             },
@@ -461,28 +467,8 @@ private fun PositionBar(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 8.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color.Gray
-            ),
-            thumb = {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape)
-                )
-            },
-            track = { sliderState ->
-                SliderDefaults.Track(
-                    sliderState = sliderState,
-                    modifier = Modifier.height(3.dp),
-                    colors = SliderDefaults.colors(
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = Color.Gray
-                    )
-                )
-            }
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = Color.Gray
         )
         Text(
             "${Formatters.formatTime(videoDuration)}  (${bufferedPct}%)",
@@ -516,7 +502,7 @@ fun SpeedBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
-                        .pointerInput(Unit) { detectTapGestures(onTap = { onSpeedSelected(speed) }) }
+                        .pointerInput(Unit) { detectTapGestures(onTap = { Haptics.tap(); onSpeedSelected(speed) }) }
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween

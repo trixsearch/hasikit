@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.ui.components.CurvyLoader
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.telegram.config.TelegramSource
 import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
@@ -216,13 +217,13 @@ fun SearchScreen(
                 ) {
                     FilterChip(
                         selected = selectedSource == null,
-                        onClick = { viewModel.setSelectedSource(null) },
+                        onClick = { Haptics.tap(); viewModel.setSelectedSource(null) },
                         label = { Text("All") }
                     )
                     availableSources.forEach { source ->
                         FilterChip(
                             selected = selectedSource == source.identifier,
-                            onClick = { viewModel.setSelectedSource(source.identifier) },
+                            onClick = { Haptics.tap(); viewModel.setSelectedSource(source.identifier) },
                             label = { Text(source.displayName) }
                         )
                     }
@@ -265,7 +266,7 @@ fun SearchScreen(
                     items(results, key = { "search_${it.id}" }) { video ->
                         HorizontalVideoCard(
                             video = video,
-                            onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
+                            onClick = { Haptics.tap(); navController.navigate(Screen.Player.createRoute(video.id)) },
                             onDownloadClick = {}
                         )
                     }

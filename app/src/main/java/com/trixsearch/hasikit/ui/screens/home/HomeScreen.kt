@@ -51,6 +51,7 @@ import androidx.navigation.NavController
 import coil.compose.SubcomposeAsyncImage
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.ui.components.LinearWavyProgressIndicator
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
@@ -397,8 +398,19 @@ fun HomeScreen(
 
         PullToRefreshBox(
             isRefreshing = isLoading && videos.isNotEmpty(),
-            onRefresh = { viewModel.refresh() },
-            modifier = Modifier.padding(padding).fillMaxSize()
+            onRefresh = { Haptics.tap(); viewModel.refresh() },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            // v1.1.5: M3 EXPRESSIVE pull-to-refresh indicator (request: "When I pull
+            // down on home screen for refresh it is still showing some simple loader,
+            // use https://m3.material.io … use this loading indicator") — the plain
+            // Material spinner is replaced by the wavy circular indicator.
+            indicator = {
+                if (isLoading && videos.isNotEmpty()) {
+                    com.trixsearch.hasikit.ui.components.CircularWavyProgressIndicator(
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                    )
+                }
+            }
         ) {
             // Skeleton loader — shown on first open until the first full page of videos is ready
             // Prevents single-item startup state and blank screen flash
@@ -530,6 +542,7 @@ fun HomeScreen(
                                 onPauseDownload = { viewModel.pauseDownload(video.id) },
                                 onResumeDownload = { viewModel.resumeDownload(video.id) },
                                 onDeleteDownload = { viewModel.deleteDownload(video.id) },
+                                onStopDownload = { viewModel.stopDownload(video.id) },
                                 downloadState = dlTask?.state,
                                 // Long-press menu: favorites and watch later
                                 isFavorite = video.id in favoriteIds,
@@ -637,6 +650,7 @@ fun HomeScreen(
                         onPauseDownload = { viewModel.pauseDownload(video.id) },
                         onResumeDownload = { viewModel.resumeDownload(video.id) },
                         onDeleteDownload = { viewModel.deleteDownload(video.id) },
+                        onStopDownload = { viewModel.stopDownload(video.id) },
                         downloadState = dlTask?.state,
                         // Long-press menu: favorites and watch later
                         isFavorite = video.id in favoriteIds,
@@ -747,6 +761,7 @@ fun GalleryVideoCard(
                         "Download",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp).clickable {
+                            Haptics.tap()
                             if (!video.isDownloaded && downloadState == null) onDownloadClick()
                         }
                     )
@@ -796,6 +811,7 @@ fun GalleryVideoCard(
             onDownload = onDownloadClick,
             onPauseDownload = {},
             onResumeDownload = {},
+            onStopDownload = {},
             onDeleteDownload = {},
             onForward = onForward,
             onSaveToGallery = onSaveToGallery
@@ -1013,6 +1029,9 @@ fun HorizontalVideoCard(
     onPauseDownload: (() -> Unit)? = null,
     onResumeDownload: (() -> Unit)? = null,
     onDeleteDownload: (() -> Unit)? = null,
+    // v1.1.5: STOP an in-flight download (request: "I want pause and stop button") —
+    // distinct from delete: no completed file is touched, the transfer is cancelled.
+    onStopDownload: (() -> Unit)? = null,
     // Current download state for showing correct label/actions
     downloadState: DownloadState? = null,
     // Long-press menu callbacks
@@ -1054,8 +1073,8 @@ fun HorizontalVideoCard(
                 indication = androidx.compose.foundation.LocalIndication.current,
                 // W7 fix: TDLib offset-download streaming plays documents too — the old
                 // "download first" gate is gone.
-                onClick = { onClick() },
-                onLongClick = { showContextMenu = true }
+                onClick = { Haptics.tap(); onClick() },
+                onLongClick = { Haptics.tap(); showContextMenu = true }
             ),
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(2.dp)
@@ -1088,10 +1107,18 @@ fun HorizontalVideoCard(
                     if (video.size > 0L) Text(formatBytes(video.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 // Show download state label and progress bar
-                when (downloadState) {
-                    DownloadState.DOWNLOADING -> {
+                when {
+                    // v1.1.5: DB-confirmed downloads win over stale task state — the
+                    // "Failed" label is GONE from the main screen entirely (request:
+                    // "After completely downloaded a video and watching it, I dont
+                    // know why failed is showing in the main screen so make it removed
+                    // from there").
+                    video.isDownloaded || downloadState == DownloadState.COMPLETED -> {
+                        Text("Downloaded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    downloadState == DownloadState.DOWNLOADING -> {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            // v1.1.4: LinearWavy in the list rows (request)
+                            // v1.1.5: LinearWavy — now with a clearly visible wave
                             LinearWavyProgressIndicator(
                                 progress = { video.downloadProgress },
                                 modifier = Modifier.weight(1f),
@@ -1100,14 +1127,8 @@ fun HorizontalVideoCard(
                             Text("${(video.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                         }
                     }
-                    DownloadState.PAUSED -> {
+                    downloadState == DownloadState.PAUSED -> {
                         Text("Paused", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    DownloadState.COMPLETED -> {
-                        Text("Downloaded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                    DownloadState.FAILED -> {
-                        Text("Failed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     }
                     else -> {
                         if (video.downloadProgress > 0f && video.downloadProgress < 1f) {
@@ -1123,15 +1144,13 @@ fun HorizontalVideoCard(
             // Download action button — shows menu when download is active/paused/completed
             Box(modifier = Modifier.align(Alignment.CenterVertically)) {
                 IconButton(onClick = {
+                    Haptics.tap()
                     when {
-                        // PDF fix: DB-confirmed downloads win over stale task state —
-                        // previously a leftover FAILED task showed an error sign on
-                        // already-downloaded videos.
+                        // DB-confirmed downloads win over stale task state
                         video.isDownloaded -> showDownloadMenu = true
                         downloadState == DownloadState.DOWNLOADING ||
                         downloadState == DownloadState.PAUSED ||
                         downloadState == DownloadState.COMPLETED -> showDownloadMenu = true
-                        downloadState == DownloadState.FAILED -> onDownloadClick() // retry
                         else -> onDownloadClick()
                     }
                 }) {
@@ -1140,41 +1159,57 @@ fun HorizontalVideoCard(
                             video.isDownloaded || downloadState == DownloadState.COMPLETED -> Icons.Default.DownloadDone
                             downloadState == DownloadState.DOWNLOADING -> Icons.Default.Downloading
                             downloadState == DownloadState.PAUSED -> Icons.Default.PauseCircle
-                            downloadState == DownloadState.FAILED -> Icons.Default.ErrorOutline
                             else -> Icons.Default.Download
                         },
                         "Download",
                         tint = when {
-                            downloadState == DownloadState.FAILED && !video.isDownloaded -> MaterialTheme.colorScheme.error
                             video.isDownloaded || downloadState == DownloadState.COMPLETED -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.onSurface
                         }
                     )
                 }
-                // Download control dropdown menu — pause, resume, delete
+                // Download control dropdown menu — v1.1.5: PAUSE + STOP while a transfer
+                // runs (request: "in the home screen if I am downloadin a vide and
+                // then the download button again clicks open pause and delete button,
+                // I want pause and stop button"); the DELETE option shows ONLY when
+                // the whole video is downloaded ("only when the whole video is
+                // downloaded it will show as delete option in Home").
                 DropdownMenu(expanded = showDownloadMenu, onDismissRequest = { showDownloadMenu = false }) {
                     when (downloadState) {
                         DownloadState.DOWNLOADING -> {
                             DropdownMenuItem(
                                 text = { Text("Pause") },
                                 leadingIcon = { Icon(Icons.Default.Pause, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { onPauseDownload?.invoke(); showDownloadMenu = false }
+                                onClick = { Haptics.tap(); onPauseDownload?.invoke(); showDownloadMenu = false }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Stop") },
+                                leadingIcon = { Icon(Icons.Default.Stop, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { Haptics.tap(); onStopDownload?.invoke(); showDownloadMenu = false }
                             )
                         }
                         DownloadState.PAUSED -> {
                             DropdownMenuItem(
                                 text = { Text("Resume") },
                                 leadingIcon = { Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { onResumeDownload?.invoke(); showDownloadMenu = false }
+                                onClick = { Haptics.tap(); onResumeDownload?.invoke(); showDownloadMenu = false }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Stop") },
+                                leadingIcon = { Icon(Icons.Default.Stop, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { Haptics.tap(); onStopDownload?.invoke(); showDownloadMenu = false }
                             )
                         }
                         else -> {}
                     }
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                        onClick = { onDeleteDownload?.invoke(); showDownloadMenu = false }
-                    )
+                    // Delete — only for fully downloaded files
+                    if (video.isDownloaded || downloadState == DownloadState.COMPLETED) {
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                            onClick = { Haptics.tap(); onDeleteDownload?.invoke(); showDownloadMenu = false }
+                        )
+                    }
                 }
             }
         }
@@ -1197,6 +1232,7 @@ fun HorizontalVideoCard(
             onDownload = onDownloadClick,
             onPauseDownload = { onPauseDownload?.invoke() },
             onResumeDownload = { onResumeDownload?.invoke() },
+            onStopDownload = { onStopDownload?.invoke() },
             onDeleteDownload = { onDeleteDownload?.invoke() },
             onForward = { onForward?.invoke() },
             onSaveToGallery = { onSaveToGallery?.invoke() }
