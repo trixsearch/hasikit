@@ -44,6 +44,14 @@ private const val APP_DISPLAY_NAME = "Hasikit"
 // Background scope for thumbnail loading without blocking the main thread
 private val playerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+// v1.1.2 crash fix: ExoPlayer enforces main-thread access. The A-B repeat loop and
+// sleep timer previously ran on Dispatchers.IO and read exoPlayer.currentPosition /
+// called pause() off the main thread — media3 throws IllegalStateException ("Player is
+// accessed on the wrong thread") and the app crashes after tapping A-B repeat 2-3 times.
+// Every coroutine that touches ExoPlayer directly now runs on this main-thread scope;
+// playerScope stays for pure IO work (bitmap decoding, file reads).
+private val playerMainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
 data class TrackInfo(val groupIndex: Int, val trackIndex: Int, val label: String, val isSelected: Boolean)
 
 @Singleton
@@ -110,7 +118,7 @@ class HasikitPlayer @Inject constructor(
         }
         Log.d(TAG, "[SLEEP_TIMER] set to $minutes min")
         _sleepTimer.value = SleepTimerState(minutes, minutes)
-        sleepTimerJob = playerScope.launch {
+        sleepTimerJob = playerMainScope.launch {
             var left = minutes
             while (left > 0 && isActive) {
                 kotlinx.coroutines.delay(60_000L)
@@ -159,16 +167,16 @@ class HasikitPlayer @Inject constructor(
 
     private fun startAbLoop() {
         stopAbLoop()
-        abRepeatJob = playerScope.launch {
+        // v1.1.2: main-thread scope — currentPosition/seekTo must not run on Dispatchers.IO
+        abRepeatJob = playerMainScope.launch {
             val a = repeatPointA ?: return@launch
             val b = repeatPointB ?: return@launch
             while (isActive) {
                 kotlinx.coroutines.delay(300L)
-                val pos = exoPlayer?.currentPosition ?: continue
+                val player = exoPlayer ?: continue
+                val pos = player.currentPosition
                 if (pos >= b || pos < a) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        exoPlayer?.seekTo(a)
-                    }
+                    player.seekTo(a)
                 }
             }
         }
@@ -375,16 +383,15 @@ class HasikitPlayer @Inject constructor(
                     val path = if (thumbnailPath.startsWith("file://")) thumbnailPath.removePrefix("file://") else thumbnailPath
                     val bitmap: Bitmap? = BitmapFactory.decodeFile(path)
                     if (bitmap != null) {
-                        // Update MediaItem with artwork URI so MediaSession shows thumbnail
-                        val updatedItem = exoPlayer?.currentMediaItem?.buildUpon()
-                            ?.setMediaMetadata(
-                                metadataBuilder
-                                    .setArtworkUri(Uri.parse(if (thumbnailPath.startsWith("file://")) thumbnailPath else "file://$thumbnailPath"))
-                                    .build()
-                            )?.build()
-                        if (updatedItem != null) {
-                            // Post to main thread — ExoPlayer must be accessed on main thread
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        // v1.1.2: ExoPlayer reads/writes happen on the main-thread scope
+                        playerMainScope.launch {
+                            val updatedItem = exoPlayer?.currentMediaItem?.buildUpon()
+                                ?.setMediaMetadata(
+                                    metadataBuilder
+                                        .setArtworkUri(Uri.parse(if (thumbnailPath.startsWith("file://")) thumbnailPath else "file://$thumbnailPath"))
+                                        .build()
+                                )?.build()
+                            if (updatedItem != null) {
                                 val pos = exoPlayer?.currentPosition ?: 0L
                                 exoPlayer?.setMediaItem(updatedItem, pos)
                                 exoPlayer?.prepare()

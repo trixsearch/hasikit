@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.util.Formatters
 
@@ -71,11 +72,9 @@ fun SeekPreviewOverlay(
 @Composable
 fun BufferingIndicator(isBuffering: Boolean, errorVisible: Boolean, modifier: Modifier = Modifier) {
     if (isBuffering && !errorVisible) {
-        CircularProgressIndicator(
-            modifier = modifier,
+        CurvyLoader(modifier = modifier,
             color = Color.White,
-            strokeWidth = 3.dp
-        )
+            strokeWidth = 3.dp)
     }
 }
 

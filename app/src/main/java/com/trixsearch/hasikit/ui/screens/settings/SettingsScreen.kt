@@ -37,6 +37,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.BuildConfig
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.download.HasikitDownloadManager
@@ -48,6 +49,7 @@ import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
 import com.trixsearch.hasikit.telegram.domain.model.TelegramUser
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramAuthRepository
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.util.t
 import com.trixsearch.hasikit.ui.navigation.Screen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -607,19 +609,21 @@ private data class SettingsSection(
 )
 
 // Settings section order: Account, Sources, Player, Downloads, Appearance, Language, Advanced, Request, About, Sign Out
-private val ALL_SECTIONS = listOf(
-    SettingsSection("account", "Account", Icons.Default.AccountCircle, listOf("account", "telegram", "login", "profile", "phone", "user")),
-    SettingsSection("sources", "Telegram Sources", Icons.Default.Subscriptions, listOf("source", "channel", "telegram", "media", "content")),
-    SettingsSection("player", "Player", Icons.Default.PlayCircle, listOf("player", "playback", "auto", "quality", "speed", "stream", "call", "headphone", "background", "audio", "lock")),
-    SettingsSection("downloads", "Downloads", Icons.Default.Download, listOf("download", "wifi", "network", "location", "folder")),
-    SettingsSection("appearance", "Appearance", Icons.Default.Palette, listOf("appearance", "theme", "dark", "light", "color")),
-    SettingsSection("language", "Language", Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
+// v1.1.2: composable provider so section titles go through the in-app translation layer.
+@Composable
+private fun allSections(): List<SettingsSection> = listOf(
+    SettingsSection("account", t("settings_account"), Icons.Default.AccountCircle, listOf("account", "telegram", "login", "profile", "phone", "user")),
+    SettingsSection("sources", t("settings_sources"), Icons.Default.Subscriptions, listOf("source", "channel", "telegram", "media", "content")),
+    SettingsSection("player", t("settings_player"), Icons.Default.PlayCircle, listOf("player", "playback", "auto", "quality", "speed", "stream", "call", "headphone", "background", "audio", "lock")),
+    SettingsSection("downloads", t("settings_downloads"), Icons.Default.Download, listOf("download", "wifi", "network", "location", "folder")),
+    SettingsSection("appearance", t("settings_appearance"), Icons.Default.Palette, listOf("appearance", "theme", "dark", "light", "color")),
+    SettingsSection("language", t("settings_language"), Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
     // Advanced settings section — dangerous options moved here from main settings
-    SettingsSection("advanced", "Advanced Settings", Icons.Default.Tune, listOf("advanced", "cache", "clear", "delete", "telegram", "reset", "aspect", "ratio", "custom")),
+    SettingsSection("advanced", t("settings_advanced"), Icons.Default.Tune, listOf("advanced", "cache", "clear", "delete", "telegram", "reset", "aspect", "ratio", "custom")),
     SettingsSection("request", "Request Content", Icons.Default.MovieFilter, listOf("request", "movie", "anime", "series", "content", "bot")),
-    SettingsSection("about", "About", Icons.Default.Info, listOf("about", "version", "developer", "github", "website", "trixsearch")),
+    SettingsSection("about", t("settings_about"), Icons.Default.Info, listOf("about", "version", "developer", "github", "website", "trixsearch")),
     // Sign Out moved to bottom — users rarely need it
-    SettingsSection("signout", "Sign Out", Icons.AutoMirrored.Filled.ExitToApp, listOf("logout", "sign out", "exit", "session"))
+    SettingsSection("signout", t("settings_sign_out"), Icons.AutoMirrored.Filled.ExitToApp, listOf("logout", "sign out", "exit", "session"))
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -654,9 +658,10 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) { viewModel.refreshStorageStats() }
 
-    val visibleSections = remember(searchQuery) {
-        if (searchQuery.isBlank()) ALL_SECTIONS
-        else ALL_SECTIONS.filter { section ->
+    val sections = allSections()
+    val visibleSections = remember(sections, searchQuery) {
+        if (searchQuery.isBlank()) sections
+        else sections.filter { section ->
             section.keywords.any { it.contains(searchQuery.trim(), ignoreCase = true) } ||
                 section.title.contains(searchQuery.trim(), ignoreCase = true)
         }
@@ -905,7 +910,7 @@ private fun TelegramSourcesSection(
                     if (isLoadingChats) {
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                                CurvyLoader(modifier = Modifier.size(32.dp))
                                 Spacer(Modifier.height(8.dp))
                                 Text("Loading your chats…", style = MaterialTheme.typography.bodySmall)
                             }
@@ -1400,7 +1405,7 @@ private fun AboutSection() {
                 )
             },
             leadingContent = {
-                if (checking) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                if (checking) CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Default.Update, null, tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             },
             trailingContent = { Icon(Icons.Default.ChevronRight, null) },
@@ -1421,10 +1426,12 @@ private fun AboutSection() {
             url = "https://trixsearch.github.io/"
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // v1.1.2: opens the REAL chat with @hasikit_m_bot (tg:// deep link first,
+        // https://t.me fallback) so users can talk to the maintainer directly.
         SettingsLinkRow(
-            icon = Icons.Default.Send,
-            title = "Telegram",
-            subtitle = "@hasikit_m_bot",
+            icon = Icons.Default.ChatBubble,
+            title = "Chat with Maintainer",
+            subtitle = "@hasikit_m_bot — talk to us directly",
             url = "https://t.me/hasikit_m_bot"
         )
     }

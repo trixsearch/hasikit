@@ -27,7 +27,11 @@ data class VideoEntity(
     // Added v4: raw Telegram file name — indexed into FTS4 for local search (W5 fix)
     val fileName: String = "",
     // Added v4: Telegram message caption — indexed into FTS4 for local search (W5 fix)
-    val caption: String = ""
+    val caption: String = "",
+    // Added v5: channel info message above the file (director/IMDb link etc) — shown
+    // when the user opens "View Info" on a card. Nullable: most rows have none.
+    val infoText: String? = null,
+    val infoUrl: String? = null
 )
 
 fun VideoEntity.toDomain() = Video(
@@ -44,7 +48,9 @@ fun VideoEntity.toDomain() = Video(
     sourceLabel = sourceLabel,
     isStreamable = isStreamable,
     fileName = fileName,
-    caption = caption
+    caption = caption,
+    infoText = infoText,
+    infoUrl = infoUrl
 )
 
 fun Video.toEntity() = VideoEntity(
@@ -62,5 +68,7 @@ fun Video.toEntity() = VideoEntity(
     isStreamable = isStreamable,
     uploadDate = uploadDate,
     fileName = fileName,
-    caption = caption
+    caption = caption,
+    infoText = infoText,
+    infoUrl = infoUrl
 )

@@ -226,6 +226,24 @@ class TelegramClientService @Inject constructor(
             } else {
                 Log.d(TAG, "SetTdlibParameters OK")
             }
+            // v1.1.2 max-bandwidth request: raise TDLib's per-file parallel part count so
+            // a single download can saturate the connection (observed: one file capped
+            // at ~4 MB/s while two files together pulled 8 MB/s — each transfer was
+            // individually limited by its part/connection count). Best-effort: unknown
+            // option names on older TDLib builds are answered with an Error here and
+            // ignored — they never abort startup.
+            setOptionBestEffort("download_multipart_max_count", TdApi.OptionValueInteger(16))
+        }
+    }
+
+    /** Sets a TDLib option, swallowing errors (unknown option / wrong value type). */
+    private fun setOptionBestEffort(name: String, value: TdApi.OptionValue) {
+        client?.send(TdApi.SetOption(name, value)) { result ->
+            if (result is TdApi.Error) {
+                Log.w(TAG, "SetOption('$name') ignored — ${result.code}: ${result.message}")
+            } else {
+                Log.d(TAG, "SetOption('$name') OK")
+            }
         }
     }
 

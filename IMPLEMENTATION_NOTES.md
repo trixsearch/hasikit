@@ -254,3 +254,67 @@ app does not use — Hasikit has no backend; all runtime configuration comes fro
 - `lintVitalRelease` BUILD SUCCESSFUL.
 - Sandbox RAM note: local release builds need `-Dorg.gradle.jvmargs=-Xmx1600m`
   to avoid the 4 GB OOM kill; CI runners are unaffected.
+
+---
+
+# v1.1.2 — 2026-12-08 (this release)
+
+Implements the follow-up request list after the 1.1.1 rollout. Version bumped to
+**1.1.2 / versionCode 4** so the in-app updater installs it as a real upgrade over
+1.1.1 (same signing path, higher versionCode — no "package conflict").
+
+## Change map (request → implementation)
+
+| Request | What was done | Key files |
+|---|---|---|
+| "History Tab in app Library is not working" | Root cause: `addToWatchHistory` was **never called** — the History tab was reading a table nothing wrote. Playback now records a `watch_history` row the moment a video starts (`recordWatchHistory`) and bumps `watchedAt` on every progress save (`touchWatchHistory`). | `PlayerViewModel`, `PlayerScreen`, `VideoDao`, `VideoRepository(Impl)` |
+| "favorites and watch later two tabs so make them one" | Library tabs are now **Downloads / Saved / History**. Saved shows Favorites + Watch Later sections in one tab; item keys are section-prefixed (`fav_`/`wl_`) so a video in both lists cannot collide. | `LibraryScreen` |
+| "click the channel name … sort the search only for that channel … API hit less" | Channel chips appear **while searching**; tapping one scopes Stage 2 to that single chat (and filters Stage-1 local rows to that channel) and re-runs the query. | `HomeViewModel` (`searchSourceFilter`, `setSearchSourceFilter`), `HomeScreen` |
+| "watch history + search history; advanced setting 3 → 25" | Search history persisted in its own DataStore (`hasikit_search`), shown under the search bar (chips, tap-to-replay, per-item remove via Clear); size slider in Advanced Settings (3..25, default 3). | `search/SearchHistoryManager.kt`, `HomeViewModel`, `HomeScreen`, `AdvancedSettingsScreen` |
+| "rotation and lock button … hidden by the notch dot" | Player window now uses `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` while open (restored on exit) so real cutout insets arrive; top bar pads `WindowInsets.safeDrawing`, bottom bar pads navigation bars + horizontal cutout. | `PlayerScreen`, `PlayerControls` |
+| "UI … exactly like PixelPlayerOSS … pixel theme, components, loaders, more animated" | Palette imported verbatim from PixelPlayerOSS (`1E1234` bg / `AB47BC` primary / `F06292` pink / `FF8A65` orange + light lavender set), shape scale 8/16/24, translucent gradient header + bottom bar, new `PixelSearchBar` (animated focus scale/elevation, gradient underlay), `CurvyLoader` (three round-capped sweeping arcs — replaces every `CircularProgressIndicator`), springy press-scale on cards, translucent gradient on Home. | `ui/theme/*`, `ui/components/CurvyLoader.kt`, `ui/components/PixelSearchBar.kt`, `MainActivity`, `HomeScreen` |
+| "title padding and navigation padding uneven; translucent + gradient" | Home header fixed at 16 dp horizontal / 8 dp vertical with a 3-stop translucent gradient scrim; bottom nav translucent (90 % surface + tonal elevation). | `HomeScreen`, `MainActivity` |
+| "search bar … better and fast, which can store cache" | In-memory LRU result cache (24 queries, invalidated on feed reload) — repeated queries replay instantly without hitting Telegram. | `HomeViewModel` |
+| "language into hindi … not working" | Root cause: all UI strings are inline Kotlin — the locale switch changed nothing. New in-app i18n layer (`AppStrings` + `LocalAppLanguage` CompositionLocal) with a full Hindi dictionary; the language is provided live from `MainActivity`, so switching re-renders translated chrome **instantly** (nav, home sections, library tabs, settings headers, common buttons). Other languages fall back to English until dictionaries are added (badge in the Language screen marks translated ones). | `util/AppStrings.kt`, `util/LanguagePrefs.kt`, `MainActivity`, `LanguageScreen`, `HomeScreen`, `LibraryScreen`, `SettingsScreen` |
+| "@hasikit_m_bot … make that option as a chat" | About row is now "Chat with Maintainer" (opens `t.me/hasikit_m_bot`); the no-access screen and gate both open the **real chat** (tg:// deep link with https fallback). | `SettingsScreen`, `HomeScreen` |
+| "phone number inputs starts from +, should show the first country code" | Login detects SIM → network → locale country, pre-fills `+<code>` as a prefix chip, and offers a searchable country picker (~110 countries, flags). | `util/CountryCodes.kt`, `AuthScreen` |
+| "log out, log in again … no access … after closing app it works" | Root cause: right after `AuthorizationStateReady` TDLib is still reopening its chat database; `GetChat`/`GetChats`/`CreateSupergroupChat` transiently fail for **every** source and the feed declared "no access". `loadAllSources` now warms the chat list and retries source resolution 3× (2/4/6 s backoff) before showing the no-access state. | `HomeViewModel` |
+| "popup to join the channels … URLs already provided in github secrets" + "clickable button … write directly to maintainer" | No-access state now has **Join our Channels** (invite URLs from `TELEGRAM_MAIN_CHANNEL_URL`) and **Talk to Maintainer** (bot chat) buttons. | `HomeScreen` |
+| "if any source channel's all content is removed, its name removed from home; one channel left → only that channel button" | `availableSources` now filters pages with actual media; single-content-source shows only that channel's chip (no "All Sources"); multiple → All Sources + chips. | `HomeViewModel`, `HomeScreen` |
+| "Tmdb bot is not working, remove it for now" | Menu item, dialog states, ViewModel functions and repository `fetchTmdbInfo` + its reply-listener scope all removed (the `UpdateNewMessage` pipeline stays in the service for future use). | `HomeScreen`, `HomeViewModel`, `VideoCardMenu`, `TelegramChannelRepository(Impl)` |
+| "change list view into gallery view" | "All Videos" header has a List ↔ Gallery toggle (persisted); gallery renders 2-per-row poster cards with the same long-press action sheet. | `HomeScreen` (`GalleryVideoCard`) |
+| "download a video, watch it, delete it → also deleted from continue watching" | `deleteDownload` now clears `watch_progress` too (watch history intentionally kept). | `HasikitDownloadManager` |
+| "info text about the movie above its file … show it if available" (screenshot) | Feed parsing attaches the text message **above** each file (until the next info message) as `infoText`/`infoUrl`; "View Info" shows it (plus Open-Link for the IMDb URL). Search results fetch it lazily via `GetChatHistory(chatId, fileId, 0, 1, …)` — the message directly above — and persist it back to Room (new nullable columns, DB v4→v5 ALTER TABLE migration). | `TelegramChannelRepositoryImpl`, `TelegramMedia`, `Video(+$infoText/infoUrl$)`, `HomeViewModel.loadVideoInfo`, `HomeScreen` (`VideoInfoDialog`) |
+| "A-B repeat … crashes the app" | Root cause: the A-B loop (and the sleep timer + artwork update) ran on `Dispatchers.IO` and read `ExoPlayer.currentPosition` off the main thread → media3 `IllegalStateException`. All player-touching coroutines moved to a dedicated `Dispatchers.Main.immediate` scope. | `player/HasikitPlayer.kt` |
+| "download e02 then e01 … library sorted by default … change sort only on click" | Downloads default sort is now **Series (S/E) Order** — natural-order comparator (digit chunks compared numerically) so `S01E02 < S01E10 < S02E01` regardless of download order; the sort menu still offers every other order. | `util/NaturalOrder.kt` (+ tests), `LibraryScreen` |
+| "multiple files … appearing one over another" | The `Crossfade` nested inside the Library pager double-animated and painted pages over each other — removed (pager animates itself). Sequential-by-default downloads (below) also removes the storm of simultaneous updates. | `LibraryScreen` |
+| "first a file will download then only second starts; advanced setting … multiple at parallelly; maximum network data" | New `DownloadGate` (fair `Mutex`): sequential by default — one transfer at a time, so the active file gets the whole connection budget (fixes the observed 4 MB/s-per-file cap while two files pulled 8 MB/s total). Advanced Settings toggle "Download Multiple Files at Once" switches to ungated parallel. TDLib option `download_multipart_max_count` raised to 16 (best-effort) so a single file uses more parallel parts. Waiting jobs show an honest "Queued…" state. | `download/DownloadGate.kt`, `DownloadWorker`, `HasikitDownloadManager`, `LibraryScreen`, `AdvancedSettingsScreen`, `TelegramClientService` |
+| "release must be 1.1.2 … install over old … package error" | `versionCode 4` / `versionName 1.1.2`; release workflow now also triggers on merge to `main` and derives the tag from `versionName`; existing releases get their assets clobbered instead of failing. | `app/build.gradle.kts`, `.github/workflows/release.yml` |
+| "merge the branch to main after everything, then remove the old branch" | New `cleanup-branches` job after a successful main release deletes every fully-merged branch (ahead_by == 0) — including the release branch itself and the stale 1.1.x branches. | `.github/workflows/release.yml` |
+| CI fix | `build.yml` had an invalid `pull_request: branches: ain]` filter — fixed to `['main']`. | `.github/workflows/build.yml` |
+
+## Database
+
+Migration **4→5** (`ALTER TABLE videos ADD COLUMN infoText TEXT / infoUrl TEXT`) —
+nullable, no default rewrite, FTS table + triggers untouched, existing data preserved.
+`getContinueWatching` selects the new columns too.
+
+## Verification (this phase, local)
+
+- `compileDebugKotlin` BUILD SUCCESSFUL.
+- `testDebugUnitTest` **54/54 green** (48 existing + 6 new `NaturalOrderTest`).
+- `assembleDebug` BUILD SUCCESSFUL.
+- Sandbox RAM note: local builds use
+  `-Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx2300m`
+  (4 GB sandbox); CI runners are unaffected.
+
+## Known limitations / follow-ups
+
+1. **Languages beyond Hindi** fall back to English (dictionary pattern ready in
+   `AppStrings.dictionaries` — add a map per language to enable).
+2. **TDLib `download_multipart_max_count`** is set best-effort — if the vendored TDLib
+   build rejects the option it is logged and ignored (server-side caps may still apply).
+3. **Info-above-file for search results** is fetched lazily on first "View Info" (one
+   extra `GetChatHistory` call), then cached in Room — feed items carry it eagerly.
+4. `download_multipart_max_count=16` and the gate cover bandwidth per file; absolute
+   caps by Telegram servers cannot be controlled client-side.

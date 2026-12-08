@@ -108,6 +108,7 @@ interface VideoDao {
                v.downloadProgress AS v_downloadProgress, v.sourceLabel AS v_sourceLabel,
                v.isStreamable AS v_isStreamable, v.uploadDate AS v_uploadDate,
                v.fileName AS v_fileName, v.caption AS v_caption,
+               v.infoText AS v_infoText, v.infoUrl AS v_infoUrl,
                wp.videoId AS wp_videoId, wp.lastPosition AS wp_lastPosition,
                wp.duration AS wp_duration, wp.lastWatchedAt AS wp_lastWatchedAt
         FROM videos v
@@ -239,6 +240,11 @@ interface VideoDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addToWatchHistory(item: WatchHistoryEntity)
+
+    // v1.1.2: bump the "last watched" timestamp on an existing history row so the
+    // Library History tab re-orders to the top as the user keeps watching.
+    @Query("UPDATE watch_history SET watchedAt = :timestamp WHERE videoId = :videoId")
+    suspend fun touchWatchHistory(videoId: String, timestamp: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM watch_history WHERE videoId = :videoId")
     suspend fun removeFromWatchHistory(videoId: String)

@@ -13,5 +13,10 @@ data class TelegramMedia(
     val mimeType: String,
     val uploadDate: Int,     // unix timestamp
     // Streamability logic — MessageVideo = true (can stream), MessageDocument = false (download required)
-    val isStreamable: Boolean = true
+    val isStreamable: Boolean = true,
+    // v1.1.2: the info text message ABOVE the file in the channel (eagerly attached by
+    // getChannelMedia when the preceding message is a text post)
+    val infoText: String? = null,
+    // v1.1.2: first URL entity of that info message (IMDb link etc.)
+    val infoUrl: String? = null
 )

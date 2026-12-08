@@ -77,10 +77,14 @@ interface TelegramChannelRepository {
     suspend fun isChatMember(chatId: Long, userId: Long): Boolean
 
     /**
-     * Movie info from the @IMDbxTMDB bot (PDF request): send the title to the bot,
-     * await its first text reply (event-driven via UpdateNewMessage), return the text.
+     * v1.1.2: info-above-file — fetch the text message posted immediately ABOVE the
+     * file message [messageId] in [chatId] (movie description / director / IMDb link).
+     * Returns null when there is no info message. (The @IMDbxTMDB bot feature was
+     * removed in v1.1.2 — "Tmdb bot is not working, so remove it for now".)
      */
-    suspend fun fetchTmdbInfo(movieTitle: String): Result<String>
+    data class ChannelInfo(val text: String, val url: String?)
+
+    suspend fun fetchInfoAbove(chatId: Long, messageId: Long): Result<ChannelInfo?>
 
     /** A chat the user can forward messages into (id + display title). */
     data class ForwardTarget(val chatId: Long, val title: String, val isChannel: Boolean)

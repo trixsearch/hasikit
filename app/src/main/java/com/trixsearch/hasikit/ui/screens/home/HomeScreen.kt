@@ -2,6 +2,10 @@ package com.trixsearch.hasikit.ui.screens.home
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import com.trixsearch.hasikit.util.t
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
@@ -19,14 +23,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.trixsearch.hasikit.ui.components.PixelSearchBar
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -41,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import coil.compose.SubcomposeAsyncImage
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
@@ -87,6 +96,8 @@ fun HomeScreen(
     val searchResults by viewModel.searchResults.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
+    // v1.1.2: list ↔ gallery view toggle for the All Videos section (persisted)
+    var galleryView by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     // Collect favorite and watch-later ID sets for long-press menu state
     val favoriteIds by viewModel.favoriteIds.collectAsState()
@@ -95,13 +106,20 @@ fun HomeScreen(
     // ── PDF-requested features ─────────────────────────────────────────────
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val mainChannelGate by viewModel.mainChannelGate.collectAsState()
-    val tmdbState by viewModel.tmdbState.collectAsState()
     val forwardTargets by viewModel.forwardTargets.collectAsState()
     val forwardResult by viewModel.forwardResult.collectAsState()
     var showForwardPickerFor by remember { mutableStateOf<Video?>(null) }
-    var tmdbForVideo by remember { mutableStateOf<Video?>(null) }
     var updateDismissed by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+
+    // ── v1.1.2: channel info-above-file ("View Info") ──────────────────────
+    val videoInfo by viewModel.videoInfo.collectAsState()
+    val videoInfoLoading by viewModel.videoInfoLoading.collectAsState()
+    var infoVideo by remember { mutableStateOf<Video?>(null) }
+
+    // ── v1.1.2: search history + channel-scoped search ─────────────────────
+    val searchHistory by viewModel.searchHistory.collectAsState()
+    val searchSourceFilter by viewModel.searchSourceFilter.collectAsState()
 
     // Forward result feedback
     val toastHostState = remember { androidx.compose.material3.SnackbarHostState() }
@@ -139,48 +157,60 @@ fun HomeScreen(
 
     Scaffold(
         topBar = {
+            // v1.1.2 Pixel header: translucent gradient scrim over the feed (PixelPlayerOSS
+            // vibe) with even 16 dp horizontal + 8 dp vertical padding — the title and
+            // navigation padding are now visually balanced end-to-end.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                MaterialTheme.colorScheme.surface,
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.0f)
                             )
                         )
                     )
                     // Status Bar Top Padding — windowInsetsPadding handles the status bar height automatically
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    // PDF fix: title sits right below the status bar — no wide gap.
-                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Hasikit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.5.sp)
                 }
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(10.dp))
+                PixelSearchBar(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search videos…", style = MaterialTheme.typography.bodyMedium) },
-                    leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(20.dp)) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.Clear, "Clear", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                    )
+                    hint = t("search_hint")
                 )
+                // v1.1.2: recent searches — tap to replay, long-press to remove one,
+                // "Clear" wipes them. Shown while the search bar is empty.
+                if (searchQuery.isBlank() && searchHistory.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        androidx.compose.material3.AssistChip(
+                            onClick = { viewModel.clearSearchHistory() },
+                            label = { Text(t("recent_searches_clear"), style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = { Icon(Icons.Default.DeleteSweep, null, Modifier.size(14.dp)) }
+                        )
+                        searchHistory.forEach { recent ->
+                            androidx.compose.material3.InputChip(
+                                selected = false,
+                                onClick = { searchQuery = recent },
+                                label = { Text(recent, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp)) },
+                                leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(14.dp)) }
+                            )
+                        }
+                    }
+                }
                 // Search intent chips — shown when query is active and intent has structured fields
                 if (searchQuery.isNotBlank() && searchIntent != null) {
                     val intent = searchIntent!!
@@ -214,8 +244,50 @@ fun HomeScreen(
                         }
                     }
                 }
-                // Channel filter chips — only shown when multiple sources are available
-                if (availableSources.size > 1) {
+                // v1.1.2: channel-scoped SEARCH — while a query is active, tapping a
+                // channel chip here re-runs the search against THAT channel only
+                // (Stage 2 hits one chat instead of all of them — fewer API calls).
+                if (searchQuery.isNotBlank() && availableSources.size > 1) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = searchSourceFilter == null,
+                            onClick = { viewModel.setSearchSourceFilter(null) },
+                            label = { Text(t("all_channels"), style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = if (searchSourceFilter == null) {
+                                { Icon(Icons.Default.AllInclusive, null, Modifier.size(14.dp)) }
+                            } else null
+                        )
+                        availableSources.forEach { source ->
+                            FilterChip(
+                                selected = searchSourceFilter == source.chatId,
+                                onClick = { viewModel.setSearchSourceFilter(source.chatId) },
+                                label = { Text(source.title, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+                // v1.1.2 home chips: channels with NO content vanish; a single content
+                // channel shows ONLY its own chip (no "All Sources" button); multiple
+                // channels get All Sources + per-channel chips.
+                if (availableSources.size == 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val only = availableSources.first()
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.setSourceFilter(null) },
+                            label = { Text(only.title, style = MaterialTheme.typography.labelMedium) },
+                            leadingIcon = { Icon(Icons.Default.PlayCircle, null, Modifier.size(14.dp)) }
+                        )
+                    }
+                } else if (availableSources.size > 1) {
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
@@ -269,41 +341,6 @@ fun HomeScreen(
             )
         }
 
-        // TMDB/IMDb info dialog — Loading / Ready / Failed
-        when (val t = tmdbState) {
-            is HomeViewModel.TmdbState.Loading -> AlertDialog(
-                onDismissRequest = { viewModel.clearTmdbState() },
-                icon = { CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp) },
-                title = { Text("Generating TMDB Info") },
-                text = { Text("Asking the @IMDbxTMDB bot for \"${tmdbForVideo?.title?.take(40) ?: ""}\"…") },
-                confirmButton = {},
-                dismissButton = { TextButton(onClick = { viewModel.clearTmdbState() }) { Text("Cancel") } }
-            )
-            is HomeViewModel.TmdbState.Ready -> AlertDialog(
-                onDismissRequest = { viewModel.clearTmdbState() },
-                icon = { Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary) },
-                title = { Text("TMDB Info", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(
-                        modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())
-                    ) {
-                        Text(t.text, style = MaterialTheme.typography.bodySmall)
-                    }
-                },
-                confirmButton = {},
-                dismissButton = { TextButton(onClick = { viewModel.clearTmdbState() }) { Text("Close") } }
-            )
-            is HomeViewModel.TmdbState.Failed -> AlertDialog(
-                onDismissRequest = { viewModel.clearTmdbState() },
-                icon = { Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error) },
-                title = { Text("TMDB Info failed") },
-                text = { Text(t.message) },
-                confirmButton = { TextButton(onClick = { viewModel.clearTmdbState() }) { Text("OK") } },
-                dismissButton = {}
-            )
-            else -> Unit
-        }
-
         // Forward-to-Telegram picker
         if (showForwardPickerFor != null) {
             ForwardPickerDialog(
@@ -312,6 +349,21 @@ fun HomeScreen(
                 onPick = { target ->
                     showForwardPickerFor?.let { viewModel.forwardVideo(it, target) }
                     showForwardPickerFor = null
+                }
+            )
+        }
+
+        // v1.1.2: channel info-above-file dialog ("View Info" on a video card)
+        infoVideo?.let { iv ->
+            VideoInfoDialog(
+                video = iv,
+                info = videoInfo,
+                loading = videoInfoLoading,
+                onDismiss = { infoVideo = null; viewModel.clearVideoInfo() },
+                onOpenUrl = { url ->
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    }
                 }
             )
         }
@@ -341,7 +393,7 @@ fun HomeScreen(
                     item {
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
+                                CurvyLoader()
                                 Spacer(Modifier.height(12.dp))
                                 Text("Loading content…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -350,7 +402,8 @@ fun HomeScreen(
                     return@LazyColumn
                 }
 
-                // No access state
+                // No access state — v1.1.2: actionable buttons (join the channel with the
+                // invite link configured via secrets; talk directly to the maintainer bot)
                 if (noAccessMessage != null && videos.isEmpty() && !isLoading) {
                     item {
                         Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -358,6 +411,33 @@ fun HomeScreen(
                                 Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(48.dp))
                                 Spacer(Modifier.height(12.dp))
                                 Text(noAccessMessage!!, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Spacer(Modifier.height(16.dp))
+                                Button(onClick = {
+                                    // Join popup target — invite URL(s) from TELEGRAM_MAIN_CHANNEL_URL
+                                    val urls = com.trixsearch.hasikit.BuildConfig.TELEGRAM_MAIN_CHANNEL_URL.split(',')
+                                        .map { it.trim() }.filter { it.isNotBlank() }
+                                    val invite = urls.firstOrNull { it.contains("+") } ?: urls.firstOrNull()
+                                    invite?.let {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it)))
+                                    }
+                                }) {
+                                    Icon(Icons.Default.GroupAdd, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(t("join_channels"))
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(onClick = {
+                                    // Open a direct chat with the maintainer bot
+                                    runCatching {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("tg://resolve?domain=hasikit_m_bot")))
+                                    }.onFailure {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/hasikit_m_bot")))
+                                    }
+                                }) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(t("talk_to_maintainer"))
+                                }
                             }
                         }
                     }
@@ -382,14 +462,14 @@ fun HomeScreen(
 
                 // Search results — uses Telegram search (bug fix #9/#10)
                 if (searchQuery.isNotBlank()) {
-                    item { SectionHeader("Results for \"$searchQuery\"") }
+                    item { SectionHeader(t("results_for").replace("%1", searchQuery)) }
                     if (isSearching) {
                         item {
                             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                                    CurvyLoader(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.height(8.dp))
-                                    Text("Searching Telegram…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(t("searching"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -398,7 +478,7 @@ fun HomeScreen(
                             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Default.SearchOff, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("No videos found for \"$searchQuery\"", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(t("no_videos_found").replace("%1", searchQuery), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         "Try checking spelling, changing filters, or different keywords",
                                         style = MaterialTheme.typography.bodySmall,
@@ -410,7 +490,7 @@ fun HomeScreen(
                                     Button(onClick = { navController.navigate(Screen.RequestContent.route) }) {
                                         Icon(Icons.Default.MovieFilter, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Request Content")
+                                        Text(t("request_content"))
                                     }
                                 }
                             }
@@ -433,8 +513,8 @@ fun HomeScreen(
                                 onRemoveFavorite = { viewModel.removeFavorite(video.id) },
                                 onAddWatchLater = { viewModel.addWatchLater(video) },
                                 onRemoveWatchLater = { viewModel.removeWatchLater(video.id) },
-                                // PDF: TMDB info, forward, save-to-gallery
-                                onTmdbInfo = { tmdbForVideo = video; viewModel.generateTmdbInfo(video) },
+                                // v1.1.2: info-above-file dialog, forward, save-to-gallery
+                                onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
                                 onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
                                 onSaveToGallery = { saveVideoToGallery(context, video) }
                             )
@@ -450,7 +530,7 @@ fun HomeScreen(
 
                 // Continue Watching
                 if (continueWatching.isNotEmpty()) {
-                    item { SectionHeader("Continue Watching") }
+                    item { SectionHeader(t("section_continue")) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(continueWatching, key = { "cw_${it.first.id}" }) { (video, progress) ->
@@ -462,7 +542,7 @@ fun HomeScreen(
 
                 // Recently Added
                 if (recentlyAdded.isNotEmpty()) {
-                    item { SectionHeader("Recently Added") }
+                    item { SectionHeader(t("section_recent")) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(recentlyAdded, key = { "recent_${it.id}" }) { video ->
@@ -474,7 +554,7 @@ fun HomeScreen(
 
                 // Downloads
                 if (downloadedVideos.isNotEmpty()) {
-                    item { SectionHeader("Downloads") }
+                    item { SectionHeader(t("section_downloads")) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(downloadedVideos, key = { "dl_${it.id}" }) { video ->
@@ -484,9 +564,44 @@ fun HomeScreen(
                     }
                 }
 
-                // All Videos
-                item { SectionHeader("All Videos") }
-                items(videos, key = { "all_${it.id}" }) { video ->
+                // All Videos — v1.1.2: List ↔ Gallery view toggle (default list)
+                item {
+                    SectionHeader(
+                        title = "All Videos",
+                        actionText = if (galleryView) t("list_view") else t("gallery_view"),
+                        onAction = { galleryView = !galleryView }
+                    )
+                }
+                if (galleryView) {
+                    // Gallery: rows of two compact poster cards; long-press opens the
+                    // same action sheet, tap plays, download icon downloads.
+                    items(videos.chunked(2), key = { row -> "g_${row.first().id}" }) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            row.forEach { video ->
+                                val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
+                                GalleryVideoCard(
+                                    video = video,
+                                    downloadState = dlTask?.state,
+                                    isFavorite = video.id in favoriteIds,
+                                    isWatchLater = video.id in watchLaterIds,
+                                    onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
+                                    onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
+                                    onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
+                                    onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
+                                    onSaveToGallery = { saveVideoToGallery(context, video) },
+                                    onToggleFavorite = { if (video.id in favoriteIds) viewModel.removeFavorite(video.id) else viewModel.addFavorite(video) },
+                                    onToggleWatchLater = { if (video.id in watchLaterIds) viewModel.removeWatchLater(video.id) else viewModel.addWatchLater(video) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            // odd count: pad the last row so the single card keeps half width
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else items(videos, key = { "all_${it.id}" }) { video ->
                     // Pass download state and controls to all-videos cards
                     // W11 fix: keyed selector flow instead of whole-map collectAsState per item
                     val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
@@ -505,8 +620,8 @@ fun HomeScreen(
                         onRemoveFavorite = { viewModel.removeFavorite(video.id) },
                         onAddWatchLater = { viewModel.addWatchLater(video) },
                         onRemoveWatchLater = { viewModel.removeWatchLater(video.id) },
-                        // PDF: TMDB info, forward, save-to-gallery
-                        onTmdbInfo = { tmdbForVideo = video; viewModel.generateTmdbInfo(video) },
+                        // v1.1.2: info-above-file dialog, forward, save-to-gallery
+                        onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
                         onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
                         onSaveToGallery = { saveVideoToGallery(context, video) }
                     )
@@ -520,9 +635,9 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            CurvyLoader(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("Loading more videos…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(t("loading_more"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -552,6 +667,190 @@ private fun SectionHeader(title: String, actionText: String? = null, onAction: (
             }
         }
     }
+}
+
+/**
+ * v1.1.2: compact gallery card (poster-style) for the Gallery View of All Videos.
+ * Tap plays, long-press opens the same action sheet, the download pill in the corner
+ * starts a download (or manages an active one).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun GalleryVideoCard(
+    video: Video,
+    downloadState: DownloadState? = null,
+    isFavorite: Boolean = false,
+    isWatchLater: Boolean = false,
+    onClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onInfo: () -> Unit,
+    onForward: () -> Unit,
+    onSaveToGallery: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleWatchLater: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showContextMenu by remember { mutableStateOf(false) }
+    Card(
+        modifier = modifier
+            .padding(vertical = 6.dp)
+            .combinedClickable(onClick = onClick, onLongClick = { showContextMenu = true }),
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Column {
+            Box {
+                VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(104.dp))
+                Box(modifier = Modifier.fillMaxWidth().height(104.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
+                VideoMetaBadge(duration = video.duration, size = video.size, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp))
+                // Download affordance — one icon, state-aware
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        when {
+                            video.isDownloaded -> Icons.Default.DownloadDone
+                            downloadState == DownloadState.DOWNLOADING -> Icons.Default.Downloading
+                            else -> Icons.Default.Download
+                        },
+                        "Download",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp).clickable {
+                            if (!video.isDownloaded && downloadState == null) onDownloadClick()
+                        }
+                    )
+                }
+                if (video.duration <= 0L) {
+                    // small progress line while downloading
+                    if (downloadState == DownloadState.DOWNLOADING && video.downloadProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { video.downloadProgress },
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
+                        )
+                    }
+                }
+            }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Text(
+                    video.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (video.sourceLabel.isNotBlank()) {
+                    Text(
+                        video.sourceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+    if (showContextMenu) {
+        VideoActionsSheet(
+            video = video,
+            isFavorite = isFavorite,
+            isWatchLater = isWatchLater,
+            downloadState = downloadState,
+            onDismiss = { showContextMenu = false },
+            onPlay = onClick,
+            onInfo = onInfo,
+            onToggleFavorite = onToggleFavorite,
+            onToggleWatchLater = onToggleWatchLater,
+            onDownload = onDownloadClick,
+            onPauseDownload = {},
+            onResumeDownload = {},
+            onDeleteDownload = {},
+            onForward = onForward,
+            onSaveToGallery = onSaveToGallery
+        )
+    }
+}
+
+/**
+ * v1.1.2: "View Info" dialog — the channel's info message ABOVE the file
+ * (description / director / IMDb link) + the usual file metadata + open-link button.
+ */
+@Composable
+fun VideoInfoDialog(
+    video: Video,
+    info: HomeViewModel.ChannelInfo?,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Info, null) },
+        title = {
+            Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Channel info above the file
+                when {
+                    loading -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Fetching channel info…", style = MaterialTheme.typography.bodySmall)
+                    }
+                    info != null -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                info.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        if (info.url != null) {
+                            OutlinedButton(onClick = { onOpenUrl(info.url!!) }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.OpenInNew, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Link", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    else -> {}
+                }
+                @Composable
+                fun InfoRow(label: String, value: String) {
+                    if (value.isBlank()) return
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
+                        Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    }
+                }
+                InfoRow("Channel", video.sourceLabel)
+                InfoRow("Size", if (video.size > 0) formatBytes(video.size) else "—")
+                InfoRow("Duration", if (video.duration > 0) formatTime(video.duration) else "—")
+                if (!video.caption.isNullOrBlank() && info == null) InfoRow("Caption", video.caption)
+                if (!video.localPath.isNullOrBlank()) InfoRow("Local Path", video.localPath)
+                if (!video.telegramLink.isNullOrBlank()) InfoRow("Telegram", video.telegramLink)
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
 
 // P1 visual: 16:9 card system (160x90) — W11 fix: infinite marquee dropped (truncate
@@ -692,7 +991,9 @@ fun HorizontalVideoCard(
     isFavorite: Boolean = false,
     isWatchLater: Boolean = false,
     // PDF-requested context-menu actions
-    onTmdbInfo: (() -> Unit)? = null,
+    // v1.1.2: onTmdbInfo REMOVED (bot feature pulled); onInfo opens the channel
+    // info-above-file dialog (handled at HomeScreen level with lazy fetch).
+    onInfo: (() -> Unit)? = null,
     onForward: (() -> Unit)? = null,
     onSaveToGallery: (() -> Unit)? = null
 ) {
@@ -700,16 +1001,21 @@ fun HorizontalVideoCard(
     var showDownloadMenu by remember { mutableStateOf(false) }
     // Long-press context menu state
     var showContextMenu by remember { mutableStateOf(false) }
-    // View Info dialog state — replaces the previous toast
-    var showInfoDialog by remember { mutableStateOf(false) }
     // PDF: press-observing interaction source — drives the marquee title
     val cardInteraction = remember { MutableInteractionSource() }
     val cardPressed by cardInteraction.collectIsPressedAsState()
+    // v1.1.2 Pixel UI: springy press scale on every card
+    val pressScale by animateFloatAsState(
+        targetValue = if (cardPressed) 0.98f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "cardPressScale"
+    )
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .scale(pressScale)
             // Long-press opens context menu; single tap plays/downloads
             .combinedClickable(
                 interactionSource = cardInteraction,
@@ -844,8 +1150,7 @@ fun HorizontalVideoCard(
             downloadState = downloadState,
             onDismiss = { showContextMenu = false },
             onPlay = onClick,
-            onInfo = { showInfoDialog = true },
-            onTmdbInfo = { onTmdbInfo?.invoke() },
+            onInfo = { onInfo?.invoke() },
             onToggleFavorite = { if (isFavorite) onRemoveFavorite?.invoke() else onAddFavorite?.invoke() },
             onToggleWatchLater = { if (isWatchLater) onRemoveWatchLater?.invoke() else onAddWatchLater?.invoke() },
             onDownload = onDownloadClick,
@@ -856,47 +1161,8 @@ fun HorizontalVideoCard(
             onSaveToGallery = { onSaveToGallery?.invoke() }
         )
     }
-
-    // View Info dialog — shows full video metadata, stays open until user dismisses
-    if (showInfoDialog) {
-        AlertDialog(
-            onDismissRequest = { showInfoDialog = false },
-            icon = { Icon(Icons.Default.Info, null) },
-            title = {
-                Text(
-                    video.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    @Composable
-                    fun InfoRow(label: String, value: String) {
-                        if (value.isBlank()) return
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
-                            Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        }
-                    }
-                    InfoRow("Channel", video.sourceLabel)
-                    InfoRow("Size", if (video.size > 0) formatBytes(video.size) else "—")
-                    InfoRow("Duration", if (video.duration > 0) formatTime(video.duration) else "—")
-                    InfoRow("Streamable", if (video.isStreamable) "Yes" else "No")
-                    InfoRow("Downloaded", if (video.isDownloaded) "Yes" else "No")
-                    if (!video.localPath.isNullOrBlank()) InfoRow("Local Path", video.localPath)
-                    if (!video.telegramLink.isNullOrBlank()) InfoRow("Telegram", video.telegramLink)
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showInfoDialog = false }) { Text("Close") }
-            }
-        )
-    }
 }
+
 // W11 fix: MediaMetadataRetriever frame extraction moved OFF the main thread (was
 // synchronous inside remember{} during composition → jank) with a small LRU cache.
 private object ThumbnailFrameCache {
@@ -954,7 +1220,7 @@ fun VideoThumbnail(url: String?, localVideoPath: String? = null, modifier: Modif
             Box(modifier = Modifier.fillMaxSize()) {
                 ShimmerBox(modifier = Modifier.fillMaxSize())
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                    CurvyLoader(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                 }
             }
         },
@@ -1138,25 +1404,25 @@ private fun PreviewHomeContent() {
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            item { SectionHeader("Continue Watching") }
+            item { SectionHeader(t("section_continue")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(continueWatching) { (video, progress) -> ContinueWatchingCard(video, progress, onClick = {}) }
                 }
             }
-            item { SectionHeader("Recently Added") }
+            item { SectionHeader(t("section_recent")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(recentlyAdded) { video -> RecentCard(video, onClick = {}) }
                 }
             }
-            item { SectionHeader("Downloads") }
+            item { SectionHeader(t("section_downloads")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(downloadedVideos) { video -> DownloadedCard(video, onClick = {}) }
                 }
             }
-            item { SectionHeader("All Videos") }
+            item { SectionHeader(t("section_all")) }
             items(sampleVideos) { video ->
                 HorizontalVideoCard(video = video, onClick = {}, onDownloadClick = {})
             }

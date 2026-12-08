@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.trixsearch.hasikit.download.DownloadGate
 
 // P2 ControlLayout persistence key — shared with PlayerScreen
 val playerControlLayoutKey = androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
@@ -83,6 +84,93 @@ fun AdvancedSettingsScreen(
                         modifier = Modifier.clickable {
                             navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.StorageManagement.route)
                         }
+                    )
+                }
+            }
+
+            // v1.1.2: download scheduling — sequential by default ("first a file will
+            // download then only second starts"), parallel via this switch; the active
+            // file gets the whole bandwidth so downloads run at maximum speed.
+            item {
+                var parallelDownloads by remember {
+                    androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+                }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    context.settingsDataStore.data.collect { prefs ->
+                        if (parallelDownloads == null) {
+                            parallelDownloads = prefs[DownloadGate.KEY_PARALLEL_DOWNLOADS] ?: false
+                        }
+                    }
+                }
+                val checked = parallelDownloads ?: false
+                SettingsGroup("Downloads", Icons.Default.Downloading) {
+                    ListItem(
+                        headlineContent = { Text("Download Multiple Files at Once", fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(
+                                if (checked) "Parallel — all queued files download simultaneously (bandwidth is shared)"
+                                else "One by one (default) — each file gets the full connection speed",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.Downloading, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = {
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = { on ->
+                                    parallelDownloads = on
+                                    editorScope.launch {
+                                        context.settingsDataStore.edit { it[DownloadGate.KEY_PARALLEL_DOWNLOADS] = on }
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+
+            // v1.1.2: search history size — default 3, adjustable up to 25
+            item {
+                var historyLimit by remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    context.settingsDataStore.data.collect { prefs ->
+                        val stored = prefs[com.trixsearch.hasikit.search.SearchHistoryManager.limitKey]
+                        if (historyLimit == null) {
+                            historyLimit = stored ?: com.trixsearch.hasikit.search.SearchHistoryManager.DEFAULT_LIMIT
+                        }
+                    }
+                }
+                val limit = historyLimit ?: com.trixsearch.hasikit.search.SearchHistoryManager.DEFAULT_LIMIT
+                SettingsGroup("Search History", Icons.Default.History) {
+                    ListItem(
+                        headlineContent = { Text("Recent Searches Shown", fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text("$limit entries (3 to 25) — shown under the Home search bar", style = MaterialTheme.typography.bodySmall)
+                        },
+                        leadingContent = { Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = { Text("$limit", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
+                    )
+                    Slider(
+                        value = limit.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = v.toInt().coerceIn(
+                                com.trixsearch.hasikit.search.SearchHistoryManager.MIN_LIMIT,
+                                com.trixsearch.hasikit.search.SearchHistoryManager.MAX_STORED
+                            )
+                            historyLimit = snapped
+                        },
+                        onValueChangeFinished = {
+                            editorScope.launch {
+                                context.settingsDataStore.edit {
+                                    it[com.trixsearch.hasikit.search.SearchHistoryManager.limitKey] = limit
+                                }
+                            }
+                        },
+                        valueRange = com.trixsearch.hasikit.search.SearchHistoryManager.MIN_LIMIT.toFloat()..
+                            com.trixsearch.hasikit.search.SearchHistoryManager.MAX_STORED.toFloat(),
+                        steps = com.trixsearch.hasikit.search.SearchHistoryManager.MAX_STORED -
+                            com.trixsearch.hasikit.search.SearchHistoryManager.MIN_LIMIT - 1,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
             }

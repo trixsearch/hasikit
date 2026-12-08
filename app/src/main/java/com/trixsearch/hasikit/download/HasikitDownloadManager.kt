@@ -288,6 +288,11 @@ class HasikitDownloadManager @Inject constructor(
             // Remove download record from DB
             repository.deleteDownload(videoId)
 
+            // v1.1.2: also clear watch progress so the video disappears from
+            // Continue Watching immediately ("download → watch → delete" previously
+            // left a persistent phantom card). Watch history is kept intentionally.
+            repository.deleteWatchProgress(videoId)
+
             // Update video row: mark as NOT DOWNLOADED, clear localPath
             // Video row is kept so history and metadata are preserved
             video?.let {

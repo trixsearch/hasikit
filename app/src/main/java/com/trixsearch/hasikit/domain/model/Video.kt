@@ -21,5 +21,10 @@ data class Video(
     // Telegram message link for sharing — format: https://t.me/c/{channelId}/{messageId}
     val telegramLink: String? = null,
     // Telegram message upload date (Unix seconds) — powers true "Recently Added" (P1)
-    val uploadDate: Int = 0
+    val uploadDate: Int = 0,
+    // v1.1.2: text of the channel info message ABOVE the file (movie description,
+    // director, IMDb link …). Shown via "View Info" on the video card.
+    val infoText: String? = null,
+    // v1.1.2: first URL found in that info message (usually the IMDb link)
+    val infoUrl: String? = null
 )
