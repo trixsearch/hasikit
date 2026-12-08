@@ -80,5 +80,7 @@ interface VideoRepository {
     fun getHistoryVideos(): Flow<List<Video>>
     fun getAllWatchHistory(): Flow<List<WatchHistoryEntity>>
     suspend fun addToWatchHistory(item: WatchHistoryEntity)
+    // v1.1.2: bump watchedAt on an existing history row (Library History ordering)
+    suspend fun touchWatchHistory(videoId: String)
     suspend fun removeFromWatchHistory(videoId: String)
 }

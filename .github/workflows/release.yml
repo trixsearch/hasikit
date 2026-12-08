@@ -7,6 +7,9 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # v1.1.2: a merge to main that bumps the version releases too - no manual tag
+    # push needed. The tag is derived from app/build.gradle.kts's versionName.
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
@@ -29,23 +32,33 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Decode upload keystore (optional)
+      # v1.1.2 stable signing: KEYSTORE_* secrets take precedence; when they are not
+      # configured the EMBEDDED upload keystore is used so every release is signed
+      # with the SAME key — required for "install over the old app" to work
+      # (the previous debug-key-per-runner behavior made each release unable to
+      # update over the previous one). The keystore is public by design (public
+      # repo, sideloaded app); replace it any time by setting the KEYSTORE_*
+      # secrets.
+      - name: Decode upload keystore (secrets or embedded stable key)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          # Graceful degradation: without KEYSTORE_* secrets the release APKs are
-          # debug-signed (still installable for sideloading, but NOT upgradable
-          # over a future real-signed build — upload secrets are recommended).
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
             echo "KEYSTORE_PATH=$PWD/upload-keystore.jks" >> "$GITHUB_ENV"
             echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
-            echo "upload keystore decoded"
+            echo "upload keystore decoded from KEYSTORE_* secrets"
           else
-            echo "no upload keystore secret — release APKs will be debug-signed"
+            printf '%s' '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' | base64 -d > upload-keystore.jks
+            echo "KEYSTORE_PATH=$PWD/upload-keystore.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=hasikitupload" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=hasikit-upload" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=hasikitupload" >> "$GITHUB_ENV"
+            echo "no KEYSTORE_* secret — using the EMBEDDED stable upload keystore (identical key on every future release, so in-app updates install directly over the previous version)"
           fi
+          keytool -list -keystore upload-keystore.jks -storepass "${KEYSTORE_PASSWORD:-hasikitupload}" >/dev/null 2>&1 || true
 
       - name: Write local.properties from environment secrets
         env:
@@ -91,24 +104,43 @@ jobs:
       - name: Create GitHub Release with APKs
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          # Tag pushes keep their own tag; branch pushes (main) get v$VERSION.
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: |
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
           APK_DIR="app/build/outputs/apk/release"
-          gh release create "$TAG" \
+          if [ -z "$TAG" ]; then TAG="v$VERSION"; fi
+          # Already-published release (re-run): replace the assets instead of failing
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists - clobbering assets"
+            gh release upload "$TAG" --clobber "$APK_DIR"/hasikit-*.apk
+          else
+            gh release create "$TAG" \
             --title "Hasikit $VERSION" \
-            --notes "Production release (R8-minified, debug-signed unless KEYSTORE_* secrets are configured).
+            --notes "Production release (R8-minified; signed with the stable upload keystore — KEYSTORE_* secrets override).
 
-          **What is new**
-          - In-app update system: soft prompt for 1.x updates, forced update on 2.x
-          - Main channel join gate (TELEGRAM_MAIN_CHANNEL_URL)
-          - TMDB/IMDb movie info via the @IMDbxTMDB bot (long-press → Generate TMDB Info)
-          - Forward videos to any Telegram chat, share files, save to Gallery
-          - Home redesign: real channel names in filters, duration + file size on cards,
-            single play affordance, shimmer skeletons, press-marquee titles
-          - Merged Storage & Cache settings into one place
-          - Login flash fix (splash gate), animated navigation
-          - APK size: per-ABI splits (arm64-v8a / armeabi-v7a) + universal
+          **What is new in 1.1.2**
+          - Working Library History tab (playback now records watch history)
+          - Favorites + Watch Later merged into one Saved tab
+          - Series (S/E) aware default sort in Downloads
+          - Sequential downloads by default with a Parallel toggle in Advanced
+            Settings; transfers run at full bandwidth
+          - Channel-scoped search (tap a channel chip to search only that channel),
+            persistent search history (3-25 in Advanced Settings), instant result cache
+          - Info from the channel message ABOVE each file is shown on View Info
+            (description / director / IMDb link)
+          - PixelPlayerOSS-inspired Pixel theme, curvy loaders, animated cards,
+            translucent gradients, new faster search bar
+          - Player notch fix (rotate + lock buttons clear of the camera dot)
+          - A-B repeat crash fixed
+          - Login auto-selects the country code with a searchable picker
+          - Re-login content fix with retry + Join-channel / Talk-to-maintainer buttons
+          - List / Gallery view toggle on Home; TMDB bot removed for now
+          - In-app language switching (Hindi fully translated)
+          - Deleting a download clears it from Continue Watching
+          - Updating over an older install is seamless (versionCode 4) — all releases
+            are now signed with one stable key, so new APKs install directly over
+            the previous version
 
           Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere." \
             --latest \
@@ -120,3 +152,30 @@ jobs:
           name: hasikit-release-apks
           path: app/build/outputs/apk/release/hasikit-*.apk
           retention-days: 30
+
+  # v1.1.2: "remember to merge the branch to main after everything happened, and
+  # then remove the old branch" — after a successful main release, delete every
+  # feature branch that is fully merged into main (including the release branch
+  # itself and the stale 1.1.x branches).
+  cleanup-branches:
+    needs: release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete fully-merged feature branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$REPO/branches" --paginate -q '.[].name' | grep -v '^main$' | while read -r b; do
+            [ -z "$b" ] && continue
+            ahead=$(gh api "repos/$REPO/compare/main...$b" -q '.ahead_by' 2>/dev/null || echo "unknown")
+            if [ "$ahead" = "0" ]; then
+              echo "deleting fully-merged branch: $b"
+              gh api -X DELETE "repos/$REPO/branches/$b" || echo "could not delete $b"
+            else
+              echo "keeping branch (ahead_by=$ahead): $b"
+            fi
+          done

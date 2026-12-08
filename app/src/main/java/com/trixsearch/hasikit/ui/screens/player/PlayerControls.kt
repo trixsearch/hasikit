@@ -20,7 +20,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -148,12 +152,15 @@ fun BoxScope.PlayerControls(
         }
     }
 
-    // Top bar — safe-area padded for notches/punch holes
+    // Top bar — safe-area padded for notches/punch holes (v1.1.2: safeDrawing covers
+    // status bar + camera cutout + gesture nav in BOTH orientations; plain displayCutout
+    // padding reported zero insets when the window was cutout-letterboxed and the
+    // rotate button hid behind the camera dot in landscape)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.TopCenter)
-            .windowInsetsPadding(WindowInsets.displayCutout)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -281,10 +288,14 @@ fun BoxScope.PlayerControls(
     }
 
     // Bottom bar — position/duration polling scoped to this leaf ONLY (W10)
+    // v1.1.2: safeDrawing bottom/horizontal padding keeps the lock button and slider
+    // clear of the gesture-nav bar and side camera cutouts.
     Column(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         PositionBar(

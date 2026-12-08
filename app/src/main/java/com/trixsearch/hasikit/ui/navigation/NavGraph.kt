@@ -22,6 +22,7 @@ import androidx.navigation.navArgument
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.telegram.domain.model.AuthState
 import com.trixsearch.hasikit.ui.screens.auth.AuthScreen
@@ -162,6 +163,9 @@ fun NavGraph(
                     localPath = video.localPath,
                     telegramFileId = video.telegramFileId,
                     fileName = video.fileName,
+                    // v1.1.2: feed the History-tab row its display metadata
+                    thumbnail = video.thumbnail,
+                    sourceLabel = video.sourceLabel,
                     queue = queue,
                     onPlayVideo = { next ->
                         navController.navigate(Screen.Player.createRoute(next.id)) {
@@ -227,7 +231,7 @@ private fun SplashGate(
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.height(18.dp))
-            CircularProgressIndicator(strokeWidth = 2.dp)
+            CurvyLoader(strokeWidth = 2.dp)
         }
     }
 }

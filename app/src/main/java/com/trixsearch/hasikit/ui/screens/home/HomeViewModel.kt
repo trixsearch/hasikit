@@ -65,7 +65,9 @@ class HomeViewModel @Inject constructor(
     private val downloadManager: HasikitDownloadManager,
     private val channelRepository: TelegramChannelRepository,
     private val authRepository: TelegramAuthRepository,
-    private val sourceConfig: TelegramSourceConfig
+    private val sourceConfig: TelegramSourceConfig,
+    // v1.1.2: persisted search history (shown under the search bar, size 3..25)
+    private val searchHistoryManager: com.trixsearch.hasikit.search.SearchHistoryManager
 ) : ViewModel() {
 
     private val _sourcePages = MutableStateFlow<List<SourcePage>>(emptyList())
@@ -89,9 +91,16 @@ class HomeViewModel @Inject constructor(
 
     // PDF fix: filter chips use the resolved Telegram chat title, falling back
     // to the configured display name only when GetChat fails.
+    // v1.1.2: only sources with actual content are offered as filters — a channel whose
+    // entire content was removed disappears from the home screen chips. With exactly
+    // ONE content source left, the UI shows just that channel (no "All Sources" button).
     val availableSources: StateFlow<List<SourceFilter>> = _sourcePages
         .map { pages ->
-            pages.map { SourceFilter(chatId = it.chatId, title = it.chatTitle ?: it.source.displayName) }
+            // v1.1.2: empty channels drop out of the chips (a source whose whole content
+            // was removed disappears from the home screen), and the UI special-cases the
+            // single-content-channel case (only that channel's chip, no "All Sources").
+            pages.filter { it.media.isNotEmpty() }
+                .map { SourceFilter(chatId = it.chatId, title = it.chatTitle ?: it.source.displayName) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -181,7 +190,15 @@ class HomeViewModel @Inject constructor(
                     downloadProgress = downloadProgress,
                     sourceLabel = page.chatTitle ?: page.source.displayName,
                     isStreamable = media.isStreamable,
-                    telegramLink = tgLink
+                    // v1.1.2: carry the raw file name/caption/upload date + the channel
+                    // info message above the file (fileName/caption were dropped before,
+                    // which starved "Recently Added" and the info dialog).
+                    fileName = media.fileName,
+                    caption = media.caption,
+                    telegramLink = tgLink,
+                    uploadDate = media.uploadDate,
+                    infoText = media.infoText,
+                    infoUrl = media.infoUrl
                 )
             }
         }
@@ -330,21 +347,47 @@ class HomeViewModel @Inject constructor(
                 // page per chat.
                 .distinctBy { it.chatId }
 
-            if (resolvedPages.isEmpty()) {
-                _noAccessMessage.value = "You currently do not have access to any Hasikit content sources.\n\nPlease contact:\n@hasikit_m_bot"
-            } else {
-                // Set pages first so videos StateFlow emits immediately with the full first page
-                _sourcePages.value = resolvedPages
-                // Fetch thumbnails in background — feed is already visible while thumbnails load
-                fetchThumbnails(resolvedPages.flatMap { it.media })
+            // v1.1.2 re-login fix: right after AuthorizationStateReady TDLib is still
+            // reopening its chat database — GetChats/GetChat/CreateSupergroupChat can
+            // transiently fail for every source, which produced the "you currently do
+            // not have access" dead end after logging out and back in (content only
+            // appeared after a full restart). Warm the chat list and retry a few times
+            // before declaring no access.
+            var resolved = resolvedPages
+            var attempts = 0
+            while (resolved.isEmpty() && attempts < 3 &&
+                authRepository.authState.value is AuthState.Authenticated && coroutineContext.isActive
+            ) {
+                attempts++
+                Log.w(TAG, "[FEED_STARTUP] all sources failed on pass $attempts — warming chat list and retrying in ${attempts * 2}s")
+                runCatching { channelRepository.getForwardableChats(50) } // forces GetChats round trip
+                kotlinx.coroutines.delay(attempts * 2000L)
+                val retryPages = allSources.map { source ->
+                    async {
+                        val chatId = channelRepository.resolveSource(source).getOrNull() ?: return@async null
+                        val realTitle = channelRepository.getChatTitle(chatId).getOrNull()
+                        loadPage(source, chatId, reset = true, chatTitle = realTitle)
+                    }
+                }.awaitAll().filterNotNull().distinctBy { it.chatId }
+                resolved = retryPages
             }
 
-            val totalFetched = resolvedPages.sumOf { it.media.size }
-            Log.d(TAG, "[FEED_STARTUP] loadAllSources complete: sources=${resolvedPages.size} totalVideos=$totalFetched")
+            if (resolved.isEmpty()) {
+                _noAccessMessage.value = "You currently do not have access to any Hasikit content sources."
+            } else {
+                // Set pages first so videos StateFlow emits immediately with the full first page
+                _sourcePages.value = resolved
+                invalidateResultCache()
+                // Fetch thumbnails in background — feed is already visible while thumbnails load
+                fetchThumbnails(resolved.flatMap { it.media })
+            }
+
+            val totalFetched = resolved.sumOf { it.media.size }
+            Log.d(TAG, "[FEED_STARTUP] loadAllSources complete: sources=${resolved.size} totalVideos=$totalFetched")
 
             // isLoading=false only after pages are set so skeleton shows until data is ready.
             // Keep isLoading=true during startup retry so skeleton stays visible until full feed loads.
-            if (isStartup && !startupRetryScheduled && totalFetched < PAGE_SIZE && resolvedPages.isNotEmpty()) {
+            if (isStartup && !startupRetryScheduled && totalFetched < PAGE_SIZE && resolved.isNotEmpty()) {
                 startupRetryScheduled = true
                 Log.d(TAG, "[FEED_STARTUP] cold-start undercount detected (got $totalFetched < $PAGE_SIZE) — scheduling retry in 2s")
                 // Do NOT set isLoading=false yet — keep skeleton visible during retry
@@ -559,6 +602,23 @@ class HomeViewModel @Inject constructor(
             _isSearching.value = true
             _searchResults.value = emptyList()
 
+            // v1.1.2: persisted search history — every real search is recorded so the
+            // search bar can replay recent queries (default shows 3, adjustable to 25).
+            searchHistoryManager.add(query)
+            lastQuery = query
+
+            // v1.1.2: channel scope for this search (null = all sources)
+            val scopeChatId = _searchSourceFilter.value
+            val cacheKey = (scopeChatId?.toString() ?: "all") + "|" + searchQueryKey(query)
+
+            // v1.1.2: cache hit — replay instantly, skip the whole Telegram pipeline
+            cachedResultsFor(cacheKey)?.let { cached ->
+                _searchResults.value = cached
+                _isSearching.value = false
+                Log.d(TAG, "[SEARCH] cache hit for '$query' (scope=$scopeChatId) — ${cached.size} results in ${System.currentTimeMillis() - searchStart}ms")
+                return@launch
+            }
+
             // Parse query into structured intent
             val intent = SearchEngine.parseIntent(query)
             _searchIntent.value = intent
@@ -577,10 +637,18 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
+            // v1.1.2: channel scope applies to Stage 1 too — only local rows from the
+            // scoped channel are shown when a filter is active.
+            val scopedLocalVideos = if (scopeChatId != null) {
+                val scopedPage = _sourcePages.value.find { it.chatId == scopeChatId }
+                val scopedLabel = scopedPage?.chatTitle ?: scopedPage?.source?.displayName
+                localVideos.filter { v -> scopedLabel == null || v.sourceLabel == scopedLabel }
+            } else localVideos
+
             // Score and rank local results — fuzzy matching applied only to candidates.
             // W5 fix: fileName now comes from video.fileName (was video.telegramFileId, a
             // digit string, making local fuzzy file-name matching meaningless).
-            val localRanked = localVideos.mapNotNull { video ->
+            val localRanked = scopedLocalVideos.mapNotNull { video ->
                 val sc = SearchEngine.scoreVideo(
                     intent,
                     SearchEngine.VideoFields(
@@ -623,7 +691,12 @@ class HomeViewModel @Inject constructor(
             }
 
             withContext(Dispatchers.IO) {
-                val sourceJobs = _sourcePages.value.map { page ->
+                // v1.1.2 channel-scoped search: when the user tapped a channel chip in
+                // the results header, Stage 2 hits ONLY that channel (fewer TDLib calls).
+                val pagesToSearch = _sourcePages.value.filter { page ->
+                    scopeChatId == null || page.chatId == scopeChatId
+                }
+                val sourceJobs = pagesToSearch.map { page ->
                     async(Dispatchers.IO) {
                         val mediaList = withTimeoutOrNull(searchSourceTimeoutMs) {
                             try {
@@ -698,6 +771,12 @@ class HomeViewModel @Inject constructor(
             _searchResults.value = ranked.map { it.item }
             _isSearching.value = false
 
+            // v1.1.2: result cache — repeated queries replay instantly (with a fresh
+            // thumbnail pass) instead of hitting Telegram again.
+            if (ranked.isNotEmpty()) {
+                synchronized(resultCache) { resultCache.put(cacheKey, ranked.map { it.item }) }
+            }
+
             // Fetch thumbnails for new Telegram results in background
             val resultIds = ranked.map { it.item.id }.toSet()
             val newMedia = _sourcePages.value.flatMap { it.media }
@@ -710,6 +789,68 @@ class HomeViewModel @Inject constructor(
         _searchResults.value = emptyList()
         _isSearching.value = false
         _searchIntent.value = null
+    }
+
+    // ── v1.1.2 search additions: history + channel scoping + result cache ──────
+
+    /** Recent search queries, most recent first, trimmed to the user's limit. */
+    val searchHistory: StateFlow<List<String>> =
+        kotlinx.coroutines.flow.combine(searchHistoryManager.history, searchHistoryManager.limit) { all, limit ->
+            all.take(limit)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Number of recent searches shown under the search bar (3..25, default 3). */
+    val searchHistoryLimit: StateFlow<Int> = searchHistoryManager.limit
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.trixsearch.hasikit.search.SearchHistoryManager.DEFAULT_LIMIT)
+
+    fun removeSearchHistoryEntry(query: String) {
+        viewModelScope.launch { searchHistoryManager.remove(query) }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch { searchHistoryManager.clear() }
+    }
+
+    fun setSearchHistoryLimit(limit: Int) {
+        viewModelScope.launch { searchHistoryManager.setLimit(limit) }
+    }
+
+    /**
+     * Channel-scoped search (request: "click the channel name → sort the search only
+     * for that channel, which makes the API hit a little less"). Non-null → Stage 2
+     * only searches that chat and local results are filtered to its label. Setting it
+     * re-runs the current query.
+     */
+    private val _searchSourceFilter = MutableStateFlow<Long?>(null)
+    val searchSourceFilter: StateFlow<Long?> = _searchSourceFilter
+
+    fun setSearchSourceFilter(chatId: Long?) {
+        if (_searchSourceFilter.value == chatId) return
+        _searchSourceFilter.value = chatId
+        // Re-run the active query scoped to the new channel
+        val active = _searchResults.value
+        if (active.isNotEmpty() || _isSearching.value) {
+            val last = lastQuery
+            if (last.isNotBlank()) searchTelegram(last)
+        }
+    }
+
+    @Volatile private var lastQuery: String = ""
+
+    /** v1.1.2 result cache — LRU of query → results, invalidated when sources reload. */
+    private val resultCache = object : LinkedHashMap<String, List<Video>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Video>>): Boolean = size > 24
+    }
+
+    private fun searchQueryKey(query: String): String = query.trim().lowercase()
+
+    /** Cache lookup used before Stage 2 when a query replays. */
+    private fun cachedResultsFor(cacheKey: String): List<Video>? =
+        synchronized(resultCache) { resultCache[cacheKey] }
+
+    /** Invalidate the result cache — called when sources reload (feed content changed). */
+    private fun invalidateResultCache() {
+        synchronized(resultCache) { resultCache.clear() }
     }
 
     // ── Favorites & Watch Later — called from long-press context menu ──────────
@@ -829,23 +970,59 @@ class HomeViewModel @Inject constructor(
     /** Dismiss the gate popup for this session — re-checked on next launch. */
     fun dismissMainChannelGate() { _mainChannelGate.value = null }
 
-    /** Generate movie info via the @IMDbxTMDB bot (explicit user action only). */
-    fun generateTmdbInfo(video: Video) {
-        _tmdbState.value = TmdbState.Loading
+    // ── v1.1.2 channel info-above-file ("View Info") ─────────────────────────────
+
+    /** Channel info message above the video file: description text + first URL. */
+    data class ChannelInfo(val text: String, val url: String?)
+
+    private val _videoInfo = MutableStateFlow<ChannelInfo?>(null)
+    val videoInfo: StateFlow<ChannelInfo?> = _videoInfo
+
+    private val _videoInfoLoading = MutableStateFlow(false)
+    val videoInfoLoading: StateFlow<Boolean> = _videoInfoLoading
+
+    /**
+     * Info shown when the user taps "View Info" on a card: the text message the channel
+     * owner posted ABOVE the file (title/description/director/IMDb link). Feed items
+     * carry it eagerly; otherwise it is fetched lazily (GetChatHistory one message up)
+     * and cached back into Room so it is instant next time.
+     */
+    fun loadVideoInfo(video: Video) {
+        // Eagerly-attached info from the feed — no API hit
+        if (!video.infoText.isNullOrBlank()) {
+            _videoInfo.value = ChannelInfo(video.infoText, video.infoUrl)
+            return
+        }
+        val parts = video.id.split("_")
+        if (parts.size != 2) {
+            _videoInfo.value = ChannelInfo(video.caption.ifBlank { video.title }, video.infoUrl)
+            return
+        }
+        val channelId = parts[0].toLongOrNull() ?: return
+        val messageId = parts[1].toLongOrNull() ?: return
+        _videoInfoLoading.value = true
         viewModelScope.launch(Dispatchers.IO) {
-            channelRepository.fetchTmdbInfo(video.title)
-                .onSuccess { text ->
-                    Log.i(TAG, "[TMDB] got ${text.length} chars of info")
-                    _tmdbState.value = TmdbState.Ready(text)
+            val fetched = channelRepository.fetchInfoAbove(channelId, messageId).getOrNull()
+            if (fetched != null && fetched.text.isNotBlank()) {
+                // Persist for next time (Row UPDATE, FTS triggers untouched by these columns)
+                runCatching {
+                    repository.getVideoById(video.id)?.let { row ->
+                        repository.updateVideo(row.copy(infoText = fetched.text, infoUrl = fetched.url))
+                    }
                 }
-                .onFailure { e ->
-                    Log.w(TAG, "[TMDB] failed: ${e.message}")
-                    _tmdbState.value = TmdbState.Failed(e.message ?: "No reply from the bot")
-                }
+                _videoInfo.value = ChannelInfo(fetched.text, fetched.url)
+            } else {
+                // No info message above → fall back to the file caption if present
+                _videoInfo.value = ChannelInfo(video.caption.ifBlank { "No info message found above this file." }, video.infoUrl)
+            }
+            _videoInfoLoading.value = false
         }
     }
 
-    fun clearTmdbState() { _tmdbState.value = TmdbState.Idle }
+    fun clearVideoInfo() {
+        _videoInfo.value = null
+        _videoInfoLoading.value = false
+    }
 
     /** Load the user's chats for the forward-to-Telegram picker. */
     fun loadForwardTargets() {

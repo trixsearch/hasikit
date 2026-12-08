@@ -275,11 +275,29 @@ class TelegramChannelRepositoryImpl @Inject constructor(
             ) { result ->
                 when (result) {
                     is TdApi.Messages -> {
-                        val media = result.messages.mapNotNull { it.toTelegramMedia(chatId) }
+                        // v1.1.2 info-above-file: GetChatHistory yields messages newest→oldest,
+                        // so a text post processed BEFORE a file message is the info message
+                        // that sits ABOVE it. It stays attached to every file below it until
+                        // a NEW info message replaces it (channels post one info block above
+                        // several quality variants of the same movie).
+                        var pendingInfo: Pair<String, String?>? = null
+                        val media = mutableListOf<TelegramMedia>()
+                        result.messages.forEach { msg ->
+                            val info = extractInfoFromMessage(msg)
+                            if (info != null) {
+                                pendingInfo = info
+                                return@forEach
+                            }
+                            val m = msg.toTelegramMedia(chatId) ?: return@forEach
+                            media += m.copy(
+                                infoText = pendingInfo?.first,
+                                infoUrl = pendingInfo?.second
+                            )
+                        }
                         // rawCount: actual messages returned by TDLib before video filter
                         // hasMore must be based on rawCount so non-video messages don't stop pagination
                         val rawCount = result.messages.size
-                        Log.d(TAG, "getChannelMedia total=${result.totalCount} raw=$rawCount media=${media.size} offsetId=$offsetMessageId")
+                        Log.d(TAG, "getChannelMedia total=${result.totalCount} raw=$rawCount media=${media.size} infoAttached=${media.count { it.infoText != null }} offsetId=$offsetMessageId")
                         cont.resume(Result.success(Pair(media, rawCount)))
                     }
                     is TdApi.Error -> {
@@ -579,69 +597,26 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun fetchTmdbInfo(movieTitle: String): Result<String> {
-        val cleanTitle = movieTitle.trim()
-        if (cleanTitle.isEmpty()) return Result.failure(Exception("Empty title"))
-        Log.d(TAG, "fetchTmdbInfo title=$cleanTitle")
-
-        // 1. Resolve the @IMDbxTMDB bot chat
-        val botChatId = resolveChannel("IMDbxTMDB").getOrElse { e ->
-            return Result.failure(Exception("Cannot reach @IMDbxTMDB bot: ${e.message}"))
-        }
-
-        // 2. Subscribe to the bot's replies BEFORE sending so the answer is never missed.
-        val replies = kotlinx.coroutines.channels.Channel<Pair<Long, TdApi.Message>>(capacity = 16)
-        val listener = clientService.newMessages
-            .onEach { (chatId, message) ->
-                if (chatId == botChatId) replies.trySend(chatId to message)
-            }
-            .launchIn(clientScope())
-
-        return try {
-            // 3. Send the movie title as the query (the bot accepts plain-title queries)
-            val sent = suspendCancellableCoroutine<TdApi.Message?> { cont ->
-                clientService.send(
-                    TdApi.SendMessage(
-                        botChatId, null, null, null, null,
-                        TdApi.InputMessageText(
-                            TdApi.FormattedText(cleanTitle, emptyArray()),
-                            TdApi.LinkPreviewOptions(),
-                            false
-                        )
-                    )
-                ) { result ->
-                    when (result) {
-                        is TdApi.Message -> cont.resume(result)
-                        is TdApi.Error -> {
-                            Log.e(TAG, "fetchTmdbInfo send error ${result.code}: ${result.message}")
-                            cont.resume(null)
-                        }
-                        else -> cont.resume(null)
+    override suspend fun fetchInfoAbove(chatId: Long, messageId: Long): Result<TelegramChannelRepository.ChannelInfo?> {
+        Log.d(TAG, "fetchInfoAbove chatId=$chatId belowMessageId=$messageId")
+        // GetChatHistory starting at the file's own message id returns the messages with
+        // SMALLER ids — limit 1 gives exactly the message posted immediately above.
+        return suspendCancellableCoroutine { cont ->
+            clientService.send(TdApi.GetChatHistory(chatId, messageId, 0, 1, false)) { result ->
+                when (result) {
+                    is TdApi.Messages -> {
+                        val info = result.messages.firstOrNull()?.let { extractInfoFromMessage(it) }
+                        Log.d(TAG, "fetchInfoAbove found=${info != null}")
+                        cont.resume(Result.success(info?.let { TelegramChannelRepository.ChannelInfo(it.first, it.second) }))
                     }
-                }
-                cont.invokeOnCancellation {}
-            } ?: return Result.failure(Exception("Failed to send query to the bot"))
-
-            // 4. Await the first reply whose id > our sent message id (bots quote/answer after).
-            val deadline = System.currentTimeMillis() + 45_000L
-            var answer: String? = null
-            while (System.currentTimeMillis() < deadline) {
-                val waited = withTimeoutOrNull(5_000L) { replies.receive() }
-                if (waited == null) continue
-                val (chatId, message) = waited
-                if (message.id > sent.id) {
-                    val text = extractMessageText(message)
-                    if (text.isNotBlank()) {
-                        answer = text
-                        break
+                    is TdApi.Error -> {
+                        Log.w(TAG, "fetchInfoAbove error ${result.code}: ${result.message}")
+                        cont.resume(Result.failure(Exception("${result.code}: ${result.message}")))
                     }
+                    else -> cont.resume(Result.failure(Exception("fetchInfoAbove unexpected: $result")))
                 }
             }
-            answer?.let { Result.success(it) }
-                ?: Result.failure(Exception("No reply from the bot within 45s"))
-        } finally {
-            listener.cancel()
-            replies.close()
+            cont.invokeOnCancellation {}
         }
     }
 
@@ -700,10 +675,6 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         }
     }
 
-    // Coroutine scope for the temporary bot-reply listener — cancelled in finally.
-    private fun clientScope() = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob()
-    )
 }
 
 /** Plain text of a TDLib message (MessageText → formatted text content). */
@@ -716,6 +687,30 @@ private fun extractMessageText(message: TdApi.Message): String {
         }
         else -> ""
     }
+}
+
+/**
+ * v1.1.2 info-above-file: an info text message and its first URL (usually the IMDb
+ * link). Only non-trivial text posts count — tiny replies/pins are ignored, and
+ * video/document messages return null (they are media, not info).
+ */
+private fun extractInfoFromMessage(message: TdApi.Message): Pair<String, String?>? {
+    val content = message.content as? TdApi.MessageText ?: return null
+    val text = content.text.text.trim()
+    if (text.isBlank() || text.length < 8) return null
+    var url: String? = null
+    content.text.entities?.forEach { entity ->
+        if (url != null) return@forEach
+        when (entity.type) {
+            is TdApi.TextEntityTypeTextUrl ->
+                url = (entity.type as TdApi.TextEntityTypeTextUrl).url
+            is TdApi.TextEntityTypeUrl ->
+                url = text.substring(entity.offset, entity.offset + entity.length)
+            else -> Unit
+        }
+    }
+    if (url == null) url = content.linkPreview?.url
+    return text to url
 }
 
 // ── Message → TelegramMedia extraction ───────────────────────────────────────

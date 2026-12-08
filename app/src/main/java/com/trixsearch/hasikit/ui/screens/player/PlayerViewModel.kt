@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.graphics.Bitmap
+import com.trixsearch.hasikit.data.local.entities.WatchHistoryEntity
 import com.trixsearch.hasikit.domain.model.WatchProgress
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.player.SeekThumbnailEngine
@@ -53,6 +54,28 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveWatchProgress(
                 WatchProgress(videoId = videoId, lastPosition = position, duration = duration, lastWatchedAt = System.currentTimeMillis())
+            )
+            // v1.1.2: keep the Library History tab's "most recently watched" ordering live —
+            // bump watchedAt on the history row created when playback started.
+            repository.touchWatchHistory(videoId)
+        }
+    }
+
+    /**
+     * v1.1.2 History-tab fix: the DAO method existed but was never called — playback never
+     * wrote a watch_history row, so the Library History tab was always empty ("No watch
+     * history"). Called once when playback starts; saveProgress refreshes watchedAt above.
+     */
+    fun recordWatchHistory(videoId: String, title: String, thumbnail: String?, source: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.addToWatchHistory(
+                WatchHistoryEntity(
+                    videoId = videoId,
+                    title = title,
+                    thumbnail = thumbnail,
+                    source = source,
+                    watchedAt = System.currentTimeMillis()
+                )
             )
         }
     }

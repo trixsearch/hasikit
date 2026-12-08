@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,6 +86,7 @@ import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.DownloadTask
+import com.trixsearch.hasikit.util.t
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
 import com.trixsearch.hasikit.domain.repository.VideoRepository
@@ -102,6 +105,9 @@ private const val TAG = "LibraryScreen"
 
 // Library sort options
 enum class LibrarySortOrder(val label: String) {
+    // v1.1.2 default: season/episode-aware natural order — downloading "e02" before
+    // "e01" still lists e01 first; the user only changes it by picking another sort.
+    SERIES_ORDER("Series (S/E) Order"),
     NAME_AZ("Name A\u2013Z"),
     NAME_ZA("Name Z\u2013A"),
     NEWEST_FIRST("Newest First"),
@@ -150,7 +156,8 @@ class LibraryViewModel @Inject constructor(
             downloadManager.downloadTasks
         ) { videos, tasks ->
             tasks.values
-                .filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.PAUSED }
+                // v1.1.2: QUEUED included — sequential mode parks waiting downloads here
+                .filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.PAUSED || it.state == DownloadState.QUEUED }
                 .mapNotNull { task ->
                     videos.find { it.id == task.videoId }?.let { video ->
                         LibraryItem(video = video, task = task, watchProgress = null)
@@ -218,17 +225,21 @@ fun LibraryScreen(
     val watchLater by viewModel.watchLater.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
-    var sortOrder by remember { mutableStateOf(LibrarySortOrder.NEWEST_FIRST) }
+    var sortOrder by remember { mutableStateOf(LibrarySortOrder.SERIES_ORDER) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
-    // Bug fix #11: tab selection — 0=Downloads, 1=Favorites, 2=Watch Later, 3=History
+    // v1.1.2: Favorites + Watch Later merged into ONE "Saved" tab (request) —
+    // 0=Downloads, 1=Saved (favorites + watch later), 2=History
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Downloads", "Favorites", "Watch Later", "History")
+    val tabs = listOf(t("tab_downloads"), t("tab_saved"), t("tab_history"))
 
     // Apply sort to downloaded items
     val sortedDownloaded = remember(downloadedItems, sortOrder) {
         when (sortOrder) {
+            LibrarySortOrder.SERIES_ORDER -> downloadedItems.sortedWith(
+                compareBy(com.trixsearch.hasikit.util.NaturalOrder) { it.video.title }
+            )
             LibrarySortOrder.NAME_AZ -> downloadedItems.sortedBy { it.video.title.lowercase() }
             LibrarySortOrder.NAME_ZA -> downloadedItems.sortedByDescending { it.video.title.lowercase() }
             LibrarySortOrder.NEWEST_FIRST -> downloadedItems
@@ -277,7 +288,7 @@ fun LibraryScreen(
                         }
                         DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                             Text(
-                                "Sort by",
+                                t("sort_by"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -444,13 +455,11 @@ fun LibraryScreen(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-        androidx.compose.animation.Crossfade(
-            targetState = page,
-            animationSpec = androidx.compose.animation.core.tween(180),
-            label = "libraryTab"
-        ) { tab ->
-        @Suppress("UNUSED_EXPRESSION")
-        val paddingCopy = padding
+        // v1.1.2: removed the Crossfade that wrapped the pager pages — Crossfade +
+        // HorizontalPager double-animate and paint the old and new page on top of each
+        // other, which showed downloads "appearing one over another" while several
+        // files were downloading. The pager's own slide animation is enough.
+        val tab = page
         when (tab) {
             0 -> {
                 // Downloads tab — existing downloads + active downloads list
@@ -461,7 +470,7 @@ fun LibraryScreen(
                     FastScrollerBox(listState = libraryListState, modifier = Modifier.padding(padding)) {
                         LazyColumn(modifier = Modifier.fillMaxSize(), state = libraryListState, contentPadding = PaddingValues(bottom = 24.dp)) {
                             if (activeDownloads.isNotEmpty()) {
-                                item { SectionLabel("Downloading", Icons.Default.Downloading) }
+                                item { SectionLabel(t("library_downloading"), Icons.Default.Downloading) }
                                 items(activeDownloads, key = { it.video.id + "_active" }) { item ->
                                     ActiveDownloadCard(item = item, onPause = { viewModel.pauseDownload(item.video.id) }, onResume = { viewModel.resumeDownload(item.video) })
                                 }
@@ -498,20 +507,22 @@ fun LibraryScreen(
                 }
             }
             1 -> {
-                // Favorites tab — Play, Share, Remove actions per item
-                if (favorites.isEmpty()) {
+                // v1.1.2: Saved tab — Favorites + Watch Later merged into ONE tab
+                // (request: "favorites and watch later two tabs so make them one").
+                if (favorites.isEmpty() && watchLater.isEmpty()) {
                     Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.VideoLibrary, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
                             Spacer(Modifier.height(8.dp))
-                            Text("No favorites yet", style = MaterialTheme.typography.titleMedium)
-                            Text("Long-press a video to add it to favorites", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(t("nothing_saved"), style = MaterialTheme.typography.titleMedium)
+                            Text(t("nothing_saved_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } else {
                     LazyColumn(modifier = Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                        item { SectionLabel("Favorites (${favorites.size})", Icons.Default.VideoLibrary) }
-                        items(favorites, key = { it.videoId }) { fav ->
+                        if (favorites.isNotEmpty()) {
+                            item { SectionLabel("Favorites (${favorites.size})", Icons.Default.Favorite) }
+                        items(favorites, key = { "fav_${it.videoId}" }) { fav ->
                             // Favorites card with Play, Share, Remove actions
                             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -550,24 +561,11 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-            2 -> {
-                // Watch Later tab — Play, Share, Remove actions per item
-                if (watchLater.isEmpty()) {
-                    Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.VideoLibrary, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                            Spacer(Modifier.height(8.dp))
-                            Text("Watch Later is empty", style = MaterialTheme.typography.titleMedium)
-                            Text("Save videos to watch them later", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
                         }
-                    }
-                } else {
-                    LazyColumn(modifier = Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                        item { SectionLabel("Watch Later (${watchLater.size})", Icons.Default.VideoLibrary) }
-                        items(watchLater, key = { it.videoId }) { item ->
+                        if (watchLater.isNotEmpty()) {
+                            item { SectionLabel("Watch Later (${watchLater.size})", Icons.Default.WatchLater) }
+                        items(watchLater, key = { "wl_${it.videoId}" }) { item ->
                             // Watch Later card with Play, Share, Remove actions
                             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -606,18 +604,20 @@ fun LibraryScreen(
                                 }
                             }
                         }
+
+                        }
                     }
                 }
             }
-            3 -> {
+            2 -> {
                 // History tab — Resume (Play), Share, Remove actions; newest first
                 if (watchHistory.isEmpty()) {
                     Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.VideoLibrary, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
                             Spacer(Modifier.height(8.dp))
-                            Text("No watch history", style = MaterialTheme.typography.titleMedium)
-                            Text("Videos you watch will appear here", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(t("no_watch_history"), style = MaterialTheme.typography.titleMedium)
+                            Text(t("watch_history_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } else {
@@ -669,7 +669,6 @@ fun LibraryScreen(
             }
         }
         }
-        }
     }
 }
 
@@ -712,6 +711,8 @@ private fun EmptyLibraryState(modifier: Modifier = Modifier) {
 @Composable
 fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> Unit) {
     val isPaused = item.task?.state == DownloadState.PAUSED
+    // v1.1.2: sequential mode — waiting jobs show an honest "Queued…" state
+    val isQueued = item.task?.state == DownloadState.QUEUED
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(12.dp),
@@ -741,14 +742,22 @@ fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> U
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth().height(4.dp),
-                    color = if (isPaused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                    color = when {
+                        isPaused -> MaterialTheme.colorScheme.tertiary
+                        isQueued -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
+                    },
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
                 Spacer(Modifier.height(4.dp))
                 val progressPct = (progress * 100).toInt()
-                val statusText = if (isPaused) "Paused" else "Downloading\u2026"
+                val statusText = when {
+                    isQueued -> "Queued \u2014 waiting for the current download to finish"
+                    isPaused -> "Paused"
+                    else -> "Downloading\u2026"
+                }
                 Text(
-                    "$progressPct% \u2014 $statusText",
+                    if (isQueued) statusText else "$progressPct% \u2014 $statusText",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -30,6 +30,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -466,7 +467,7 @@ fun RequestContentScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     if (sendState is RequestContentViewModel.SendState.Sending) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        CurvyLoader(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.width(8.dp))
                         Text("Sending…")
                     } else {

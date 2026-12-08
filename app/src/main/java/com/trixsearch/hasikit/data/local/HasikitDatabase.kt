@@ -24,7 +24,8 @@ import com.trixsearch.hasikit.data.local.entities.WatchProgressEntity
         WatchHistoryEntity::class
     ],
     // Version 4: added fileName/caption columns to videos + FTS4 virtual table videos_fts
-    version = 4,
+    // Version 5: added nullable infoText/infoUrl columns to videos (channel info-above-file)
+    version = 5,
     exportSchema = false
 )
 abstract class HasikitDatabase : RoomDatabase() {
@@ -118,6 +119,15 @@ abstract class HasikitDatabase : RoomDatabase() {
                         "INSERT INTO `videos_fts`(`docid`, `title`, `fileName`, `caption`, `sourceLabel`) " +
                         "VALUES (NEW.`rowid`, NEW.`title`, NEW.`fileName`, NEW.`caption`, NEW.`sourceLabel`); END"
                 )
+            }
+        }
+        // Migration 4→5: v1.1.2 channel info-above-file feature — two nullable columns
+        // on `videos` (the info text shown by "View Info" + its first URL). Nullable →
+        // no default needed; existing rows read as NULL. FTS table and triggers untouched.
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `infoText` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `infoUrl` TEXT")
             }
         }
     }

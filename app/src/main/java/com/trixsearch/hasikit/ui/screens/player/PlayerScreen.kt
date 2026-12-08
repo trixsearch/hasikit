@@ -126,6 +126,8 @@ fun PlayerScreen(
     localPath: String?,
     telegramFileId: String = "",
     fileName: String = "",
+    thumbnail: String? = null,
+    sourceLabel: String = "",
     queue: List<com.trixsearch.hasikit.domain.model.Video> = emptyList(),
     onPlayVideo: (com.trixsearch.hasikit.domain.model.Video) -> Unit = {},
     onBack: () -> Unit,
@@ -385,6 +387,10 @@ fun PlayerScreen(
                 viewModel.preloadSeekThumbnails(videoId, resolvedFilePath, player.getDuration())
             }
             player.playVideo(url = resolvedUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null)
+            // v1.1.2 History-tab fix: record the video into watch_history the moment
+            // playback actually starts (the row was never written before, so the Library
+            // History tab stayed empty). saveProgress() refreshes watchedAt afterwards.
+            viewModel.recordWatchHistory(videoId, title, thumbnail, sourceLabel)
         }
         scope.launch {
             while (isActive) {
@@ -406,8 +412,25 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // v1.1.2 notch fix: render into the display cutout so Compose receives REAL cutout
+        // insets. With the default cutout mode the window is letterboxed away from the
+        // camera notch, displayCutout insets arrive as zero and the rotate/lock buttons
+        // end up underneath the camera dot. SHORT_EDGES + safeDrawing padding in
+        // PlayerControls keeps every control clear of the notch in any orientation.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            activity?.window?.attributes = activity?.window?.attributes?.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                activity?.window?.attributes = activity?.window?.attributes?.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
             activity?.window?.let { w -> val p = w.attributes; p.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; w.attributes = p }
         }
     }

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.util.Formatters
@@ -43,7 +44,6 @@ fun VideoActionsSheet(
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
     onInfo: () -> Unit,
-    onTmdbInfo: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWatchLater: () -> Unit,
     onDownload: () -> Unit,
@@ -86,8 +86,7 @@ fun VideoActionsSheet(
             }
 
             SheetAction(Icons.Default.PlayCircle, "Play") { onDismiss(); onPlay() }
-            SheetAction(Icons.Default.Info, "View Info") { onDismiss(); onInfo() }
-            SheetAction(Icons.Default.AutoAwesome, "Generate TMDB Info") { onDismiss(); onTmdbInfo() }
+            SheetAction(Icons.Default.Info, "View Info (channel info above this file)") { onDismiss(); onInfo() }
             SheetAction(
                 if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 if (isFavorite) "Remove from Favorites" else "Add to Favorites"
@@ -225,7 +224,7 @@ fun ForwardPickerDialog(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                    CurvyLoader(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
                 }
                 targets.isEmpty() -> Text("No chats found on this Telegram account.")
                 else -> LazyColumn(

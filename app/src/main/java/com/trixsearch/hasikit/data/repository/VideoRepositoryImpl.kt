@@ -216,6 +216,9 @@ class VideoRepositoryImpl @Inject constructor(
     override suspend fun addToWatchHistory(item: WatchHistoryEntity) =
         videoDao.addToWatchHistory(item)
 
+    override suspend fun touchWatchHistory(videoId: String) =
+        videoDao.touchWatchHistory(videoId, System.currentTimeMillis())
+
     override suspend fun removeFromWatchHistory(videoId: String) =
         videoDao.removeFromWatchHistory(videoId)
 }

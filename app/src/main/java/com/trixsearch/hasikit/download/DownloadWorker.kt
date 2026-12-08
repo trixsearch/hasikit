@@ -56,7 +56,9 @@ class DownloadWorker @AssistedInject constructor(
     @Assisted private val context: Context,
     @Assisted params: WorkerParameters,
     private val repository: VideoRepository,
-    private val telegramClientService: TelegramClientService
+    private val telegramClientService: TelegramClientService,
+    // v1.1.2: sequential-by-default download scheduling (parallel via Settings)
+    private val downloadGate: DownloadGate
 ) : CoroutineWorker(context, params) {
 
     private val videoId: String get() = inputData.getString(KEY_VIDEO_ID) ?: ""
@@ -69,13 +71,15 @@ class DownloadWorker @AssistedInject constructor(
         if (videoId.isBlank() || fileId == 0) return Result.failure()
         Log.d(TAG, "doWork START videoId=$videoId fileId=$fileId attempt=$runAttemptCount")
 
-        // Mark as DOWNLOADING in DB so UI reflects state immediately
+        // v1.1.2 sequential mode: stay QUEUED while waiting for the download slot so the
+        // UI shows an honest "Queued…" state instead of a phantom active transfer.
         repository.saveDownload(
-            DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = 0f)
+            DownloadTask(videoId = videoId, state = DownloadState.QUEUED, progress = 0f)
         )
 
         // P1 Downloads UX: run as a foreground service while active so the download
-        // survives Doze and shows live progress in the notification shade.
+        // survives Doze and shows live progress in the notification shade. Acquired
+        // BEFORE the gate so waiting jobs are also exempt from the 10-minute worker cap.
         try {
             setForeground(createForegroundInfo(title, 0))
         } catch (e: Exception) {
@@ -83,6 +87,17 @@ class DownloadWorker @AssistedInject constructor(
             // download continues as a normal WorkManager job.
             Log.w(TAG, "setForeground unavailable — downloading in background: ${e.message}")
         }
+
+        // v1.1.2: one transfer at a time by default (fair mutex — queue order preserved);
+        // parallel mode runs ungated. Everything inside the slot is the old body.
+        return downloadGate.withDownloadSlot { gatedTransfer() }
+    }
+
+    private suspend fun gatedTransfer(): Result {
+        // Promoted from QUEUED → DOWNLOADING only once the slot is ours
+        repository.saveDownload(
+            DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = 0f)
+        )
 
         // Tell TDLib to start downloading — W2 fix: ACTIVE_DOWNLOAD priority (28),
         // NOT 1 (the lowest). Playback windows (32) still preempt bulk downloads.

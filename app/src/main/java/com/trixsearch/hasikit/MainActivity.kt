@@ -27,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -42,7 +43,9 @@ import com.trixsearch.hasikit.ui.navigation.NavGraph
 import com.trixsearch.hasikit.ui.navigation.Screen
 import com.trixsearch.hasikit.ui.theme.AppTheme
 import com.trixsearch.hasikit.ui.theme.HasikitTheme
+import com.trixsearch.hasikit.util.APP_LANGUAGE_KEY
 import com.trixsearch.hasikit.util.AppLanguage
+import com.trixsearch.hasikit.util.appLanguageDataStore
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -97,7 +100,19 @@ class MainActivity : ComponentActivity() {
                 runCatching { AppTheme.valueOf(themeString) }.getOrDefault(AppTheme.DARK)
             }
 
+            // v1.1.2: live in-app language — collected from the same DataStore the
+            // Language screen writes, provided via CompositionLocal so translated
+            // chrome re-renders INSTANTLY (previously nothing changed because every
+            // string is inline Kotlin and no localized resources exist).
+            val appLanguageCode by appLanguageDataStore.data
+                .map { it[APP_LANGUAGE_KEY] ?: "system" }
+                .collectAsStateWithLifecycle(initialValue = "system")
+            val appLanguage = remember(appLanguageCode) { AppLanguage.fromCode(appLanguageCode) }
+
             HasikitTheme(appTheme = appTheme) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage
+                ) {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
@@ -120,11 +135,16 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     bottomBar = {
                         if (showBottomBar) {
-                            NavigationBar {
+                            // v1.1.2 Pixel UI: translucent bottom bar over the feed
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                tonalElevation = 6.dp
+                            ) {
+                                // v1.1.2: translated bottom navigation labels
                                 val items = listOf(
-                                    Triple(Screen.Home, "Home", Icons.Default.Home),
-                                    Triple(Screen.Library, "Library", Icons.Default.VideoLibrary),
-                                    Triple(Screen.Settings, "Settings", Icons.Default.Settings)
+                                    Triple(Screen.Home, com.trixsearch.hasikit.util.t("nav_home"), Icons.Default.Home),
+                                    Triple(Screen.Library, com.trixsearch.hasikit.util.t("nav_library"), Icons.Default.VideoLibrary),
+                                    Triple(Screen.Settings, com.trixsearch.hasikit.util.t("nav_settings"), Icons.Default.Settings)
                                 )
                                 items.forEach { (screen, label, icon) ->
                                     val selected = navBackStackEntry?.destination?.hierarchy
@@ -170,6 +190,7 @@ class MainActivity : ComponentActivity() {
                         NavGraph(navController = navController, player = player)
                     }
                 }
+                } // end CompositionLocalProvider
             }
         }
     }

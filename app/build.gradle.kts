@@ -22,8 +22,10 @@ android {
         applicationId = "com.trixsearch.hasikit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1"
+        // v1.1.2 — versionCode MUST stay above the installed 1.1.1 (code 3) so the
+        // in-app updater installs as a real upgrade over it (no package conflict).
+        versionCode = 4
+        versionName = "1.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -6,8 +6,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,7 +36,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.telegram.domain.model.AuthState
+import com.trixsearch.hasikit.util.Countries
+import com.trixsearch.hasikit.util.Country
 
 private val BgGradient = Brush.verticalGradient(listOf(Color(0xFF0A0A0F), Color(0xFF12122A)))
 private val PrimaryBlue = Color(0xFF2AABEE)
@@ -66,7 +73,7 @@ fun AuthScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             HasikitLogo(80)
                             Spacer(Modifier.height(24.dp))
-                            CircularProgressIndicator(color = PrimaryBlue, strokeWidth = 2.dp)
+                            CurvyLoader(color = PrimaryBlue, strokeWidth = 2.dp)
                         }
                     }
                 }
@@ -114,7 +121,15 @@ private fun PhoneScreen(
     onSendCode: (String) -> Unit,
     onClearError: () -> Unit
 ) {
-    var phone by remember { mutableStateOf("+") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // v1.1.2 login fix: the phone field used to start as a bare "+" and the user had
+    // to type the whole country code. The device country (SIM → network → locale) is
+    // detected automatically and its +code is pre-selected; a searchable picker allows
+    // manual override.
+    var country by remember { mutableStateOf(Countries.detect(context)) }
+    var showCountryPicker by remember { mutableStateOf(false) }
+    var phone by remember { mutableStateOf("") }
+    val fullPhone = "+${country.dial}${phone.filter { it.isDigit() }}"
 
     Column(
         modifier = Modifier
@@ -141,31 +156,52 @@ private fun PhoneScreen(
             lineHeight = 20.sp
         )
         Spacer(Modifier.height(32.dp))
+        // Country selector chip (flag + +code) — opens the searchable picker
+        OutlinedButton(
+            onClick = { showCountryPicker = true },
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryBlue)
+        ) {
+            Text("${country.flag}  ${country.name}  (+${country.dial})", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.weight(1f))
+            Icon(Icons.Default.ExpandMore, null, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = phone,
-            onValueChange = { v -> onClearError(); phone = if (v.startsWith("+")) v else "+$v" },
+            onValueChange = { v -> onClearError(); phone = v.filter { it.isDigit() } },
             label = { Text("Phone Number") },
-            placeholder = { Text("+91 98765 43210") },
+            placeholder = { Text("98765 43210") },
+            prefix = { Text("+${country.dial} ", color = PrimaryBlue, fontWeight = FontWeight.SemiBold) },
             leadingIcon = { Icon(Icons.Default.Phone, null, tint = PrimaryBlue) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (phone.length > 4 && !isLoading) onSendCode(phone) }),
+            keyboardActions = KeyboardActions(onDone = { if (fullPhone.length > 5 && !isLoading) onSendCode(fullPhone) }),
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             singleLine = true,
             enabled = !isLoading,
             colors = authFieldColors()
         )
+        if (showCountryPicker) {
+            CountryPickerDialog(
+                current = country,
+                onDismiss = { showCountryPicker = false },
+                onPick = { country = it; showCountryPicker = false }
+            )
+        }
         if (errorMessage != null) { Spacer(Modifier.height(10.dp)); ErrorBanner(errorMessage) }
         Spacer(Modifier.height(24.dp))
         Button(
-            onClick = { onSendCode(phone) },
-            enabled = phone.length > 4 && !isLoading,
+            onClick = { onSendCode(fullPhone) },
+            enabled = fullPhone.length > 5 && !isLoading,
             modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
         ) {
             if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
+                CurvyLoader(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
             } else {
                 Text("Send Code", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.width(8.dp))
@@ -250,7 +286,7 @@ private fun OtpScreen(
             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
         ) {
             if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
+                CurvyLoader(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
             } else {
                 Text("Verify Code", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.width(8.dp))
@@ -265,6 +301,63 @@ private fun OtpScreen(
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** v1.1.2: searchable country picker for the login phone number. */
+@Composable
+private fun CountryPickerDialog(
+    current: Country,
+    onDismiss: () -> Unit,
+    onPick: (Country) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    val list = remember(search) {
+        if (search.isBlank()) Countries.all
+        else Countries.all.filter {
+            it.name.contains(search, ignoreCase = true) ||
+                it.iso.contains(search.uppercase()) ||
+                it.dial.contains(search.removePrefix("+"))
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Public, null) },
+        title = { Text("Select Country", fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Country or code") },
+                    leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                ) {
+                    items(list, key = { it.iso }) { c ->
+                        ListItem(
+                            headlineContent = {
+                                Text("${c.flag}  ${c.name}", style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (c.iso == current.iso) FontWeight.Bold else FontWeight.Normal)
+                            },
+                            supportingContent = { Text("+${c.dial}", style = MaterialTheme.typography.labelSmall) },
+                            trailingContent = {
+                                if (c.iso == current.iso) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier.clickable { onPick(c) }
+                        )
+                        HorizontalDivider()
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

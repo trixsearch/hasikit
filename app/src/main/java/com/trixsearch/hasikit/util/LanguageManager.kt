@@ -12,8 +12,9 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.langDataStore by preferencesDataStore(name = "hasikit_language")
-private val KEY_LANGUAGE = stringPreferencesKey("app_language")
+// v1.1.2: shared DataStore (LanguagePrefs.kt) so MainActivity can observe the same
+// store and re-provide the language CompositionLocal without a restart.
+private val KEY_LANGUAGE = APP_LANGUAGE_KEY
 
 enum class AppLanguage(val code: String, val displayName: String, val nativeName: String) {
     SYSTEM("system", "System Default", "System Default"),
@@ -38,11 +39,11 @@ enum class AppLanguage(val code: String, val displayName: String, val nativeName
 class LanguageManager @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    val selectedLanguage: Flow<AppLanguage> = context.langDataStore.data
+    val selectedLanguage: Flow<AppLanguage> = context.appLanguageDataStore.data
         .map { prefs -> AppLanguage.fromCode(prefs[KEY_LANGUAGE] ?: AppLanguage.SYSTEM.code) }
 
     suspend fun setLanguage(language: AppLanguage) {
-        context.langDataStore.edit { it[KEY_LANGUAGE] = language.code }
+        context.appLanguageDataStore.edit { it[KEY_LANGUAGE] = language.code }
         // Also persist to SharedPreferences for attachBaseContext (pre-Hilt)
         context.getSharedPreferences("hasikit_lang_prefs", android.content.Context.MODE_PRIVATE)
             .edit().putString("app_language_code", language.code).apply()

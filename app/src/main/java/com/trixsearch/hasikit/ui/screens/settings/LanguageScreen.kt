@@ -69,7 +69,26 @@ fun LanguageScreen(
             items(AppLanguage.entries) { language ->
                 ListItem(
                     headlineContent = {
-                        Text(language.nativeName, fontWeight = FontWeight.Medium)
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(language.nativeName, fontWeight = FontWeight.Medium)
+                            // v1.1.2: only languages with a dictionary actually translate
+                            // the UI; others still switch the Android locale but the app
+                            // chrome stays English until their dictionary is added.
+                            if (com.trixsearch.hasikit.util.AppStrings.isTranslated(language)) {
+                                Spacer(Modifier.width(8.dp))
+                                androidx.compose.material3.Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        "fully translated",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                     },
                     supportingContent = {
                         if (language.nativeName != language.displayName)
