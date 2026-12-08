@@ -175,7 +175,7 @@ fun CircularWavyProgressIndicator(
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
     strokeWidth: Dp = 3.dp,
-    size: Dp = 32.dp,
+    diameter: Dp = 32.dp,
     amplitude: Float = 0.5f,        // 0..1 — wave depth relative to the ring radius
     wavelengthPoints: Int = 14      // number of wave crests around the circle
 ) {
@@ -202,7 +202,7 @@ fun CircularWavyProgressIndicator(
     val info = progress
     Canvas(
         modifier = modifier
-            .size(size)
+            .size(diameter)
             .clearAndSetSemantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(
                     (info?.invoke()?.coerceIn(0f, 1f)) ?: 0f,
