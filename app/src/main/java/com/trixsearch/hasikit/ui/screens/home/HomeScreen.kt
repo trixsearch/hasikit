@@ -50,6 +50,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import coil.compose.SubcomposeAsyncImage
 import com.trixsearch.hasikit.ui.components.CurvyLoader
+import com.trixsearch.hasikit.ui.components.LinearWavyProgressIndicator
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
@@ -106,6 +107,8 @@ fun HomeScreen(
     // ── PDF-requested features ─────────────────────────────────────────────
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val mainChannelGate by viewModel.mainChannelGate.collectAsState()
+    // v1.1.4: in-app TDLib join state for the gate popup
+    val joinState by viewModel.joinState.collectAsState()
     val forwardTargets by viewModel.forwardTargets.collectAsState()
     val forwardResult by viewModel.forwardResult.collectAsState()
     var showForwardPickerFor by remember { mutableStateOf<Video?>(null) }
@@ -327,16 +330,40 @@ fun HomeScreen(
                 icon = { Icon(Icons.Default.Campaign, null, tint = MaterialTheme.colorScheme.primary) },
                 title = { Text("Join ${gate.channelTitle}", fontWeight = FontWeight.Bold) },
                 text = {
-                    Text("You are not a member of the Hasikit main channel yet.\n\nJoin to keep receiving new releases inside the app.")
+                    Column {
+                        Text("You are not a member of the Hasikit main channel yet.\n\nJoin to keep receiving new releases inside the app.")
+                        // v1.1.4: real failure reasons from TDLib (revoked link,
+                        // FLOOD_WAIT, no connection) shown inline
+                        val js = joinState
+                        if (js is HomeViewModel.JoinState.Failed) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${t("join_failed")}: ${js.reason}",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 },
                 confirmButton = {
-                    Button(onClick = {
-                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(gate.inviteLink)))
-                        viewModel.dismissMainChannelGate()
-                    }) { Text("Join Channel") }
+                    // v1.1.4: join IN-APP via TDLib — no Chrome, the app is the
+                    // Telegram client (request: "the link is opening in chrome, i
+                    // want it inside the app").
+                    Button(
+                        onClick = { viewModel.joinMainChannel() },
+                        enabled = joinState !is HomeViewModel.JoinState.Joining
+                    ) {
+                        if (joinState is HomeViewModel.JoinState.Joining) {
+                            CurvyLoader(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(t("joining"))
+                        } else {
+                            Text(t("join_channel"))
+                        }
+                    }
                 },
                 dismissButton = {
-                    TextButton(onClick = { viewModel.dismissMainChannelGate() }) { Text("Not now") }
+                    TextButton(onClick = { viewModel.dismissMainChannelGate() }) { Text(t("not_now")) }
                 }
             )
         }
@@ -413,13 +440,11 @@ fun HomeScreen(
                                 Text(noAccessMessage!!, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 Spacer(Modifier.height(16.dp))
                                 Button(onClick = {
-                                    // Join popup target — invite URL(s) from TELEGRAM_MAIN_CHANNEL_URL
+                                    // v1.1.4: join IN-APP via TDLib (no browser)
                                     val urls = com.trixsearch.hasikit.BuildConfig.TELEGRAM_MAIN_CHANNEL_URL.split(',')
                                         .map { it.trim() }.filter { it.isNotBlank() }
                                     val invite = urls.firstOrNull { it.contains("+") } ?: urls.firstOrNull()
-                                    invite?.let {
-                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it)))
-                                    }
+                                    invite?.let { viewModel.joinInviteLinkInApp(it) }
                                 }) {
                                     Icon(Icons.Default.GroupAdd, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -727,11 +752,12 @@ fun GalleryVideoCard(
                     )
                 }
                 if (video.duration <= 0L) {
-                    // small progress line while downloading
+                    // small progress line while downloading — v1.1.4: LinearWavy
                     if (downloadState == DownloadState.DOWNLOADING && video.downloadProgress > 0f) {
-                        LinearProgressIndicator(
+                        LinearWavyProgressIndicator(
                             progress = { video.downloadProgress },
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                            stroke = 3.dp
                         )
                     }
                 }
@@ -930,7 +956,13 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
                     .padding(end = 6.dp, bottom = 10.dp)
             )
             // W12 fix: theme color instead of hardcoded Color.Red
-            LinearProgressIndicator(progress = { percent }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.primary, trackColor = Color.Gray.copy(alpha = 0.4f))
+            // v1.1.4: wavy pixel progress — watch progress overlay
+            LinearWavyProgressIndicator(
+                progress = { percent },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                stroke = 3.dp,
+                trackColor = Color.Gray.copy(alpha = 0.4f)
+            )
         }
     }
 }
@@ -1059,7 +1091,12 @@ fun HorizontalVideoCard(
                 when (downloadState) {
                     DownloadState.DOWNLOADING -> {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            LinearProgressIndicator(progress = { video.downloadProgress }, modifier = Modifier.weight(1f).height(2.dp))
+                            // v1.1.4: LinearWavy in the list rows (request)
+                            LinearWavyProgressIndicator(
+                                progress = { video.downloadProgress },
+                                modifier = Modifier.weight(1f),
+                                stroke = 3.dp
+                            )
                             Text("${(video.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                         }
                     }
@@ -1074,7 +1111,11 @@ fun HorizontalVideoCard(
                     }
                     else -> {
                         if (video.downloadProgress > 0f && video.downloadProgress < 1f) {
-                            LinearProgressIndicator(progress = { video.downloadProgress }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                            LinearWavyProgressIndicator(
+                                progress = { video.downloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                stroke = 3.dp
+                            )
                         }
                     }
                 }

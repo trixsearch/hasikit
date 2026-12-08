@@ -1,6 +1,5 @@
 package com.trixsearch.hasikit.ui.components
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
@@ -41,9 +40,12 @@ import androidx.compose.ui.unit.sp
 /**
  * v1.1.2 Pixel search bar — the "better and faster" home search field:
  *  - pill-shaped translucent surface (PixelPlayerOSS style, no outline)
- *  - animated focus: gentle scale + elevation + gradient underlay reveal
+ *  - animated focus: gentle scale + gradient underlay reveal
  *  - clear button appears with content
  *  - delegates value changes immediately (the VM debounces + caches)
+ * v1.1.4 fix ("I see a light line over search bar"): the tonal elevation tint
+ * overlay + shadow elevation painted a faint horizontal highlight edge on the
+ * translucent pill — both removed; focus feedback is the scale + underlay only.
  */
 @Composable
 fun PixelSearchBar(
@@ -59,11 +61,6 @@ fun PixelSearchBar(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "searchScale"
     )
-    val elevation by animateDpAsState(
-        targetValue = if (focused) 6.dp else 1.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "searchElevation"
-    )
 
     Surface(
         modifier = modifier
@@ -72,8 +69,8 @@ fun PixelSearchBar(
             .clip(RoundedCornerShape(26.dp)),
         shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (focused) 0.85f else 0.55f),
-        shadowElevation = elevation,
-        tonalElevation = 2.dp
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier

@@ -2,7 +2,9 @@ package com.trixsearch.hasikit.download
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
@@ -18,6 +20,8 @@ import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.telegram.service.TdlibPriorities
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.telegram.service.TelegramFloodWaitException
+import com.trixsearch.hasikit.util.AppLanguage
+import com.trixsearch.hasikit.util.tStatic
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.channels.Channel
@@ -50,6 +54,8 @@ private const val STALL_THRESHOLD = 5
 private const val MAX_RETRY_ATTEMPTS = 3
 private const val DOWNLOAD_CHANNEL_ID = "hasikit_downloads"
 private const val DOWNLOAD_NOTIFICATION_ID = 1001
+// v1.1.4: per-video completion notification id base ("Downloaded: …")
+private const val COMPLETED_NOTIFICATION_BASE = 2000
 
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
@@ -199,6 +205,8 @@ class DownloadWorker @AssistedInject constructor(
                             video.copy(isDownloaded = true, localPath = destPath, downloadProgress = 1f)
                         )
                     }
+                    // v1.1.4: final state says DOWNLOADED, not "Downloading…"
+                    showCompletedNotification(title)
                     return Result.success(workDataOf(KEY_LOCAL_PATH to destPath))
                 }
 
@@ -255,6 +263,18 @@ class DownloadWorker @AssistedInject constructor(
 
     // ── Foreground notification (P1 Downloads UX) ─────────────────────────────
 
+    /**
+     * v1.1.4: the saved app language — notifications follow it (Hindi by
+     * default, request: "the app and all of its notification is majorly based on
+     * Hindi language only"). Read from the same SharedPreferences the language
+     * screen writes.
+     */
+    private fun notificationLanguage(): AppLanguage {
+        val code = context.getSharedPreferences("hasikit_lang_prefs", Context.MODE_PRIVATE)
+            .getString("app_language_code", AppLanguage.HINDI.code) ?: AppLanguage.HINDI.code
+        return AppLanguage.fromCode(code)
+    }
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -262,7 +282,7 @@ class DownloadWorker @AssistedInject constructor(
                 nm.createNotificationChannel(
                     NotificationChannel(
                         DOWNLOAD_CHANNEL_ID,
-                        "Downloads",
+                        tStatic(notificationLanguage(), "notif_channel_downloads"),
                         NotificationManager.IMPORTANCE_LOW
                     )
                 )
@@ -270,15 +290,37 @@ class DownloadWorker @AssistedInject constructor(
         }
     }
 
+    /** Pause/Stop notification action buttons (v1.1.4 request). */
+    private fun actionButtons(): List<NotificationCompat.Action> {
+        val lang = notificationLanguage()
+        val pausePi = PendingIntent.getBroadcast(
+            context, videoId.hashCode(),
+            com.trixsearch.hasikit.download.DownloadActionReceiver.pauseIntent(context, videoId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopPi = PendingIntent.getBroadcast(
+            context, (videoId + "_stop").hashCode(),
+            com.trixsearch.hasikit.download.DownloadActionReceiver.stopIntent(context, videoId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return listOf(
+            NotificationCompat.Action(0, tStatic(lang, "notif_pause"), pausePi),
+            NotificationCompat.Action(0, tStatic(lang, "notif_stop"), stopPi)
+        )
+    }
+
     private fun createForegroundInfo(title: String, progressPct: Int): androidx.work.ForegroundInfo {
         ensureChannel()
+        val lang = notificationLanguage()
         val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
             .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
-            .setContentTitle("Downloading $title")
+            .setContentTitle(tStatic(lang, "notif_downloading").replace("%1", title))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setProgress(100, progressPct, progressPct == 0)
+            // v1.1.4: pause + stop straight from the notification shade
+            .addActions(actionButtons())
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             androidx.work.ForegroundInfo(
@@ -286,6 +328,31 @@ class DownloadWorker @AssistedInject constructor(
             )
         } else {
             androidx.work.ForegroundInfo(DOWNLOAD_NOTIFICATION_ID, notification)
+        }
+    }
+
+    /**
+     * v1.1.4: "Downloaded" final notification (request: "after completing the
+     * download of any file the notification still shows it is downloading, after
+     * completing please show downloaded") — posted when the transfer finishes;
+     * silent, auto-cancel on tap, per-video id so multiple completions coexist.
+     */
+    private fun showCompletedNotification(title: String) {
+        ensureChannel()
+        val lang = notificationLanguage()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+            .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
+            .setContentTitle(tStatic(lang, "notif_download_complete"))
+            .setContentText(tStatic(lang, "notif_downloaded").replace("%1", title))
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setOngoing(false)
+            .build()
+        runCatching {
+            nm.notify(COMPLETED_NOTIFICATION_BASE + videoId.hashCode() % 100_000, notification)
+            // Remove the ongoing "Downloading…" post now that it is finished
+            nm.cancel(DOWNLOAD_NOTIFICATION_ID)
         }
     }
 

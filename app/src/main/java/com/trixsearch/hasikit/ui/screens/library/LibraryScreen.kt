@@ -2,10 +2,12 @@ package com.trixsearch.hasikit.ui.screens.library
 
 import android.util.Log
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +48,8 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.WatchLater
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,7 +99,14 @@ import com.trixsearch.hasikit.domain.model.WatchProgress
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.download.HasikitDownloadManager
 import com.trixsearch.hasikit.ui.components.FastScrollerBox
+import com.trixsearch.hasikit.ui.components.LinearWavyProgressIndicator
 import com.trixsearch.hasikit.ui.navigation.Screen
+import com.trixsearch.hasikit.ui.screens.home.HomeViewModel
+import com.trixsearch.hasikit.ui.screens.home.VideoActionsSheet
+import com.trixsearch.hasikit.ui.screens.home.ForwardPickerDialog
+import com.trixsearch.hasikit.ui.screens.home.VideoInfoDialog
+import com.trixsearch.hasikit.ui.screens.home.saveVideoToGallery
+import com.trixsearch.hasikit.ui.screens.home.shareVideo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -131,7 +145,11 @@ data class LibraryItem(
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val repository: VideoRepository,
-    private val downloadManager: HasikitDownloadManager
+    private val downloadManager: HasikitDownloadManager,
+    // v1.1.4: long-press menu parity with Home — info-above-file + forward need the
+    // channel repository (request: "When I hold a video in home I see too much
+    // options, but I don't see the same in library").
+    private val channelRepository: com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
 ) : ViewModel() {
 
     val downloadedItems: StateFlow<List<LibraryItem>> =
@@ -184,6 +202,29 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { repository.removeFavorite(videoId) }
     }
 
+    // v1.1.4: long-press menu parity with Home — add favorite / watch later
+    fun addFavorite(video: Video) {
+        viewModelScope.launch {
+            repository.addFavorite(
+                com.trixsearch.hasikit.data.local.entities.FavoriteEntity(
+                    videoId = video.id, title = video.title, thumbnail = video.thumbnail,
+                    source = video.sourceLabel, addedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun addWatchLater(video: Video) {
+        viewModelScope.launch {
+            repository.addWatchLater(
+                com.trixsearch.hasikit.data.local.entities.WatchLaterEntity(
+                    videoId = video.id, title = video.title, thumbnail = video.thumbnail,
+                    source = video.sourceLabel, addedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun removeFromWatchLater(videoId: String) {
         viewModelScope.launch { repository.removeFromWatchLater(videoId) }
     }
@@ -211,6 +252,67 @@ class LibraryViewModel @Inject constructor(
         Log.d(TAG, "resumeDownload videoId=${video.id}")
         downloadManager.resumeDownload(video)
     }
+
+    // ── v1.1.4: long-press menu parity with Home ────────────────────────────────
+
+    /** Info-above-file state for the long-press sheet's "View Info" action. */
+    private val _videoInfo = androidx.compose.runtime.mutableStateOf<HomeViewModel.ChannelInfo?>(null)
+    val videoInfo: androidx.compose.runtime.State<HomeViewModel.ChannelInfo?> = _videoInfo
+    private val _videoInfoLoading = androidx.compose.runtime.mutableStateOf(false)
+    val videoInfoLoading: androidx.compose.runtime.State<Boolean> = _videoInfoLoading
+
+    fun loadVideoInfo(video: Video) {
+        // Eagerly-attached info from the feed — no API hit
+        if (!video.infoText.isNullOrBlank()) {
+            _videoInfo.value = HomeViewModel.ChannelInfo(video.infoText, video.infoUrl)
+            return
+        }
+        val parts = video.id.split("_")
+        if (parts.size != 2) {
+            _videoInfo.value = HomeViewModel.ChannelInfo(video.caption.ifBlank { video.title }, video.infoUrl)
+            return
+        }
+        val channelId = parts[0].toLongOrNull() ?: return
+        val messageId = parts[1].toLongOrNull() ?: return
+        _videoInfoLoading.value = true
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val fetched = channelRepository.fetchInfoAbove(channelId, messageId).getOrNull()
+            if (fetched != null && fetched.text.isNotBlank()) {
+                runCatching {
+                    repository.getVideoById(video.id)?.let { row ->
+                        repository.updateVideo(row.copy(infoText = fetched.text, infoUrl = fetched.url))
+                    }
+                }
+                _videoInfo.value = HomeViewModel.ChannelInfo(fetched.text, fetched.url)
+            } else {
+                _videoInfo.value = HomeViewModel.ChannelInfo(video.caption.ifBlank { "No info message found above this file." }, video.infoUrl)
+            }
+            _videoInfoLoading.value = false
+        }
+    }
+
+    fun clearVideoInfo() { _videoInfo.value = null }
+
+    /** Forward picker targets for the long-press sheet's "Forward via Telegram". */
+    private val _forwardTargets = kotlinx.coroutines.flow.MutableStateFlow<List<com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository.ForwardTarget>?>(null)
+    val forwardTargets: kotlinx.coroutines.flow.StateFlow<List<com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository.ForwardTarget>?> = _forwardTargets
+
+    fun loadForwardTargets() {
+        if (_forwardTargets.value != null) return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            _forwardTargets.value = channelRepository.getForwardableChats().getOrDefault(emptyList())
+        }
+    }
+
+    fun forwardVideo(video: Video, target: com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository.ForwardTarget) {
+        val parts = video.id.split("_")
+        val channelId = parts.getOrNull(0)?.toLongOrNull()
+        val messageId = parts.getOrNull(1)?.toLongOrNull()
+        if (channelId == null || messageId == null) return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            channelRepository.forwardMessage(channelId, messageId, target.chatId)
+        }
+    }
 }
 
 @Composable
@@ -224,6 +326,9 @@ fun LibraryScreen(
     val favorites by viewModel.favorites.collectAsState()
     val watchLater by viewModel.watchLater.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
+    val videoInfo by viewModel.videoInfo
+    val videoInfoLoading by viewModel.videoInfoLoading
+    val forwardTargets by viewModel.forwardTargets.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var sortOrder by remember { mutableStateOf(LibrarySortOrder.SERIES_ORDER) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -233,6 +338,19 @@ fun LibraryScreen(
     // 0=Downloads, 1=Saved (favorites + watch later), 2=History
     var selectedTab by remember { mutableStateOf(0) }
     val tabs = listOf(t("tab_downloads"), t("tab_saved"), t("tab_history"))
+
+    // v1.1.4: list / gallery view toggle for the Downloads tab (request: "I want
+    // list and gallery view in library tab too") — remembered across restarts.
+    var galleryView by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
+    // v1.1.4: long-press context menu (request: "When I hold a video in home I see
+    // too much options, but I don't see the same in library") — the SAME sheet as
+    // Home, plus its forward picker and info dialog.
+    var menuVideo by remember { mutableStateOf<Video?>(null) }
+    var infoVideo by remember { mutableStateOf<Video?>(null) }
+    var forwardPickerFor by remember { mutableStateOf<Video?>(null) }
+    val favoriteIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
+    val watchLaterIds = remember(watchLater) { watchLater.map { it.videoId }.toSet() }
 
     // Apply sort to downloaded items
     val sortedDownloaded = remember(downloadedItems, sortOrder) {
@@ -287,6 +405,15 @@ fun LibraryScreen(
                     Spacer(Modifier.width(10.dp))
                     Text(t("nav_library"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
+                    // v1.1.4: list / gallery view toggle (request: "I want list and
+                    // gallery view in library tab too")
+                    IconButton(onClick = { galleryView = !galleryView }) {
+                        Icon(
+                            if (galleryView) Icons.Default.ViewList else Icons.Default.GridView,
+                            contentDescription = if (galleryView) t("list_view") else t("gallery_view"),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     // Sort button
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
@@ -475,6 +602,44 @@ fun LibraryScreen(
                 // Downloads tab — existing downloads + active downloads list
                 if (downloadedItems.isEmpty() && activeDownloads.isEmpty()) {
                     EmptyLibraryState(modifier = Modifier.padding(padding))
+                } else if (galleryView) {
+                    // v1.1.4: GALLERY view — 2-column grid of downloaded videos
+                    // (request: "I want list and gallery view in library tab too").
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+                        modifier = Modifier.padding(padding).fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (activeDownloads.isNotEmpty()) {
+                            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                                SectionLabel(t("library_downloading"), Icons.Default.Downloading)
+                            }
+                            items(activeDownloads, key = { it.video.id + "_active" }) { item ->
+                                ActiveDownloadCard(item = item, onPause = { viewModel.pauseDownload(item.video.id) }, onResume = { viewModel.resumeDownload(item.video) })
+                            }
+                        }
+                        if (filteredDownloaded.isNotEmpty()) {
+                            val dlCount = filteredDownloaded.size
+                            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                                SectionLabel("${t("downloaded_count").replace("%1", dlCount.toString())}", Icons.Default.DownloadDone)
+                            }
+                            items(filteredDownloaded, key = { it.video.id }) { item ->
+                                GalleryVideoCard(
+                                    item = item,
+                                    onClick = { navController.navigate(Screen.Player.createRoute(item.video.id)) },
+                                    onLongPress = { menuVideo = item.video }
+                                )
+                            }
+                        } else if (searchQuery.isNotBlank()) {
+                            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                                    Text(t("no_results_query").replace("%1", searchQuery), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     val libraryListState = rememberLazyListState()
                     FastScrollerBox(listState = libraryListState, modifier = Modifier.padding(padding)) {
@@ -498,7 +663,9 @@ fun LibraryScreen(
                                         },
                                         onDelete = { viewModel.deleteDownload(item.video.id) },
                                         onRedownload = { viewModel.retryDownload(item.video) },
-                                        onLongPress = { selectionMode = true; selectedIds = selectedIds + item.video.id }
+                                        // v1.1.4: long-press opens the SAME action sheet
+                                        // as Home (selection stays on the top-bar button)
+                                        onLongPress = { menuVideo = item.video }
                                     )
                                 }
                             } else if (searchQuery.isNotBlank()) {
@@ -680,6 +847,57 @@ fun LibraryScreen(
         }
         }
     }
+
+    // ── v1.1.4: long-press action sheet (same as Home) + its dialogs ─────────────
+    val context = androidx.compose.ui.platform.LocalContext.current
+    menuVideo?.let { video ->
+        VideoActionsSheet(
+            video = video,
+            isFavorite = video.id in favoriteIds,
+            isWatchLater = video.id in watchLaterIds,
+            downloadState = downloadedItems.find { it.video.id == video.id }?.task?.state,
+            onDismiss = { menuVideo = null },
+            onPlay = { navController.navigate(Screen.Player.createRoute(video.id)) },
+            onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
+            onToggleFavorite = {
+                if (video.id in favoriteIds) viewModel.removeFavorite(video.id)
+                else viewModel.addFavorite(video)
+            },
+            onToggleWatchLater = {
+                if (video.id in watchLaterIds) viewModel.removeFromWatchLater(video.id)
+                else viewModel.addWatchLater(video)
+            },
+            onDownload = { viewModel.retryDownload(video) },
+            onPauseDownload = { viewModel.pauseDownload(video.id) },
+            onResumeDownload = { viewModel.resumeDownload(video) },
+            onDeleteDownload = { viewModel.deleteDownload(video.id) },
+            onForward = { viewModel.loadForwardTargets(); forwardPickerFor = video },
+            onSaveToGallery = { saveVideoToGallery(context, video) }
+        )
+    }
+    forwardPickerFor?.let { video ->
+        ForwardPickerDialog(
+            targets = forwardTargets,
+            onDismiss = { forwardPickerFor = null },
+            onPick = { target ->
+                viewModel.forwardVideo(video, target)
+                forwardPickerFor = null
+            }
+        )
+    }
+    infoVideo?.let { video ->
+        VideoInfoDialog(
+            video = video,
+            info = videoInfo,
+            loading = videoInfoLoading,
+            onDismiss = { infoVideo = null; viewModel.clearVideoInfo() },
+            onOpenUrl = { url ->
+                runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -749,9 +967,13 @@ fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> U
                 )
                 Spacer(Modifier.height(6.dp))
                 val progress = item.task?.progress ?: 0f
-                LinearProgressIndicator(
+                // v1.1.4: LinearWavyProgressIndicator in the downloading rows
+                // (request: "when I see downloading in Library or list view of Home,
+                // I want LinearWavyProgressIndicator there")
+                LinearWavyProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    stroke = 4.dp,
                     color = when {
                         isPaused -> MaterialTheme.colorScheme.tertiary
                         isQueued -> MaterialTheme.colorScheme.secondary
@@ -779,6 +1001,85 @@ fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> U
                     contentDescription = if (isPaused) "Resume" else "Pause",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryVideoCard(
+    item: LibraryItem,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    // v1.1.4: gallery grid card — poster-style tile for the Downloads tab
+    val watchPct = remember(item.watchProgress) {
+        val wp = item.watchProgress
+        if (wp != null && wp.duration > 0) wp.lastPosition.toFloat() / wp.duration else 0f
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(0.72f)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AsyncImage(
+                model = item.video.thumbnail,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            // bottom gradient + title
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    item.video.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.video.size > 0L) {
+                    Text(
+                        formatBytes(item.video.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                }
+            }
+            // downloaded badge
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                shape = RoundedCornerShape(4.dp),
+                color = MaterialTheme.colorScheme.primary
+            ) {
+                Icon(Icons.Default.DownloadDone, null, tint = Color.White, modifier = Modifier.padding(3.dp).size(12.dp))
+            }
+            // watch progress — wavy
+            if (watchPct > 0f) {
+                LinearWavyProgressIndicator(
+                    progress = { watchPct },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    stroke = 3.dp
                 )
             }
         }
@@ -832,9 +1133,10 @@ fun DownloadedVideoCard(
                 ) {
                     Icon(Icons.Default.DownloadDone, null, tint = Color.White, modifier = Modifier.padding(3.dp).size(10.dp))
                 }
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { watchPct },
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    stroke = 3.dp,
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = Color.Gray.copy(alpha = 0.3f)
                 )

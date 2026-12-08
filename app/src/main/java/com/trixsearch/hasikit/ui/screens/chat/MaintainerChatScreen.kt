@@ -1,12 +1,18 @@
 package com.trixsearch.hasikit.ui.screens.chat
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,12 +62,14 @@ import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.util.t
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.drinkless.tdlib.TdApi
+import java.io.File
 import javax.inject.Inject
 import kotlin.coroutines.resume
 
@@ -71,21 +81,19 @@ data class ChatMessage(
     val id: Long,          // Telegram message id (unique per chat)
     val text: String,
     val isOutgoing: Boolean,
-    val date: Long
+    val date: Long,
+    val attachmentName: String? = null   // v1.1.4: document messages render as file bubbles
 )
 
 /**
- * v1.1.3 MaintainerChatViewModel — a REAL chat over TDLib with @hasikit_m_bot:
- *  - resolves the bot chat once (SearchPublicChat)
- *  - loads the recent history (GetChatHistory) so the thread is continuous
- *    across app restarts
- *  - sends messages (SendMessage)
- *  - receives new messages live (TelegramClientService.newMessages flow — the
- *    same pipeline the Request screen uses; own outgoing messages arrive as
- *    UpdateNewMessage too, so the transcript stays in sync)
+ * v1.1.3 MaintainerChatViewModel — a REAL chat over TDLib with @hasikit_m_bot.
+ * v1.1.4 adds ATTACH FILES (request: "Add Attach files option in Chat with
+ * maintainer option to attach any chat things there") — any file picked from the
+ * device is sent as a Telegram document message.
  */
 @HiltViewModel
 class MaintainerChatViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val telegramClientService: TelegramClientService
 ) : ViewModel() {
 
@@ -128,13 +136,7 @@ class MaintainerChatViewModel @Inject constructor(
             liveJob = launch {
                 telegramClientService.newMessages.collect { (chatId, message) ->
                     if (chatId == chat.id) {
-                        extractText(message)?.let { text ->
-                            val m = ChatMessage(
-                                id = message.id,
-                                text = text,
-                                isOutgoing = message.isOutgoing,
-                                date = message.date.toLong()
-                            )
+                        toChatMessage(message)?.let { m ->
                             _messages.value = (_messages.value.filter { it.id != m.id } + m)
                                 .sortedBy { it.date }
                         }
@@ -161,7 +163,50 @@ class MaintainerChatViewModel @Inject constructor(
         }
     }
 
-    // ── TDLib helpers ──────────────────────────────────────────────────────
+    /**
+     * v1.1.4: send an ATTACHMENT (any file) to the maintainer bot as a Telegram
+     * document. The SAF/content URI is first copied into the app cache because
+     * TDLib InputFileLocal needs a real filesystem path.
+     */
+    fun sendAttachment(uri: Uri) {
+        val chatId = _ui.value.botChatId ?: return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val resolver = appContext.contentResolver
+                val name = queryDisplayName(uri) ?: "attachment"
+                val cacheFile = File(appContext.cacheDir, "attach_${System.currentTimeMillis()}_$name")
+                resolver.openInputStream(uri)?.use { input ->
+                    cacheFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Cannot open the picked file")
+                val document = TdApi.InputMessageDocument(
+                    TdApi.InputDocument(
+                        TdApi.InputFileLocal(cacheFile.absolutePath),
+                        null,
+                        true
+                    ),
+                    null
+                )
+                telegramClientService.send(TdApi.SendMessage(chatId, null, null, null, null, document)) { result ->
+                    Log.d(TAG, "attachment send result: ${result?.javaClass?.simpleName}")
+                    // The outgoing document arrives via UpdateNewMessage → transcript
+                    // updates automatically; the cache copy can go once uploaded.
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "sendAttachment failed", e)
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = try {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    // ── TDLib helpers ──────────────────────────────────────────────────────────
 
     private suspend fun searchPublicChat(username: String): TdApi.Chat? =
         suspendCancellableCoroutine { cont ->
@@ -183,14 +228,25 @@ class MaintainerChatViewModel @Inject constructor(
         }
         val list: List<TdApi.Message> = messages?.messages?.toList() ?: emptyList()
         // API returns newest first — flip so ordering is chronological
-        list.mapNotNull { m ->
-            extractText(m)?.let { ChatMessage(m.id, it, m.isOutgoing, m.date.toLong()) }
-        }.asReversed()
+        list.mapNotNull { m -> toChatMessage(m) }.asReversed()
     }.getOrDefault(emptyList())
 
-    private fun extractText(message: TdApi.Message): String? {
+    /** v1.1.4: text AND document messages render in the transcript. */
+    private fun toChatMessage(message: TdApi.Message): ChatMessage? {
         return when (val content = message.content) {
-            is TdApi.MessageText -> content.text?.text
+            is TdApi.MessageText -> ChatMessage(
+                id = message.id,
+                text = content.text?.text ?: "",
+                isOutgoing = message.isOutgoing,
+                date = message.date.toLong()
+            )
+            is TdApi.MessageDocument -> ChatMessage(
+                id = message.id,
+                text = content.document?.fileName ?: "Document",
+                isOutgoing = message.isOutgoing,
+                date = message.date.toLong(),
+                attachmentName = content.document?.fileName ?: "Document"
+            )
             else -> null
         }
     }
@@ -210,10 +266,14 @@ class MaintainerChatViewModel @Inject constructor(
 }
 
 /**
- * v1.1.3 MaintainerChatScreen — full in-app chat with @hasikit_m_bot
- * (request: "create whole chat screen like request a movie, which will take us
- * directly to in app chat screen, and which will give access to chat with
- * @hasikit_m_bot").
+ * v1.1.3 MaintainerChatScreen — full in-app chat with @hasikit_m_bot.
+ * v1.1.4:
+ *  - FIX the big gap between the input bar and the keyboard (request: "the chat
+ *    space where I type my chat and the keyboard both are separated with a big
+ *    space"): the screen Scaffold no longer double-pads — its contentWindowInsets
+ *    are zeroed and the column pads ONLY the IME, so the input sits flush with
+ *    the keyboard while open and flush with the bottom bar when closed.
+ *  - Attach Files button — pick ANY file and send it to the bot as a document.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -225,12 +285,22 @@ fun MaintainerChatScreen(
     val messages by viewModel.messages.collectAsState()
     var input by rememberSaveable { mutableStateOf("") }
 
+    // v1.1.4: attach-files picker — ANY file type goes to the bot as a document
+    val attachLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri -> uri?.let(viewModel::sendAttachment) }
+
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
 
     Scaffold(
+        // v1.1.4 keyboard-gap fix: only the IME inset pads the content (the outer
+        // main Scaffold already handles the bottom navigation bar area); the
+        // previous default systemBars inset double-padded against imePadding and
+        // left the reported "big space between the chat input and the keyboard".
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -329,7 +399,7 @@ fun MaintainerChatScreen(
                 }
             }
 
-            // Input bar (glass style)
+            // Input bar (glass style) — v1.1.4: attach + text + send
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth()
@@ -338,6 +408,17 @@ fun MaintainerChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // v1.1.4: Attach files (request) — any file type
+                    IconButton(
+                        onClick = { runCatching { attachLauncher.launch("*/*") } },
+                        enabled = ui.botChatId != null
+                    ) {
+                        Icon(
+                            Icons.Default.AttachFile,
+                            contentDescription = t("chat_attach"),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
@@ -381,13 +462,38 @@ private fun ChatBubble(message: ChatMessage) {
             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
             modifier = Modifier.widthIn(max = 300.dp)
         ) {
-            Text(
-                message.text,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                color = if (message.isOutgoing) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium
-            )
+            if (message.attachmentName != null) {
+                // v1.1.4: document bubble — file icon + name
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Description,
+                        contentDescription = null,
+                        tint = if (message.isOutgoing) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        message.attachmentName,
+                        color = if (message.isOutgoing) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Text(
+                    message.text,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = if (message.isOutgoing) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
         }
     }
 }

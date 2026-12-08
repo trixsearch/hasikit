@@ -33,8 +33,9 @@ class LanguageViewModel @Inject constructor(
     private val languageManager: LanguageManager
 ) : ViewModel() {
 
+    // v1.1.4: HINDI default (request) — a stored choice always wins
     val selectedLanguage: StateFlow<AppLanguage> = languageManager.selectedLanguage
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppLanguage.SYSTEM)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppLanguage.HINDI)
 
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch { languageManager.setLanguage(language) }
@@ -69,26 +70,9 @@ fun LanguageScreen(
             items(AppLanguage.entries) { language ->
                 ListItem(
                     headlineContent = {
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text(language.nativeName, fontWeight = FontWeight.Medium)
-                            // v1.1.2: only languages with a dictionary actually translate
-                            // the UI; others still switch the Android locale but the app
-                            // chrome stays English until their dictionary is added.
-                            if (com.trixsearch.hasikit.util.AppStrings.isTranslated(language)) {
-                                Spacer(Modifier.width(8.dp))
-                                androidx.compose.material3.Surface(
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text(
-                                        com.trixsearch.hasikit.util.t("fully_translated"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
+                        // v1.1.4: "fully translated" badge removed — every offered
+                        // language has a complete dictionary now.
+                        Text(language.nativeName, fontWeight = FontWeight.Medium)
                     },
                     supportingContent = {
                         if (language.nativeName != language.displayName)
@@ -100,6 +84,12 @@ fun LanguageScreen(
                         }
                     },
                     modifier = Modifier.clickable {
+                        // v1.1.4 single-click fix: write the SharedPreferences SYNCHRONOUSLY
+                        // first, THEN trigger the async DataStore write and recreate —
+                        // attachBaseContext reads the prefs file during recreate and the
+                        // previous order lost the race (second tap was needed).
+                        context.getSharedPreferences("hasikit_lang_prefs", android.content.Context.MODE_PRIVATE)
+                            .edit().putString("app_language_code", language.code).commit()
                         viewModel.setLanguage(language)
                         // Recreate activity so locale applies immediately
                         (context as? Activity)?.recreate()

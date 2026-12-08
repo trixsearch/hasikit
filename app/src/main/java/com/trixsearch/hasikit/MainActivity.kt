@@ -48,6 +48,7 @@ import com.trixsearch.hasikit.ui.navigation.Screen
 import com.trixsearch.hasikit.ui.theme.AccentTint
 import com.trixsearch.hasikit.ui.theme.AppTheme
 import com.trixsearch.hasikit.ui.theme.HasikitTheme
+import com.trixsearch.hasikit.ui.theme.ThemeStyle
 import com.trixsearch.hasikit.util.APP_LANGUAGE_KEY
 import com.trixsearch.hasikit.util.AppLanguage
 import com.trixsearch.hasikit.util.appLanguageDataStore
@@ -61,6 +62,8 @@ val Context.themeDataStore by preferencesDataStore(name = "hasikit_theme")
 val THEME_KEY = stringPreferencesKey("app_theme")
 // v1.1.3: accent tint (Settings → Appearance → Accent Color) — same DataStore as the theme
 val ACCENT_KEY = stringPreferencesKey("accent_tint")
+// v1.1.4: theme style — EXPRESSIVE (M3 spec, default) or GLASS (v1.1.3 look)
+val THEME_STYLE_KEY = stringPreferencesKey("theme_style")
 
 // Fix NavController crash: popBackStack with stale destination ID
 // Use Screen.Home.route as the explicit popUpTo target instead of findStartDestination().id
@@ -113,16 +116,25 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AccentTint.PURPLE.key)
             val accentTint = remember(accentString) { AccentTint.fromKey(accentString) }
 
+            // v1.1.4: theme style — EXPRESSIVE (Material 3 spec look) is the default;
+            // GLASS keeps the v1.1.3 glass morphism look available.
+            val styleString by themeDataStore.data
+                .map { it[THEME_STYLE_KEY] ?: ThemeStyle.EXPRESSIVE.key }
+                .collectAsStateWithLifecycle(initialValue = ThemeStyle.EXPRESSIVE.key)
+            val themeStyle = remember(styleString) { ThemeStyle.fromKey(styleString) }
+
             // v1.1.2: live in-app language — collected from the same DataStore the
             // Language screen writes, provided via CompositionLocal so translated
             // chrome re-renders INSTANTLY (previously nothing changed because every
             // string is inline Kotlin and no localized resources exist).
+            // v1.1.4: HINDI is the app's default language (request: "By default put
+            // the whole App in Hindi language only") — a stored choice still wins.
             val appLanguageCode by appLanguageDataStore.data
-                .map { it[APP_LANGUAGE_KEY] ?: "system" }
-                .collectAsStateWithLifecycle(initialValue = "system")
+                .map { it[APP_LANGUAGE_KEY] ?: AppLanguage.HINDI.code }
+                .collectAsStateWithLifecycle(initialValue = AppLanguage.HINDI.code)
             val appLanguage = remember(appLanguageCode) { AppLanguage.fromCode(appLanguageCode) }
 
-            HasikitTheme(appTheme = appTheme, accent = accentTint) {
+            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage
                 ) {
@@ -296,8 +308,10 @@ class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: android.content.Context) {
         // Read saved language synchronously before Hilt injection
+        // v1.1.4: HINDI is the default (no stored choice yet) — request: "By default
+        // put the whole App in Hindi language only".
         val code = newBase.getSharedPreferences("hasikit_lang_prefs", Context.MODE_PRIVATE)
-            .getString("app_language_code", "system") ?: "system"
+            .getString("app_language_code", AppLanguage.HINDI.code) ?: AppLanguage.HINDI.code
         val language = AppLanguage.fromCode(code)
         val locale = if (language == AppLanguage.SYSTEM) null
         else java.util.Locale(language.code)

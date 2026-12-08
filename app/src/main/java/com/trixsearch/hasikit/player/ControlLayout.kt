@@ -5,34 +5,29 @@ package com.trixsearch.hasikit.player
  * fixed order; this module makes it user-assignable. A pure Kotlin model with
  * validation + persistence via DataStore — the player consults [enabledControls] to
  * decide which affordances render.
+ *
+ * v1.1.4 (request: "In the settings player controls there are some of the things
+ * that cannot be toggled to hide … or by default put everything enable in player
+ * controls"): the phantom entries that the top bar NEVER rendered (Sleep Timer,
+ * A-B Repeat, Lock, Repeat Mode) are GONE from the editor — only controls the
+ * player actually implements remain, and EVERYTHING is enabled by default.
  */
-/** Identifiers of the player's optional top-bar controls (top level for test clarity). */
 enum class PlayerControl(val id: String, val label: String) {
-        ASPECT_RATIO("aspect", "Aspect Ratio"),
-        SPEED("speed", "Speed"),
-        AUDIO_TRACKS("audio", "Audio Tracks"),
-        SUBTITLES("subs", "Subtitles"),
-        ROTATE("rotate", "Rotate"),
-        PIP("pip", "PiP"),
-        SLEEP_TIMER("sleep", "Sleep Timer"),
-        AB_REPEAT("abrepeat", "A-B Repeat"),
-    LOCK("lock", "Lock"),
-    REPEAT_MODE("repeat", "Repeat Mode"),
+    ASPECT_RATIO("aspect", "Aspect Ratio"),
+    SPEED("speed", "Speed"),
+    AUDIO_TRACKS("audio", "Audio Tracks"),
+    SUBTITLES("subs", "Subtitles"),
+    ROTATE("rotate", "Rotate"),
+    PIP("pip", "PiP"),
 }
 
 object ControlLayout {
 
-    /** Vega-style cap: at most this many controls in the top bar at once. */
-    const val MAX_TOP_CONTROLS = 5
+    /** Cap: every implemented control fits (all six). */
+    const val MAX_TOP_CONTROLS = 6
 
-    /** Default layout (order matters; index 0 renders leftmost after Back/Title). */
-    val DEFAULT_TOP_CONTROLS = listOf(
-        PlayerControl.ASPECT_RATIO,
-        PlayerControl.SPEED,
-        PlayerControl.AUDIO_TRACKS,
-        PlayerControl.SUBTITLES,
-        PlayerControl.PIP
-    )
+    /** Default layout: EVERYTHING enabled (v1.1.4 request). */
+    val DEFAULT_TOP_CONTROLS: List<PlayerControl> = PlayerControl.entries.toList()
 
     /** Parses a persisted comma-separated id list; invalid/duplicate ids are dropped, capped at MAX. */
     fun parse(raw: String?): List<PlayerControl> {

@@ -131,7 +131,8 @@ fun UpdateDialog(
                 when (val st = status) {
                     is DownloadState.Running -> {
                         Spacer(Modifier.height(4.dp))
-                        LinearProgressIndicator(
+                        // v1.1.4: LinearWavy — the pixel wavy progress (request)
+                        com.trixsearch.hasikit.ui.components.LinearWavyProgressIndicator(
                             progress = { st.fraction.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth()
                         )

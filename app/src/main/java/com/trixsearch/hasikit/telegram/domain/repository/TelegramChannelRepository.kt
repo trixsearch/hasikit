@@ -77,6 +77,14 @@ interface TelegramChannelRepository {
     suspend fun isChatMember(chatId: Long, userId: Long): Boolean
 
     /**
+     * v1.1.4: join a chat by its invite link IN-APP via TDLib (request: "the link
+     * is opening in chrome, I want it inside the app, since the app already is
+     * working as a telegram client"). Returns the joined chat id, or a failure
+     * with the real TDLib error (FLOOD_WAIT / invite revoked / already member).
+     */
+    suspend fun joinChatByInviteLink(inviteLink: String): Result<Long>
+
+    /**
      * v1.1.2: info-above-file — fetch the text message posted immediately ABOVE the
      * file message [messageId] in [chatId] (movie description / director / IMDb link).
      * Returns null when there is no info message. (The @IMDbxTMDB bot feature was

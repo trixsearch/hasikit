@@ -19,13 +19,23 @@ val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.SYSTEM }
 @Composable
 fun t(key: String): String {
     val lang = LocalAppLanguage.current
-    val map = AppStrings.dictionaries[lang.code]
+    val code = resolveCode(lang)
+    val map = AppStrings.dictionaries[code]
     return map?.get(key) ?: AppStrings.EN[key] ?: key
 }
 
 /** Non-composable lookup for call sites outside composition (adapters, notifications). */
-fun tStatic(lang: AppLanguage, key: String): String =
-    AppStrings.dictionaries[lang.code]?.get(key) ?: AppStrings.EN[key] ?: key
+fun tStatic(lang: AppLanguage, key: String): String {
+    val map = AppStrings.dictionaries[resolveCode(lang)]
+    return map?.get(key) ?: AppStrings.EN[key] ?: key
+}
+
+/** v1.1.4: SYSTEM follows the device locale when it is one of our languages. */
+private fun resolveCode(lang: AppLanguage): String {
+    if (lang.code != "system") return lang.code
+    val sys = java.util.Locale.getDefault().language
+    return if (AppStrings.dictionaries.containsKey(sys)) sys else "en"
+}
 
 object AppStrings {
 
@@ -231,6 +241,35 @@ object AppStrings {
         "verify_code" to "Verify Code",
         "wrong_number" to "Wrong number? Go back",
         "tos_note" to "By continuing you agree to Telegram's Terms of Service.\nHasikit does not store your credentials."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "Theme Style",
+        "theme_style_expressive" to "Expressive (Material 3)",
+        "theme_style_glass" to "Glass",
+        "join_channel" to "Join Channel",
+        "joining" to "Joining…",
+        "join_failed" to "Join failed",
+        "not_now" to "Not now",
+        "chat_attach" to "Attach files",
+        "auth_tagline" to "Aapki Muskurahat ki Chavi",
+        "auth_sign_in" to "Sign in with Telegram",
+        "auth_enter_phone" to "Enter your phone number to receive a verification code via Telegram.",
+        "auth_phone_number" to "Phone Number",
+        "auth_send_code" to "Send Code",
+        "auth_check_telegram" to "Check Telegram",
+        "auth_we_sent_code" to "We sent a verification code to",
+        "auth_verification_code" to "Verification Code",
+        "auth_verify_code" to "Verify Code",
+        "auth_wrong_number" to "Wrong number? Go back",
+        "auth_terms" to "By continuing you agree to Telegram's Terms of Service. Hasikit does not store your credentials.",
+        "auth_select_country" to "Select Country",
+        "auth_country_search" to "Country or code",
+        "notif_channel_downloads" to "Downloads",
+        "notif_downloading" to "Downloading: %1",
+        "notif_download_complete" to "Download complete",
+        "notif_downloaded" to "Downloaded: %1",
+        "notif_pause" to "Pause",
+        "notif_stop" to "Stop",
     )
 
     /** Hindi — complete. */
@@ -417,6 +456,35 @@ object AppStrings {
         "verify_code" to "कोड सत्यापित करें",
         "wrong_number" to "गलत नंबर? वापस जाएँ",
         "tos_note" to "आगे बढ़कर आप टेलीग्राम की सेवा शर्तें मानते हैं।\nHasikit आपकी जानकारी सेव नहीं करता।"
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "थीम स्टाइल",
+        "theme_style_expressive" to "एक्सप्रेसिव (मटीरियल 3)",
+        "theme_style_glass" to "ग्लास",
+        "join_channel" to "चैनल जॉइन करें",
+        "joining" to "जॉइन हो रहा है…",
+        "join_failed" to "जॉइन विफल",
+        "not_now" to "अभी नहीं",
+        "chat_attach" to "फ़ाइल जोड़ें",
+        "auth_tagline" to "आपकी मुस्कुराहत की चाबी",
+        "auth_sign_in" to "टेलीग्राम से साइन इन करें",
+        "auth_enter_phone" to "वेरिफिकेशन कोड पाने के लिए अपना फ़ोन नंबर डालें।",
+        "auth_phone_number" to "फ़ोन नंबर",
+        "auth_send_code" to "कोड भेजें",
+        "auth_check_telegram" to "टेलीग्राम देखें",
+        "auth_we_sent_code" to "हमने वेरिफिकेशन कोड भेजा है",
+        "auth_verification_code" to "वेरिफिकेशन कोड",
+        "auth_verify_code" to "कोड सत्यापित करें",
+        "auth_wrong_number" to "ग़लत नंबर? वापस जाएँ",
+        "auth_terms" to "आगे बढ़कर आप टेलीग्राम की सेवा शर्तों से सहमत होते हैं। हसीकिट आपकी जानकारी संग्रहीत नहीं करता।",
+        "auth_select_country" to "देश चुनें",
+        "auth_country_search" to "देश या कोड",
+        "notif_channel_downloads" to "डाउनलोड",
+        "notif_downloading" to "डाउनलोड हो रहा है: %1",
+        "notif_download_complete" to "डाउनलोड पूर्ण",
+        "notif_downloaded" to "डाउनलोड हो गया: %1",
+        "notif_pause" to "रोकें",
+        "notif_stop" to "बंद करें",
     )
 
     /** Marathi. */
@@ -603,6 +671,35 @@ object AppStrings {
         "verify_code" to "कोड सत्यापित करा",
         "wrong_number" to "चुकीचा नंबर? मागे जा",
         "tos_note" to "पुढे जाऊन तुम्ही टेलिग्रामच्या सेवा अटी मान्य करता.\nHasikit तुमची माहिती साठवत नाही."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "थीम शैली",
+        "theme_style_expressive" to "एक्सप्रेसिव (मटेरियल 3)",
+        "theme_style_glass" to "ग्लास",
+        "join_channel" to "चॅनेल जॉइन करा",
+        "joining" to "जॉइन होत आहे…",
+        "join_failed" to "जॉइन अयशस्वी",
+        "not_now" to "आता नाही",
+        "chat_attach" to "फाइल जोडा",
+        "auth_tagline" to "तुमच्या मुस्काराची किल्ली",
+        "auth_sign_in" to "टेलिग्रामवर साइन इन करा",
+        "auth_enter_phone" to "व्हेरिफिकेशन कोड मिळवण्यासाठी तुमचा फोन नंबर टाका.",
+        "auth_phone_number" to "फोन नंबर",
+        "auth_send_code" to "कोड पाठवा",
+        "auth_check_telegram" to "टेलिग्राम तपासा",
+        "auth_we_sent_code" to "आम्ही व्हेरिफिकेशन कोड पाठवला आहे",
+        "auth_verification_code" to "व्हेरिफिकेशन कोड",
+        "auth_verify_code" to "कोड तपासा",
+        "auth_wrong_number" to "चुकीचा नंबर? मागे जा",
+        "auth_terms" to "पुढे जाऊन तुम्ही टेलिग्रामच्या सेवा अटींना सहमत होता. हसीकिट तुमची माहिती साठवत नाही.",
+        "auth_select_country" to "देश निवडा",
+        "auth_country_search" to "देश किंवा कोड",
+        "notif_channel_downloads" to "डाउनलोड",
+        "notif_downloading" to "डाउनलोड होत आहे: %1",
+        "notif_download_complete" to "डाउनलोड पूर्ण",
+        "notif_downloaded" to "डाउनलोड झाले: %1",
+        "notif_pause" to "थांबा",
+        "notif_stop" to "थांबवा",
     )
 
     /** Tamil. */
@@ -789,6 +886,35 @@ object AppStrings {
         "verify_code" to "குறியீட்டை உறுதிப்படுத்து",
         "wrong_number" to "தவறான எண்? பின்னால் செல்",
         "tos_note" to "தொடர்வதன் மூலம் டெலிகிராம் சேவை விதிகளை ஏற்கிறீர்கள்.\nHasikit உங்கள் விவரங்களைச் சேமிக்காது."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "தீம் நடை",
+        "theme_style_expressive" to "எக்ஸ்பிரசிவ் (மெட்டீரியல் 3)",
+        "theme_style_glass" to "கிளாஸ்",
+        "join_channel" to "சேனலில் சேரவும்",
+        "joining" to "சேர்கிறது…",
+        "join_failed" to "சேர முடியவில்லை",
+        "not_now" to "இப்போது வேண்டாம்",
+        "chat_attach" to "கோப்பை இணைக்கவும்",
+        "auth_tagline" to "உங்கள் சிரிப்பின் திறவுகோல்",
+        "auth_sign_in" to "டெலிகிராமில் உள்நுழைக",
+        "auth_enter_phone" to "சரிபார்ப்பு குறியீடு பெற உங்கள் தொலைபேசி எண்ணை உள்ளிடவும்.",
+        "auth_phone_number" to "தொலைபேசி எண்",
+        "auth_send_code" to "குறியீட்டை அனுப்பு",
+        "auth_check_telegram" to "டெலிகிராமைப் பார்க்கவும்",
+        "auth_we_sent_code" to "சரிபார்ப்பு குறியீட்டை அனுப்பியுள்ளோம்",
+        "auth_verification_code" to "சரிபார்ப்பு குறியீடு",
+        "auth_verify_code" to "குறியீட்டை உறுதிப்படுத்து",
+        "auth_wrong_number" to "தவறான எண்? பின்செல்",
+        "auth_terms" to "தொடர்வதன் மூலம் டெலிகிராம் சேவை விதிகளை ஒப்புக்கொள்கிறீர்கள். ஹசிகிட் உங்கள் விவரங்களை சேமிக்காது.",
+        "auth_select_country" to "நாட்டைத் தேர்வு",
+        "auth_country_search" to "நாடு அல்லது குறியீடு",
+        "notif_channel_downloads" to "பதிவிறக்கங்கள்",
+        "notif_downloading" to "பதிவிறக்குகிறது: %1",
+        "notif_download_complete" to "பதிவிறக்கம் முடிந்தது",
+        "notif_downloaded" to "பதிவிறக்கமானது: %1",
+        "notif_pause" to "இடைநிறுத்து",
+        "notif_stop" to "நிறுத்து",
     )
 
     /** Telugu. */
@@ -975,6 +1101,35 @@ object AppStrings {
         "verify_code" to "కోడ్ ధృవీకరించు",
         "wrong_number" to "నంబర్ తప్పా? వెనుకకు వెళ్ళు",
         "tos_note" to "కొనసాగడం ద్వారా టెలిగ్రామ్ సేవా నిబంధనలను అంగీకరిస్తున్నారు.\nHasikit మీ సమాచారాన్ని నిలువ చేయదు."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "థీమ్ శైలి",
+        "theme_style_expressive" to "ఎక్స్‌ప్రెసివ్ (మెటీరియల్ 3)",
+        "theme_style_glass" to "గ్లాస్",
+        "join_channel" to "చానల్‌లో చేరండి",
+        "joining" to "చేరుతోంది…",
+        "join_failed" to "చేరడం విఫలమైంది",
+        "not_now" to "ఇప్పుడు వద్దు",
+        "chat_attach" to "ఫైల్‌ను జోడించండి",
+        "auth_tagline" to "మీ నవ్వుకు తాళంచెవి",
+        "auth_sign_in" to "టెలిగ్రామ్‌తో సైన్ ఇన్ చేయండి",
+        "auth_enter_phone" to "వెరిఫికేషన్ కోడ్ పొందడానికి మీ ఫోన్ నంబర్‌ను నమోదు చేయండి.",
+        "auth_phone_number" to "ఫోన్ నంబర్",
+        "auth_send_code" to "కోడ్ పంపండి",
+        "auth_check_telegram" to "టెలిగ్రామ్ చూడండి",
+        "auth_we_sent_code" to "మేము వెరిఫికేషన్ కోడ్ పంపాము",
+        "auth_verification_code" to "వెరిఫికేషన్ కోడ్",
+        "auth_verify_code" to "కోడ్ ధృవీకరించండి",
+        "auth_wrong_number" to "నంబర్ తప్పా? వెనక్కి వెళ్ళండి",
+        "auth_terms" to "కొనసాగడం ద్వారా మీరు టెలిగ్రామ్ సేవా నిబంధనలకు అంగీకరిస్తున్నారు. హసీకిట్ మీ సమాచారాన్ని నిల్వ చేయదు.",
+        "auth_select_country" to "దేశాన్ని ఎంచుకోండి",
+        "auth_country_search" to "దేశం లేదా కోడ్",
+        "notif_channel_downloads" to "డౌన్‌లోడ్‌లు",
+        "notif_downloading" to "డౌన్‌లోడ్ అవుతోంది: %1",
+        "notif_download_complete" to "డౌన్‌లోడ్ పూర్తయింది",
+        "notif_downloaded" to "డౌన్‌లోడ్ అయింది: %1",
+        "notif_pause" to "పాజ్",
+        "notif_stop" to "ఆపు",
     )
 
     /** Kannada. */
@@ -1161,6 +1316,35 @@ object AppStrings {
         "verify_code" to "ಕೋಡ್ ದೃಢೀಕರಿಸು",
         "wrong_number" to "ಸಂಖ್ಯೆ ತಪ್ಪಾ? ಹಿಂದೆ ಹೋಗಿ",
         "tos_note" to "ಮುಂದುವರಿಸುವ ಮೂಲಕ ಟೆಲಿಗ್ರಾಂ ಸೇವಾ ನಿಯಮಗಳನ್ನು ಒಪ್ಪುತ್ತೀರಿ.\nHasikit ನಿಮ್ಮ ಮಾಹಿತಿ ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "ಥೀಮ್ ಶೈಲಿ",
+        "theme_style_expressive" to "ಎಕ್ಸ್‌ಪ್ರೆಸಿವ್ (ಮೆಟೀರಿಯಲ್ 3)",
+        "theme_style_glass" to "ಗ್ಲಾಸ್",
+        "join_channel" to "ಚಾನೆಲ್ ಸೇರಿ",
+        "joining" to "ಸೇರುತ್ತಿದೆ…",
+        "join_failed" to "ಸೇರಲು ವಿಫಲ",
+        "not_now" to "ಈಗ ಬೇಡ",
+        "chat_attach" to "ಫೈಲ್ ಸೇರಿಸಿ",
+        "auth_tagline" to "ನಿಮ್ಮ ನಗುವ ಬೀಗದ ಕೈ",
+        "auth_sign_in" to "ಟೆಲಿಗ್ರಾಂನೊಂದಿಗೆ ಸೈನ್ ಇನ್",
+        "auth_enter_phone" to "ದೃಢೀಕರಣ ಕೋಡ್ ಪಡೆಯಲು ನಿಮ್ಮ ಫೋನ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.",
+        "auth_phone_number" to "ಫೋನ್ ಸಂಖ್ಯೆ",
+        "auth_send_code" to "ಕೋಡ್ ಕಳುಹಿಸಿ",
+        "auth_check_telegram" to "ಟೆಲಿಗ್ರಾಂ ನೋಡಿ",
+        "auth_we_sent_code" to "ನಾವು ದೃಢೀಕರಣ ಕೋಡ್ ಕಳುಹಿಸಿದ್ದೇವೆ",
+        "auth_verification_code" to "ದೃಢೀಕರಣ ಕೋಡ್",
+        "auth_verify_code" to "ಕೋಡ್ ಪರಿಶೀಲಿಸಿ",
+        "auth_wrong_number" to "ಸಂಖ್ಯೆ ತಪ್ಪಾ? ಹಿಂದೆ ಹೋಗಿ",
+        "auth_terms" to "ಮುಂದುವರಿಸುವ ಮೂಲಕ ನೀವು ಟೆಲಿಗ್ರಾಂ ಸೇವಾ ನಿಯಮಗಳಿಗೆ ಒಪ್ಪುತ್ತೀರಿ. ಹಸಿಕಿಟ್ ನಿಮ್ಮ ಮಾಹಿತಿಯನ್ನು ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ.",
+        "auth_select_country" to "ದೇಶ ಆಯ್ಕೆಮಾಡಿ",
+        "auth_country_search" to "ದೇಶ ಅಥವಾ ಕೋಡ್",
+        "notif_channel_downloads" to "ಡೌನ್‌ಲೋಡ್‌ಗಳು",
+        "notif_downloading" to "ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತಿದೆ: %1",
+        "notif_download_complete" to "ಡೌನ್‌ಲೋಡ್ ಪೂರ್ಣ",
+        "notif_downloaded" to "ಡೌನ್‌ಲೋಡ್ ಆಗಿದೆ: %1",
+        "notif_pause" to "ವಿರಾಮ",
+        "notif_stop" to "ನಿಲ್ಲಿಸಿ",
     )
 
     /** Malayalam. */
@@ -1347,6 +1531,35 @@ object AppStrings {
         "verify_code" to "കോഡ് സ്ഥിരീകരിക്കുക",
         "wrong_number" to "നമ്പർ തെറ്റാണോ? പിന്നോട്ട് പോകുക",
         "tos_note" to "തുടരുന്നതിലൂടെ ടെലിഗ്രാം സേവന നിബന്ധനകൾ അംഗീകരിക്കുന്നു.\nHasikit നിങ്ങളുടെ വിവരങ്ങൾ സൂക്ഷിക്കില്ല."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "തീം ശൈലി",
+        "theme_style_expressive" to "എക്സ്പ്രസീവ് (മെറ്റീരിയൽ 3)",
+        "theme_style_glass" to "ഗ്ലാസ്",
+        "join_channel" to "ചാനൽ ചേരുക",
+        "joining" to "ചേരുന്നു…",
+        "join_failed" to "ചേരാൻ പരാജയപ്പെട്ടു",
+        "not_now" to "ഇപ്പോൾ വേണ്ട",
+        "chat_attach" to "ഫയൽ ചേർക്കുക",
+        "auth_tagline" to "നിങ്ങളുടെ പുഞ്ചിരിയുടെ താക്കോൽ",
+        "auth_sign_in" to "ടെലിഗ്രാമിൽ സൈൻ ഇൻ",
+        "auth_enter_phone" to "വെരിഫിക്കേഷൻ കോഡ് ലഭിക്കാൻ നിങ്ങളുടെ ഫോൺ നമ്പർ നൽകുക.",
+        "auth_phone_number" to "ഫോൺ നമ്പർ",
+        "auth_send_code" to "കോഡ് അയക്കുക",
+        "auth_check_telegram" to "ടെലിഗ്രാം നോക്കുക",
+        "auth_we_sent_code" to "വെരിഫിക്കേഷൻ കോഡ് അയച്ചു",
+        "auth_verification_code" to "വെരിഫിക്കേഷൻ കോഡ്",
+        "auth_verify_code" to "കോഡ് സ്ഥിരീകരിക്കുക",
+        "auth_wrong_number" to "നമ്പർ തെറ്റാണോ? തിരികെ പോകുക",
+        "auth_terms" to "തുടരുന്നതിലൂടെ നിങ്ങൾ ടെലിഗ്രാം സേവന നിബന്ധനകൾ അംഗീകരിക്കുന്നു. ഹസികിറ്റ് നിങ്ങളുടെ വിവരങ്ങൾ സൂക്ഷിക്കുന്നില്ല.",
+        "auth_select_country" to "രാജ്യം തിരഞ്ഞെടുക്കുക",
+        "auth_country_search" to "രാജ്യം അല്ലെങ്കിൽ കോഡ്",
+        "notif_channel_downloads" to "ഡൗൺലോഡുകൾ",
+        "notif_downloading" to "ഡൗൺലോഡ് ചെയ്യുന്നു: %1",
+        "notif_download_complete" to "ഡൗൺലോഡ് പൂർത്തിയായി",
+        "notif_downloaded" to "ഡൗൺലോഡ് ചെയ്തു: %1",
+        "notif_pause" to "താൽക്കാലികമായി നിർത്തുക",
+        "notif_stop" to "നിർത്തുക",
     )
 
     /** Gujarati. */
@@ -1533,6 +1746,35 @@ object AppStrings {
         "verify_code" to "કોડ ચકાસો",
         "wrong_number" to "ખોટો નંબર? પાછળ જાઓ",
         "tos_note" to "આગળ વધીને તમે ટેલિગ્રામની સેવા શરતો સ્વીકારો છો.\nHasikit તમારી માહિતી સંગ્રહતું નથી."
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "થીમ શૈલી",
+        "theme_style_expressive" to "એક્સપ્રેસિવ (મટીરિયલ 3)",
+        "theme_style_glass" to "ગ્લાસ",
+        "join_channel" to "ચેનલમાં જોડાઓ",
+        "joining" to "જોડાઈ રહ્યા છીએ…",
+        "join_failed" to "જોડાવામાં નિષ્ફળ",
+        "not_now" to "હમણાં નહીં",
+        "chat_attach" to "ફાઇલ જોડો",
+        "auth_tagline" to "તમારી હસીની ચાવી",
+        "auth_sign_in" to "ટેલિગ્રામ સાથે સાઇન ઇન",
+        "auth_enter_phone" to "વેરિફિકેશન કોડ મેળવવા તમારો ફોન નંબર દાખલ કરો.",
+        "auth_phone_number" to "ફોન નંબર",
+        "auth_send_code" to "કોડ મોકલો",
+        "auth_check_telegram" to "ટેલિગ્રામ જુઓ",
+        "auth_we_sent_code" to "અમે વેરિફિકેશન કોડ મોકલ્યો છે",
+        "auth_verification_code" to "વેરિફિકેશન કોડ",
+        "auth_verify_code" to "કોડ ચકાસો",
+        "auth_wrong_number" to "ખોટો નંબર? પાછા જાઓ",
+        "auth_terms" to "આગળ વધીને તમે ટેલિગ્રામની સેવાની શરતો સ્વીકારો છો. હસિકિટ તમારી માહિતી સંગ્રહતું નથી.",
+        "auth_select_country" to "દેશ પસંદ કરો",
+        "auth_country_search" to "દેશ કે કોડ",
+        "notif_channel_downloads" to "ડાઉનલોડ",
+        "notif_downloading" to "ડાઉનલોડ થઈ રહ્યું છે: %1",
+        "notif_download_complete" to "ડાઉનલોડ પૂર્ણ",
+        "notif_downloaded" to "ડાઉનલોડ થયું: %1",
+        "notif_pause" to "થોભો",
+        "notif_stop" to "બંધ કરો",
     )
 
     /** Punjabi. */
@@ -1719,6 +1961,35 @@ object AppStrings {
         "verify_code" to "ਕੋਡ ਤਸਦੀਕ ਕਰੋ",
         "wrong_number" to "ਗ਼ਲਤ ਨੰਬਰ? ਵਾਪਸ ਜਾਓ",
         "tos_note" to "ਅੱਗੇ ਵਧ ਕੇ ਤੁਸੀਂ ਟੈਲੀਗ੍ਰਾਮ ਦੀਆਂ ਸੇਵਾ ਸ਼ਰਤਾਂ ਮੰਨਦੇ ਹੋ।\nHasikit ਤੁਹਾਡੀ ਜਾਣਕਾਰੀ ਸਾਂਭਦਾ ਨਹੀਂ।"
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "ਥੀਮ ਸਟਾਈਲ",
+        "theme_style_expressive" to "ਐਕਸਪ੍ਰੈਸਿਵ (ਮਟੀਰੀਅਲ 3)",
+        "theme_style_glass" to "ਗਲਾਸ",
+        "join_channel" to "ਚੈਨਲ ਜੁੜੋ",
+        "joining" to "ਜੁੜ ਰਹੇ ਹਾਂ…",
+        "join_failed" to "ਜੁੜਨ ਵਿੱਚ ਅਸਫਲ",
+        "not_now" to "ਹੁਣ ਨਹੀਂ",
+        "chat_attach" to "ਫਾਇਲ ਜੋੜੋ",
+        "auth_tagline" to "ਤੁਹਾਡੀ ਮੁਸਕਾਨ ਦੀ ਚਾਬੀ",
+        "auth_sign_in" to "ਟੈਲੀਗ੍ਰਾਮ ਨਾਲ ਸਾਈਨ ਇਨ ਕਰੋ",
+        "auth_enter_phone" to "ਵੈਰੀਫਿਕੇਸ਼ਨ ਕੋਡ ਲੈਣ ਲਈ ਆਪਣਾ ਫੋਨ ਨੰਬਰ ਦਾਖਲ ਕਰੋ।",
+        "auth_phone_number" to "ਫੋਨ ਨੰਬਰ",
+        "auth_send_code" to "ਕੋਡ ਭੇਜੋ",
+        "auth_check_telegram" to "ਟੈਲੀਗ੍ਰਾਮ ਵੇਖੋ",
+        "auth_we_sent_code" to "ਅਸੀਂ ਵੈਰੀਫਿਕੇਸ਼ਨ ਕੋਡ ਭੇਜਿਆ ਹੈ",
+        "auth_verification_code" to "ਵੈਰੀਫਿਕੇਸ਼ਨ ਕੋਡ",
+        "auth_verify_code" to "ਕੋਡ ਤਸਦੀਕ ਕਰੋ",
+        "auth_wrong_number" to "ਗਲਤ ਨੰਬਰ? ਵਾਪਸ ਜਾਓ",
+        "auth_terms" to "ਅੱਗੇ ਵਧ ਕੇ ਤੁਸੀਂ ਟੈਲੀਗ੍ਰਾਮ ਦੀਆਂ ਸੇਵਾ ਸ਼ਰਤਾਂ ਨੂੰ ਸਹਿਮਤ ਹੁੰਦੇ ਹੋ। ਹਸੀਕਿਟ ਤੁਹਾਡੀ ਜਾਣਕਾਰੀ ਸਟੋਰ ਨਹੀਂ ਕਰਦਾ।",
+        "auth_select_country" to "ਦੇਸ਼ ਚੁਣੋ",
+        "auth_country_search" to "ਦੇਸ਼ ਜਾਂ ਕੋਡ",
+        "notif_channel_downloads" to "ਡਾਊਨਲੋਡ",
+        "notif_downloading" to "ਡਾਊਨਲੋਡ ਹੋ ਰਿਹਾ ਹੈ: %1",
+        "notif_download_complete" to "ਡਾਊਨਲੋਡ ਮੁਕੰਮਲ",
+        "notif_downloaded" to "ਡਾਊਨਲੋਡ ਹੋ ਗਿਆ: %1",
+        "notif_pause" to "ਰੋਕੋ",
+        "notif_stop" to "ਬੰਦ ਕਰੋ",
     )
 
     /** Bengali. */
@@ -1905,6 +2176,35 @@ object AppStrings {
         "verify_code" to "কোড নিশ্চিত করুন",
         "wrong_number" to "নম্বর ভুল? ফিরে যান",
         "tos_note" to "চালিয়ে গেলে আপনি টেলিগ্রামের সেবা শর্ত মেনে নিচ্ছেন।\nHasikit আপনার তথ্য রাখে না।"
+        // v1.1.4 additions — theme style, in-app channel join, chat
+        // attachments, login-screen strings, notification actions
+        "theme_style" to "থিম স্টাইল",
+        "theme_style_expressive" to "এক্সপ্রেসিভ (ম্যাটেরিয়াল 3)",
+        "theme_style_glass" to "গ্লাস",
+        "join_channel" to "চ্যানেলে যোগ দিন",
+        "joining" to "যোগ দিচ্ছে…",
+        "join_failed" to "যোগ দিতে ব্যর্থ",
+        "not_now" to "এখন নয়",
+        "chat_attach" to "ফাইল যুক্ত করুন",
+        "auth_tagline" to "আপনার হাসির চাবি",
+        "auth_sign_in" to "টেলিগ্রামে সাইন ইন করুন",
+        "auth_enter_phone" to "ভেরিফিকেশন কোড পেতে আপনার ফোন নম্বর লিখুন।",
+        "auth_phone_number" to "ফোন নম্বর",
+        "auth_send_code" to "কোড পাঠান",
+        "auth_check_telegram" to "টেলিগ্রাম দেখুন",
+        "auth_we_sent_code" to "আমরা ভেরিফিকেশন কোড পাঠিয়েছি",
+        "auth_verification_code" to "ভেরিফিকেশন কোড",
+        "auth_verify_code" to "কোড যাচাই করুন",
+        "auth_wrong_number" to "ভুল নম্বর? ফিরে যান",
+        "auth_terms" to "চালিয়ে গেলে আপনি টেলিগ্রামের পরিষেবার শর্তে সম্মত হচ্ছেন। হাসিকিট আপনার তথ্য সংরক্ষণ করে না।",
+        "auth_select_country" to "দেশ নির্বাচন করুন",
+        "auth_country_search" to "দেশ বা কোড",
+        "notif_channel_downloads" to "ডাউনলোড",
+        "notif_downloading" to "ডাউনলোড হচ্ছে: %1",
+        "notif_download_complete" to "ডাউনলোড সম্পূর্ণ",
+        "notif_downloaded" to "ডাউনলোড হয়েছে: %1",
+        "notif_pause" to "বিরতি",
+        "notif_stop" to "বন্ধ করুন",
     )
 
     val dictionaries: Map<String, Map<String, String>> = mapOf(

@@ -67,6 +67,13 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- v1.1.4: Pause / Stop actions on the download notification →
+             DownloadActionReceiver delegates to HasikitDownloadManager. No
+             intent-filter (explicit intents only from the notification actions). -->
+        <receiver
+            android:name=".download.DownloadActionReceiver"
+            android:exported="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

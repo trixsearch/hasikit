@@ -28,8 +28,10 @@ class ControlLayoutTest {
 
     @Test
     fun `parse caps to MAX_TOP_CONTROLS`() {
+        // v1.1.4: every id below repeats — duplicates are dropped so the parse can
+        // never exceed the number of implemented controls (6).
         val many = listOf(
-            "aspect", "speed", "audio", "subs", "rotate", "pip", "sleep", "abrepeat"
+            "aspect", "speed", "audio", "subs", "rotate", "pip", "aspect", "speed", "audio"
         ).joinToString(",")
         assertEquals(ControlLayout.MAX_TOP_CONTROLS, ControlLayout.parse(many).size)
     }
