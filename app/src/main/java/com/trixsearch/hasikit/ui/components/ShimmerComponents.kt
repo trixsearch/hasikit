@@ -30,7 +30,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-// Shimmer brush — animated gradient that sweeps left-to-right to simulate loading
+/** Reusable shimmer placeholder (PDF: PixelPlayerOSS-style loaders/skeletons). */
+@Composable
+fun ShimmerBox(modifier: Modifier = Modifier, cornerRadius: Int = 8) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius.dp))
+            .background(shimmerBrush())
+    )
+}
+
 @Composable
 private fun shimmerBrush(): Brush {
     val transition = rememberInfiniteTransition(label = "shimmer")

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1331,6 +1332,23 @@ private fun StorageSection(
 @Composable
 private fun AboutSection() {
     val context = LocalContext.current
+    // PDF: in-app update check (soft 1.x→1.y, forced on major bump) + dynamic version
+    var update by remember { mutableStateOf<com.trixsearch.hasikit.update.AppUpdate?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val runCheck: () -> Unit = {
+        if (!checking) {
+            scope.launch {
+                checking = true
+                update = com.trixsearch.hasikit.update.AppUpdateChecker(context).checkForUpdate()
+                checking = false
+            }
+        }
+    }
+    LaunchedEffect(Unit) { runCheck() }
+    update?.let { u ->
+        com.trixsearch.hasikit.update.UpdateDialog(update = u, onDismiss = { update = null })
+    }
     SettingsGroup("About", Icons.Default.Info) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1351,7 +1369,7 @@ private fun AboutSection() {
             Spacer(Modifier.width(14.dp))
             Column {
                 Text("Hasikit", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                Text("Version 1.0.0", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     "by @trixsearch",
                     style = MaterialTheme.typography.bodySmall,
@@ -1362,6 +1380,32 @@ private fun AboutSection() {
                 )
             }
         }
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // PDF: manual "check for updates" — same feed the automatic startup check uses
+        ListItem(
+            headlineContent = {
+                Text(
+                    if (checking) "Checking for updates…"
+                    else if (update == null) "Check for Updates"
+                    else "Version ${update!!.versionName} available",
+                    fontWeight = FontWeight.Medium,
+                    color = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+            },
+            supportingContent = {
+                Text(
+                    if (update != null) "Tap to download the new release"
+                    else "Latest release from GitHub",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            leadingContent = {
+                if (checking) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.Update, null, tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable { runCheck() }
+        )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsLinkRow(
             icon = Icons.Default.Code,

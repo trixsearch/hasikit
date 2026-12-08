@@ -2,9 +2,11 @@ package com.trixsearch.hasikit.ui.screens.home
 
 import com.trixsearch.hasikit.data.local.entities.FavoriteEntity
 import com.trixsearch.hasikit.data.local.entities.WatchLaterEntity
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.trixsearch.hasikit.BuildConfig
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
@@ -17,8 +19,11 @@ import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramAuthRepository
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
 import com.trixsearch.hasikit.search.SearchEngine
+import com.trixsearch.hasikit.update.AppUpdate
+import com.trixsearch.hasikit.update.AppUpdateChecker
 import java.util.Collections
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -44,11 +49,18 @@ data class SourcePage(
     val chatId: Long,
     val media: List<TelegramMedia>,
     val lastMessageId: Long,
-    val hasMore: Boolean
+    val hasMore: Boolean,
+    // PDF fix: real Telegram chat title (GetChat) so the filter chips show the
+    // channel's actual name instead of the configured seed display name.
+    val chatTitle: String? = null
 )
+
+/** Filter chip entry — chatId is the stable filter key, title is what the user sees. */
+data class SourceFilter(val chatId: Long, val title: String)
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val repository: VideoRepository,
     private val downloadManager: HasikitDownloadManager,
     private val channelRepository: TelegramChannelRepository,
@@ -71,15 +83,20 @@ class HomeViewModel @Inject constructor(
 
     private val _thumbnailCache = MutableStateFlow<Map<Long, String?>>(emptyMap())
 
-    private val _selectedSourceFilter = MutableStateFlow<String?>(null)
-    val selectedSourceFilter: StateFlow<String?> = _selectedSourceFilter
+    // PDF fix: filter by chatId (stable) instead of display name (collides/drifts).
+    private val _selectedSourceFilter = MutableStateFlow<Long?>(null)
+    val selectedSourceFilter: StateFlow<Long?> = _selectedSourceFilter
 
-    val availableSources: StateFlow<List<TelegramSource>> = _sourcePages
-        .map { pages -> pages.map { it.source } }
+    // PDF fix: filter chips use the resolved Telegram chat title, falling back
+    // to the configured display name only when GetChat fails.
+    val availableSources: StateFlow<List<SourceFilter>> = _sourcePages
+        .map { pages ->
+            pages.map { SourceFilter(chatId = it.chatId, title = it.chatTitle ?: it.source.displayName) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun setSourceFilter(sourceDisplayName: String?) {
-        _selectedSourceFilter.value = sourceDisplayName
+    fun setSourceFilter(chatId: Long?) {
+        _selectedSourceFilter.value = chatId
     }
 
     val downloadTasks = downloadManager.downloadTasks
@@ -128,7 +145,7 @@ class HomeViewModel @Inject constructor(
         val dbVideos = pair.first
         val downloadTasks = pair.second
         val dbById = dbVideos.associateBy { it.id }
-        val filteredPages = if (sourceFilter == null) pages else pages.filter { it.source.displayName == sourceFilter }
+        val filteredPages = if (sourceFilter == null) pages else pages.filter { it.chatId == sourceFilter }
         val seenFileIds = mutableSetOf<Long>()
         val seenTitleSize = mutableSetOf<String>()
         filteredPages.flatMap { page ->
@@ -162,7 +179,7 @@ class HomeViewModel @Inject constructor(
                     localPath = localPath,
                     isDownloaded = isDownloaded,
                     downloadProgress = downloadProgress,
-                    sourceLabel = page.source.displayName,
+                    sourceLabel = page.chatTitle ?: page.source.displayName,
                     isStreamable = media.isStreamable,
                     telegramLink = tgLink
                 )
@@ -179,12 +196,53 @@ class HomeViewModel @Inject constructor(
     // schedule a single retry after a short delay to get the real first page.
     @Volatile private var startupRetryScheduled = false
 
+    // ── PDF-requested features ─────────────────────────────────────────────────
+    // In-app update (Metrolist-style): soft prompt for 1.x→1.y, force on major bump.
+    private val _availableUpdate = MutableStateFlow<AppUpdate?>(null)
+    val availableUpdate: StateFlow<AppUpdate?> = _availableUpdate
+
+    /** Main channel gate: non-null → user is not a member → show the Join popup. */
+    data class MainChannelGate(val inviteLink: String, val channelTitle: String)
+
+    private val _mainChannelGate = MutableStateFlow<MainChannelGate?>(null)
+    val mainChannelGate: StateFlow<MainChannelGate?> = _mainChannelGate
+
+    /** TMDB/IMDb info generated on demand from the long-press menu. */
+    sealed interface TmdbState {
+        data object Idle : TmdbState
+        data object Loading : TmdbState
+        data class Ready(val text: String) : TmdbState
+        data class Failed(val message: String) : TmdbState
+    }
+
+    private val _tmdbState = MutableStateFlow<TmdbState>(TmdbState.Idle)
+    val tmdbState: StateFlow<TmdbState> = _tmdbState
+
+    /** Chats the user can forward a video into (loaded on demand). */
+    private val _forwardTargets = MutableStateFlow<List<TelegramChannelRepository.ForwardTarget>?>(null)
+    val forwardTargets: StateFlow<List<TelegramChannelRepository.ForwardTarget>?> = _forwardTargets
+
+    private val _forwardResult = MutableStateFlow<String?>(null)
+    val forwardResult: StateFlow<String?> = _forwardResult
+
+    fun clearForwardResult() { _forwardResult.value = null }
+
+    @Volatile private var mainChannelChecked = false
+
     init {
         viewModelScope.launch {
             authRepository.authState.collect { state ->
-                if (state is AuthState.Authenticated && _sourcePages.value.isEmpty() && !isLoadingAllSources) {
-                    loadAllSources(isStartup = true)
-                    if (AUTO_REFRESH_SECONDS > 0) startAutoRefresh()
+                if (state is AuthState.Authenticated) {
+                    if (_sourcePages.value.isEmpty() && !isLoadingAllSources) {
+                        loadAllSources(isStartup = true)
+                        if (AUTO_REFRESH_SECONDS > 0) startAutoRefresh()
+                    }
+                    // PDF: run once per ViewModel lifetime — update check + channel gate
+                    if (!mainChannelChecked) {
+                        mainChannelChecked = true
+                        checkForUpdate()
+                        checkMainChannelGate()
+                    }
                 }
             }
         }
@@ -252,16 +310,18 @@ class HomeViewModel @Inject constructor(
 
             val resolvedPages = allSources.map { source ->
                 async {
-                    channelRepository.resolveSource(source)
-                        .onSuccess { chatId ->
-                            Log.i(TAG, "Resolved source '${source.displayName}' chatId=$chatId")
+                    val chatId = channelRepository.resolveSource(source)
+                        .onSuccess { id ->
+                            Log.i(TAG, "Resolved source '${source.displayName}' chatId=$id")
                         }
                         .onFailure { e ->
                             Log.w(TAG, "Cannot access source '${source.displayName}': ${e.message}")
                         }
-                        .getOrNull()?.let { chatId ->
-                            loadPage(source, chatId, reset = true)
-                        }
+                        .getOrNull() ?: return@async null
+                    // PDF fix: resolve the real chat title once per source so the
+                    // filter chip and card labels show the channel's actual name.
+                    val realTitle = channelRepository.getChatTitle(chatId).getOrNull()
+                    loadPage(source, chatId, reset = true, chatTitle = realTitle)
                 }
             }.awaitAll().filterNotNull()
                 // Two source entries can resolve to the same chat (e.g. seed
@@ -300,7 +360,12 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadPage(source: TelegramSource, chatId: Long, reset: Boolean): SourcePage? {
+    private suspend fun loadPage(
+        source: TelegramSource,
+        chatId: Long,
+        reset: Boolean,
+        chatTitle: String? = null
+    ): SourcePage? {
         val existing = if (reset) null else _sourcePages.value.find { it.chatId == chatId }
         val offsetId = if (reset) 0L else existing?.lastMessageId ?: 0L
         if (existing != null && !existing.hasMore && !reset) {
@@ -328,7 +393,8 @@ class HomeViewModel @Inject constructor(
                     chatId = chatId,
                     media = allMedia,
                     lastMessageId = oldestMessageId,
-                    hasMore = hasMore
+                    hasMore = hasMore,
+                    chatTitle = chatTitle
                 )
             }
     }
@@ -380,7 +446,7 @@ class HomeViewModel @Inject constructor(
             val updated = pages.map { page ->
                 if (!page.hasMore) return@map page
                 Log.d(TAG, "Fetching next page for '${page.source.displayName}' cursor=${page.lastMessageId}")
-                val result = loadPage(page.source, page.chatId, reset = false) ?: page
+                val result = loadPage(page.source, page.chatId, reset = false, chatTitle = page.chatTitle) ?: page
                 Log.d(TAG, "After fetch '${page.source.displayName}': loaded=${result.media.size} newCursor=${result.lastMessageId} hasMore=${result.hasMore}")
                 result
             }
@@ -600,7 +666,7 @@ class HomeViewModel @Inject constructor(
                                         size = media.size,
                                         localPath = null,
                                         isDownloaded = false,
-                                        sourceLabel = page.source.displayName,
+                                        sourceLabel = page.chatTitle ?: page.source.displayName,
                                         isStreamable = media.isStreamable,
                                         fileName = media.fileName,
                                         caption = media.caption,
@@ -707,5 +773,111 @@ class HomeViewModel @Inject constructor(
         val video = videos.value.find { it.id == videoId } ?: return
         Log.d(TAG, "resumeDownload videoId=$videoId")
         downloadManager.resumeDownload(video)
+    }
+
+    // ── PDF-requested features ─────────────────────────────────────────────────
+
+    /** Metrolist-style update check against the public GitHub Releases feed. */
+    private fun checkForUpdate() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val update = AppUpdateChecker(appContext).checkForUpdate()
+            if (update != null) {
+                Log.i(TAG, "[UPDATE] ${update.versionName} available force=${update.isForce}")
+                _availableUpdate.value = update
+            }
+        }
+    }
+
+    /** Main channel gate: member? then nothing; else expose the Join popup data. */
+    private fun checkMainChannelGate() {
+        val raw = BuildConfig.TELEGRAM_MAIN_CHANNEL_URL
+        if (raw.isBlank()) return
+        val urls = raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+        if (urls.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val inviteLink = urls.firstOrNull { it.startsWith("https://t.me/+") || it.startsWith("t.me/+") }
+                    ?: urls.first()
+                val usernames = urls.filterNot { it.startsWith("https://t.me/+") || it.startsWith("t.me/+") }
+                    .map { it.removePrefix("https://t.me/").removePrefix("t.me/").removePrefix("@").trim() }
+                    .filter { it.isNotBlank() }
+                val meId = channelRepository.getMyUserId().getOrNull() ?: run {
+                    Log.w(TAG, "[GATE] GetMe failed — skipping gate this run")
+                    return@launch
+                }
+                var chatId: Long? = null
+                for (username in usernames) {
+                    chatId = channelRepository.resolveChannel(username).getOrNull()
+                    if (chatId != null) break
+                }
+                if (chatId == null) {
+                    Log.w(TAG, "[GATE] main channel not resolvable by username — skipping gate")
+                    return@launch
+                }
+                val joined = channelRepository.isChatMember(chatId, meId)
+                Log.i(TAG, "[GATE] chatId=$chatId joined=$joined")
+                if (!joined) {
+                    val title = channelRepository.getChatTitle(chatId).getOrNull() ?: "Hasikit"
+                    _mainChannelGate.value = MainChannelGate(inviteLink = inviteLink, channelTitle = title)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "[GATE] check failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Dismiss the gate popup for this session — re-checked on next launch. */
+    fun dismissMainChannelGate() { _mainChannelGate.value = null }
+
+    /** Generate movie info via the @IMDbxTMDB bot (explicit user action only). */
+    fun generateTmdbInfo(video: Video) {
+        _tmdbState.value = TmdbState.Loading
+        viewModelScope.launch(Dispatchers.IO) {
+            channelRepository.fetchTmdbInfo(video.title)
+                .onSuccess { text ->
+                    Log.i(TAG, "[TMDB] got ${text.length} chars of info")
+                    _tmdbState.value = TmdbState.Ready(text)
+                }
+                .onFailure { e ->
+                    Log.w(TAG, "[TMDB] failed: ${e.message}")
+                    _tmdbState.value = TmdbState.Failed(e.message ?: "No reply from the bot")
+                }
+        }
+    }
+
+    fun clearTmdbState() { _tmdbState.value = TmdbState.Idle }
+
+    /** Load the user's chats for the forward-to-Telegram picker. */
+    fun loadForwardTargets() {
+        if (_forwardTargets.value != null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _forwardTargets.value = channelRepository.getForwardableChats().getOrDefault(emptyList())
+        }
+    }
+
+    /** Forward the video's Telegram message to [target]; report result for a toast. */
+    fun forwardVideo(video: Video, target: TelegramChannelRepository.ForwardTarget) {
+        val parts = video.id.split("_")
+        if (parts.size != 2) {
+            _forwardResult.value = "Cannot forward this item"
+            return
+        }
+        val channelId = parts[0].toLongOrNull()
+        val messageId = parts[1].toLongOrNull()
+        if (channelId == null || messageId == null) {
+            _forwardResult.value = "Cannot forward this item"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            channelRepository.forwardMessage(channelId, messageId, target.chatId)
+                .onSuccess {
+                    Log.i(TAG, "[FORWARD] videoId=${video.id} → chat ${target.chatId}")
+                    _forwardResult.value = "Forwarded to \"${target.title}\""
+                }
+                .onFailure { e ->
+                    Log.w(TAG, "[FORWARD] failed: ${e.message}")
+                    _forwardResult.value = "Forward blocked (${e.message}). Try Share Link or Save to Gallery."
+                }
+        }
     }
 }

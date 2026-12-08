@@ -1,0 +1,251 @@
+package com.trixsearch.hasikit.ui.screens.home
+
+import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.os.Environment
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.trixsearch.hasikit.domain.model.DownloadState
+import com.trixsearch.hasikit.domain.model.Video
+import com.trixsearch.hasikit.util.Formatters
+import java.io.File
+
+/**
+ * Long-press video menu (PDF request: "make it better") — a smooth draggable
+ * bottom sheet instead of the old dialog. Carries the video metadata header
+ * (duration + size — the PDF noted duration was missing) and every action:
+ * play, info, TMDB info, favorite, watch later, download, share, forward via
+ * Telegram, copy link, save to gallery.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VideoActionsSheet(
+    video: Video,
+    isFavorite: Boolean,
+    isWatchLater: Boolean,
+    downloadState: DownloadState?,
+    onDismiss: () -> Unit,
+    onPlay: () -> Unit,
+    onInfo: () -> Unit,
+    onTmdbInfo: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleWatchLater: () -> Unit,
+    onDownload: () -> Unit,
+    onPauseDownload: () -> Unit,
+    onResumeDownload: () -> Unit,
+    onDeleteDownload: () -> Unit,
+    onForward: () -> Unit,
+    onSaveToGallery: () -> Unit
+) {
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            // Title + metadata (duration + file size — PDF requested both in the menu)
+            Text(
+                video.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (video.duration > 0L) Text(
+                    Formatters.formatTime(video.duration),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (video.size > 0L) Text(
+                    Formatters.formatBytes(video.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (video.sourceLabel.isNotBlank()) Text(
+                    video.sourceLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            SheetAction(Icons.Default.PlayCircle, "Play") { onDismiss(); onPlay() }
+            SheetAction(Icons.Default.Info, "View Info") { onDismiss(); onInfo() }
+            SheetAction(Icons.Default.AutoAwesome, "Generate TMDB Info") { onDismiss(); onTmdbInfo() }
+            SheetAction(
+                if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                if (isFavorite) "Remove from Favorites" else "Add to Favorites"
+            ) { onDismiss(); onToggleFavorite() }
+            SheetAction(
+                Icons.Default.WatchLater,
+                if (isWatchLater) "Remove from Watch Later" else "Add to Watch Later"
+            ) { onDismiss(); onToggleWatchLater() }
+
+            // Download state actions
+            when (downloadState) {
+                DownloadState.DOWNLOADING -> SheetAction(Icons.Default.PauseCircle, "Pause Download") { onDismiss(); onPauseDownload() }
+                DownloadState.PAUSED -> SheetAction(Icons.Default.PlayCircle, "Resume Download") { onDismiss(); onResumeDownload() }
+                DownloadState.COMPLETED -> SheetAction(Icons.Default.Delete, "Delete Download", destructive = true) { onDismiss(); onDeleteDownload() }
+                else -> if (!video.isDownloaded) SheetAction(Icons.Default.Download, "Download") { onDismiss(); onDownload() }
+            }
+
+            // Share / forward / save
+            SheetAction(Icons.Default.Share, "Share Video / Link") { onDismiss(); shareVideo(context, video) }
+            SheetAction(Icons.AutoMirrored.Filled.Send, "Forward via Telegram") { onDismiss(); onForward() }
+            if (video.isDownloaded && !video.localPath.isNullOrBlank()) {
+                SheetAction(Icons.Default.PhotoLibrary, "Save to Gallery") { onDismiss(); onSaveToGallery() }
+            }
+            if (!video.telegramLink.isNullOrBlank()) {
+                SheetAction(Icons.Default.ContentCopy, "Copy Telegram Link") {
+                    onDismiss()
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Telegram Link", video.telegramLink))
+                    Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    destructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    ListItem(
+        headlineContent = {
+            Text(
+                label,
+                fontWeight = FontWeight.Medium,
+                color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+        },
+        leadingContent = {
+            Icon(icon, null, tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    )
+}
+
+/**
+ * Android share sheet — shares the actual downloaded file via FileProvider,
+ * else the Telegram message link, else plain text (PDF: "if someone has
+ * downloaded the video he can send it to another device too").
+ */
+fun shareVideo(context: Context, video: Video) {
+    val intent = if (video.isDownloaded && !video.localPath.isNullOrBlank()) {
+        try {
+            val file = File(video.localPath)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            Intent(Intent.ACTION_SEND).apply {
+                type = "video/*"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, video.title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } catch (e: Exception) {
+            fallbackTextIntent(video)
+        }
+    } else if (!video.telegramLink.isNullOrBlank()) {
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "${video.title}\n${video.telegramLink}")
+        }
+    } else {
+        fallbackTextIntent(video)
+    }
+    context.startActivity(Intent.createChooser(intent, "Share via"))
+}
+
+private fun fallbackTextIntent(video: Video): Intent = Intent(Intent.ACTION_SEND).apply {
+    type = "text/plain"
+    putExtra(Intent.EXTRA_TEXT, "${video.title} — ${video.sourceLabel} — shared from Hasikit")
+}
+
+/**
+ * Copies a downloaded video into the app Movies dir and media-scans it so it
+ * appears in Gallery apps (PDF: fallback when forwarding is not permitted).
+ */
+fun saveVideoToGallery(context: Context, video: Video): Boolean {
+    val localPath = video.localPath ?: return false
+    val src = File(localPath)
+    if (!src.exists()) return false
+    val movies = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: return false
+    val dest = File(movies, src.name)
+    return try {
+        if (!dest.exists()) src.copyTo(dest, overwrite = false)
+        MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), null, null)
+        Toast.makeText(context, "Saved to Gallery: ${dest.name}", Toast.LENGTH_SHORT).show()
+        true
+    } catch (e: Exception) {
+        Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        false
+    }
+}
+
+/**
+ * Forward picker (PDF: forward a video to any Telegram chat with permission) —
+ * lists the user's chats from TDLib; picking one forwards the original message.
+ */
+@Composable
+fun ForwardPickerDialog(
+    targets: List<com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository.ForwardTarget>?,
+    onDismiss: () -> Unit,
+    onPick: (com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository.ForwardTarget) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.Send, null) },
+        title = { Text("Forward to chat", fontWeight = FontWeight.Bold) },
+        text = {
+            when {
+                targets == null -> Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                }
+                targets.isEmpty() -> Text("No chats found on this Telegram account.")
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(targets, key = { it.chatId }) { target ->
+                        ListItem(
+                            headlineContent = { Text(target.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                Text(if (target.isChannel) "Channel" else "Chat", style = MaterialTheme.typography.labelSmall)
+                            },
+                            leadingContent = { Icon(Icons.Default.ChatBubble, null) },
+                            modifier = Modifier.clickable { onDismiss(); onPick(target) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

@@ -22,8 +22,8 @@ android {
         applicationId = "com.trixsearch.hasikit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -32,11 +32,25 @@ android {
         buildConfigField("String", "TELEGRAM_SOURCE_CHANNEL", "\"${localProps.getProperty("TELEGRAM_SOURCE_CHANNEL", "")}\"")
         // Feature flag: controls whether users can add their own Telegram sources
         buildConfigField("boolean", "ALLOW_USER_SOURCES", localProps.getProperty("ALLOW_USER_SOURCES", "true"))
+        // Main channel gate (PDF request): comma-separated list — first entry is the invite
+        // link shown in the "Join our channel" popup, remaining entries are @usernames
+        // resolvable via SearchPublicChat for the membership check.
+        // Values provided by the project owner; override via local.properties / CI secret.
+        buildConfigField(
+            "String",
+            "TELEGRAM_MAIN_CHANNEL_URL",
+            "\"${localProps.getProperty("TELEGRAM_MAIN_CHANNEL_URL", "https://t.me/+WH4Ju9TD-dA2MDll,https://t.me/testhasikit")}\""
+        )
+        // In-app update feed (Metrolist-style versioning) — public GitHub Releases API
+        buildConfigField("String", "UPDATE_FEED_URL", "\"https://api.github.com/repos/trixsearch/hasikit/releases/latest\"")
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Production build (PDF request): R8 shrinking + resource shrinking ON —
+            // shrinks DEX/resources; the native TDLib .so files are handled by splits below.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -46,6 +60,23 @@ android {
             // machines); otherwise fall back to the debug key so the APK is still
             // installable (sideload/dev use).
             signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+        }
+        debug {
+            // Debug mode OFF for production behaviour: keep the debug build type for
+            // development only; nothing in the app reads this flag at runtime.
+            isMinifyEnabled = false
+        }
+    }
+
+    // App size (PDF request): the four bundled TDLib ABIs make the universal APK ~110 MB.
+    // Release builds are split per-ABI (arm64-v8a / armeabi-v7a) plus one universal APK;
+    // the release workflow publishes all three so any device has an installable file.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
     signingConfigs {

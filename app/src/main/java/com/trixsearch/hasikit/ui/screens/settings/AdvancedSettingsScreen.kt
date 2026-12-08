@@ -39,12 +39,7 @@ fun AdvancedSettingsScreen(
     val playerControlLayout = com.trixsearch.hasikit.player.ControlLayout.parse(playerControlLayoutRaw)
     val editorScope = rememberCoroutineScope()
 
-    // FIX #7 — Separate dialogs for each clear action
-    var showClearCacheDialog by remember { mutableStateOf(false) }
-    var showClearAllDialog by remember { mutableStateOf(false) }
-    var showClearThumbnailDialog by remember { mutableStateOf(false) }
-    var showClearPlayerDialog by remember { mutableStateOf(false) }
-    var showForceDeleteDialog by remember { mutableStateOf(false) }
+    // PDF merge: all clear/confirm dialogs now live ONLY on the Storage Management screen.
     // Added custom aspect ratio dialog state
     var showAddRatioDialog by remember { mutableStateOf(false) }
     var newRatioInput by remember { mutableStateOf("") }
@@ -68,81 +63,26 @@ fun AdvancedSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Cache management group
+            // PDF fix (duplicated settings): Advanced Settings > Cache AND its
+            // Storage Management sub-screen had the same clear-actions. They are
+            // merged into ONE place — the Storage Management screen (stats,
+            // checkboxes, Apply, and the hidden Force Telegram Reset danger zone).
             item {
-                SettingsGroup("Cache", Icons.Default.Storage) {
-                    // Storage Management — dedicated sub-screen with checkboxes and Apply button
+                SettingsGroup("Storage & Cache", Icons.Default.Storage) {
                     ListItem(
                         headlineContent = { Text("Storage Management", fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text("Clear cache, downloads, thumbnails, player cache", style = MaterialTheme.typography.bodySmall) },
+                        supportingContent = {
+                            Text(
+                                if (cacheSize > 0L) "Cache ${formatAdvBytes(cacheSize)} — clear cache, downloads, thumbnails, player cache"
+                                else "Clear cache, downloads, thumbnails, player cache",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
                         leadingContent = { Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.primary) },
                         trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                         modifier = Modifier.clickable {
                             navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.StorageManagement.route)
                         }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    // Clear app cache — button enabled whenever cache exists; size shown in subtitle
-                    ListItem(
-                        headlineContent = { Text("Clear Cache", fontWeight = FontWeight.Medium) },
-                        supportingContent = {
-                            Text(
-                                // FIX: always show calculated size; "No cache" only when truly 0 after refresh
-                                if (cacheSize > 0L) "Free up ${formatAdvBytes(cacheSize)}" else "No cache to clear",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        leadingContent = {
-                            Icon(
-                                Icons.Default.DeleteSweep,
-                                null,
-                                tint = if (cacheSize > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        // FIX: always clickable so user can trigger a fresh size recalculation
-                        modifier = Modifier.clickable { showClearCacheDialog = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    // FIX #7 — Clear thumbnail cache only
-                    ListItem(
-                        headlineContent = { Text("Clear Thumbnail Cache", fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text("Remove cached video thumbnails", style = MaterialTheme.typography.bodySmall) },
-                        leadingContent = { Icon(Icons.Default.HideImage, null, tint = MaterialTheme.colorScheme.error) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable { showClearThumbnailDialog = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    // FIX #7 — Clear ExoPlayer buffer cache only
-                    ListItem(
-                        headlineContent = { Text("Clear Player Cache", fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text("Remove ExoPlayer buffer cache", style = MaterialTheme.typography.bodySmall) },
-                        leadingContent = { Icon(Icons.Default.VideocamOff, null, tint = MaterialTheme.colorScheme.error) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable { showClearPlayerDialog = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    // Clear all storage including downloads
-                    ListItem(
-                        headlineContent = { Text("Clear All Storage", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
-                        supportingContent = { Text("Delete all downloads, cache and metadata", style = MaterialTheme.typography.bodySmall) },
-                        leadingContent = { Icon(Icons.Default.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable { showClearAllDialog = true }
-                    )
-                }
-            }
-
-            // Telegram reset group
-            item {
-                SettingsGroup("Telegram", Icons.Default.Send) {
-                    // Force Telegram reset — clears TDLib database and session
-                    ListItem(
-                        headlineContent = { Text("Force Telegram Reset", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
-                        supportingContent = { Text("Delete TDLib database and restart auth flow", style = MaterialTheme.typography.bodySmall) },
-                        leadingContent = { Icon(Icons.Default.RestartAlt, null, tint = MaterialTheme.colorScheme.error) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable { showForceDeleteDialog = true }
                     )
                 }
             }
@@ -219,104 +159,6 @@ fun AdvancedSettingsScreen(
 
             item { Spacer(Modifier.height(8.dp)) }
         }
-    }
-
-    // FIX #7 — Clear thumbnail cache confirmation dialog
-    if (showClearThumbnailDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearThumbnailDialog = false },
-            icon = { Icon(Icons.Default.HideImage, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Clear Thumbnail Cache") },
-            text = { Text("Delete all cached video thumbnails? They will be re-downloaded when needed.") },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.clearThumbnailCache(); showClearThumbnailDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Clear") }
-            },
-            dismissButton = { TextButton(onClick = { showClearThumbnailDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // FIX #7 — Clear player cache confirmation dialog
-    if (showClearPlayerDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearPlayerDialog = false },
-            icon = { Icon(Icons.Default.VideocamOff, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Clear Player Cache") },
-            text = { Text("Delete ExoPlayer buffer cache? This frees space used by video buffering.") },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.clearPlayerCache(); showClearPlayerDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Clear") }
-            },
-            dismissButton = { TextButton(onClick = { showClearPlayerDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // Clear cache confirmation dialog — always shown when user taps; size displayed from refreshed value
-    if (showClearCacheDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearCacheDialog = false },
-            icon = { Icon(Icons.Default.DeleteSweep, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Clear Cache") },
-            text = {
-                Text(
-                    if (cacheSize > 0L)
-                        "Delete ${formatAdvBytes(cacheSize)} of cached data? Downloaded videos are not affected."
-                    else
-                        "Cache appears empty. Clear anyway to remove any residual temp files?"
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.clearCache(); showClearCacheDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Clear") }
-            },
-            dismissButton = { TextButton(onClick = { showClearCacheDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // Clear all storage confirmation dialog — explicitly states session is preserved
-    if (showClearAllDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearAllDialog = false },
-            icon = { Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("WARNING", color = MaterialTheme.colorScheme.error) },
-            text = { Text("This will permanently delete all downloaded videos, cached media, and download metadata.\n\nYour Telegram login and settings will NOT be affected.\n\nThis action cannot be undone.") },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.clearAllStorage(); showClearAllDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete Everything") }
-            },
-            dismissButton = { TextButton(onClick = { showClearAllDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // Force Telegram reset confirmation dialog
-    if (showForceDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showForceDeleteDialog = false },
-            icon = { Icon(Icons.Default.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Force Clear Session", color = MaterialTheme.colorScheme.error) },
-            text = { Text("This will delete the TDLib database, all cached Telegram files, and your saved session.\n\nUse this if you are stuck in a login loop.\n\nYou will need to log in again.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.forceDeleteSession()
-                        showForceDeleteDialog = false
-                        navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.Auth.route) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Force Clear") }
-            },
-            dismissButton = { TextButton(onClick = { showForceDeleteDialog = false }) { Text("Cancel") } }
-        )
     }
 
     // Added custom aspect ratio input dialog

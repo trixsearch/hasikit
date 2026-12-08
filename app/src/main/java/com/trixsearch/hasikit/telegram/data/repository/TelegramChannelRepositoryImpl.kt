@@ -6,8 +6,11 @@ import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
 import com.trixsearch.hasikit.telegram.service.TdlibPriorities
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 import org.drinkless.tdlib.TdApi
 import java.util.concurrent.ConcurrentHashMap
@@ -516,6 +519,202 @@ class TelegramChannelRepositoryImpl @Inject constructor(
             }
             cont.invokeOnCancellation {}
         }
+    }
+
+    // ── PDF-requested features ─────────────────────────────────────────────────
+
+    override suspend fun getChatTitle(chatId: Long): Result<String> {
+        Log.d(TAG, "getChatTitle chatId=$chatId")
+        return suspendCancellableCoroutine { cont ->
+            clientService.send(TdApi.GetChat(chatId)) { result ->
+                when (result) {
+                    is TdApi.Chat -> cont.resume(Result.success(result.title))
+                    is TdApi.Error -> cont.resume(Result.failure(Exception("${result.code}: ${result.message}")))
+                    else -> cont.resume(Result.failure(Exception("getChatTitle unexpected: $result")))
+                }
+            }
+            cont.invokeOnCancellation {}
+        }
+    }
+
+    override suspend fun getMyUserId(): Result<Long> {
+        Log.d(TAG, "getMyUserId")
+        return suspendCancellableCoroutine { cont ->
+            clientService.send(TdApi.GetMe()) { result ->
+                when (result) {
+                    is TdApi.User -> cont.resume(Result.success(result.id))
+                    is TdApi.Error -> cont.resume(Result.failure(Exception("${result.code}: ${result.message}")))
+                    else -> cont.resume(Result.failure(Exception("getMyUserId unexpected: $result")))
+                }
+            }
+            cont.invokeOnCancellation {}
+        }
+    }
+
+    override suspend fun isChatMember(chatId: Long, userId: Long): Boolean {
+        Log.d(TAG, "isChatMember chatId=$chatId userId=$userId")
+        return suspendCancellableCoroutine { cont ->
+            clientService.send(TdApi.GetChatMember(chatId, TdApi.MessageSenderUser(userId))) { result ->
+                when (result) {
+                    is TdApi.ChatMember -> {
+                        // Member / Admin / Creator count as joined; Left / Restricted do not.
+                        val status = result.status
+                        val joined = when (status) {
+                            is TdApi.ChatMemberStatusMember,
+                            is TdApi.ChatMemberStatusAdministrator,
+                            is TdApi.ChatMemberStatusCreator -> true
+                            else -> false
+                        }
+                        Log.d(TAG, "isChatMember chatId=$chatId joined=$joined status=${status::class.java.simpleName}")
+                        cont.resume(joined)
+                    }
+                    is TdApi.Error -> {
+                        Log.w(TAG, "isChatMember error ${result.code}: ${result.message}")
+                        cont.resume(false)
+                    }
+                    else -> cont.resume(false)
+                }
+            }
+            cont.invokeOnCancellation {}
+        }
+    }
+
+    override suspend fun fetchTmdbInfo(movieTitle: String): Result<String> {
+        val cleanTitle = movieTitle.trim()
+        if (cleanTitle.isEmpty()) return Result.failure(Exception("Empty title"))
+        Log.d(TAG, "fetchTmdbInfo title=$cleanTitle")
+
+        // 1. Resolve the @IMDbxTMDB bot chat
+        val botChatId = resolveChannel("IMDbxTMDB").getOrElse { e ->
+            return Result.failure(Exception("Cannot reach @IMDbxTMDB bot: ${e.message}"))
+        }
+
+        // 2. Subscribe to the bot's replies BEFORE sending so the answer is never missed.
+        val replies = kotlinx.coroutines.channels.Channel<Pair<Long, TdApi.Message>>(capacity = 16)
+        val listener = clientService.newMessages
+            .onEach { (chatId, message) ->
+                if (chatId == botChatId) replies.trySend(chatId to message)
+            }
+            .launchIn(clientScope())
+
+        return try {
+            // 3. Send the movie title as the query (the bot accepts plain-title queries)
+            val sent = suspendCancellableCoroutine<TdApi.Message?> { cont ->
+                clientService.send(
+                    TdApi.SendMessage(
+                        botChatId, null, null, null, null,
+                        TdApi.InputMessageText(
+                            TdApi.FormattedText(cleanTitle, emptyArray()),
+                            TdApi.LinkPreviewOptions(),
+                            false
+                        )
+                    )
+                ) { result ->
+                    when (result) {
+                        is TdApi.Message -> cont.resume(result)
+                        is TdApi.Error -> {
+                            Log.e(TAG, "fetchTmdbInfo send error ${result.code}: ${result.message}")
+                            cont.resume(null)
+                        }
+                        else -> cont.resume(null)
+                    }
+                }
+                cont.invokeOnCancellation {}
+            } ?: return Result.failure(Exception("Failed to send query to the bot"))
+
+            // 4. Await the first reply whose id > our sent message id (bots quote/answer after).
+            val deadline = System.currentTimeMillis() + 45_000L
+            var answer: String? = null
+            while (System.currentTimeMillis() < deadline) {
+                val waited = withTimeoutOrNull(5_000L) { replies.receive() }
+                if (waited == null) continue
+                val (chatId, message) = waited
+                if (message.id > sent.id) {
+                    val text = extractMessageText(message)
+                    if (text.isNotBlank()) {
+                        answer = text
+                        break
+                    }
+                }
+            }
+            answer?.let { Result.success(it) }
+                ?: Result.failure(Exception("No reply from the bot within 45s"))
+        } finally {
+            listener.cancel()
+            replies.close()
+        }
+    }
+
+    override suspend fun getForwardableChats(limit: Int): Result<List<TelegramChannelRepository.ForwardTarget>> {
+        Log.d(TAG, "getForwardableChats limit=$limit")
+        val chatIds = suspendCancellableCoroutine<List<Long>> { cont ->
+            clientService.send(TdApi.GetChats(TdApi.ChatListMain(), limit)) { result ->
+                when (result) {
+                    is TdApi.Chats -> cont.resume(result.chatIds.toList())
+                    else -> cont.resume(emptyList())
+                }
+            }
+            cont.invokeOnCancellation {}
+        }
+        if (chatIds.isEmpty()) return Result.failure(Exception("No chats available"))
+        // Sequential loop — suspend calls cannot run inside mapNotNull's plain lambda.
+        val targets = mutableListOf<TelegramChannelRepository.ForwardTarget>()
+        for (id in chatIds) {
+            val chat = suspendCancellableCoroutine<TdApi.Chat?> { cont ->
+                clientService.send(TdApi.GetChat(id)) { result ->
+                    cont.resume(result as? TdApi.Chat)
+                }
+                cont.invokeOnCancellation {}
+            }
+            if (chat != null) {
+                targets.add(
+                    TelegramChannelRepository.ForwardTarget(
+                        chatId = chat.id,
+                        title = chat.title.ifBlank { "Chat ${chat.id}" },
+                        isChannel = (chat.type as? TdApi.ChatTypeSupergroup)?.isChannel == true
+                    )
+                )
+            }
+        }
+        return Result.success(targets)
+    }
+
+    override suspend fun forwardMessage(fromChatId: Long, messageId: Long, toChatId: Long): Result<Unit> {
+        Log.d(TAG, "forwardMessage from=$fromChatId msg=$messageId to=$toChatId")
+        return suspendCancellableCoroutine { cont ->
+            clientService.send(
+                TdApi.ForwardMessages(
+                    toChatId, null, fromChatId, longArrayOf(messageId), null, false, false
+                )
+            ) { result ->
+                when (result) {
+                    is TdApi.Messages -> cont.resume(Result.success(Unit))
+                    is TdApi.Error -> {
+                        Log.w(TAG, "forwardMessage error ${result.code}: ${result.message}")
+                        cont.resume(Result.failure(Exception("${result.code}: ${result.message}")))
+                    }
+                    else -> cont.resume(Result.failure(Exception("forwardMessage unexpected: $result")))
+                }
+            }
+            cont.invokeOnCancellation {}
+        }
+    }
+
+    // Coroutine scope for the temporary bot-reply listener — cancelled in finally.
+    private fun clientScope() = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob()
+    )
+}
+
+/** Plain text of a TDLib message (MessageText → formatted text content). */
+private fun extractMessageText(message: TdApi.Message): String {
+    val content = message.content
+    return when (content) {
+        is TdApi.MessageText -> {
+            // FormattedText entities carry markup; the plain .text is what we display.
+            content.text.text
+        }
+        else -> ""
     }
 }
 

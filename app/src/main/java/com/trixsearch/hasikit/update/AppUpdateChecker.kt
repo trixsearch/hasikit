@@ -1,0 +1,134 @@
+package com.trixsearch.hasikit.update
+
+import android.content.Context
+import android.util.Log
+import com.trixsearch.hasikit.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val TAG = "AppUpdateChecker"
+
+/**
+ * Available update from the public GitHub Releases feed (Metrolist-style versioning,
+ * PDF request):
+ *  - patch/minor bump within the same major (1.0 → 1.1) → SOFT prompt, dismissible
+ *  - major bump (1.x → 2.x) → FORCED update, dialog cannot be dismissed
+ */
+data class AppUpdate(
+    val versionName: String,
+    val notes: String?,
+    val apkUrl: String?,
+    val isForce: Boolean
+)
+
+/**
+ * Checks the latest GitHub Release of the public repo against BuildConfig.VERSION_NAME.
+ * Uses the Android-provided org.json + HttpURLConnection — no extra dependency.
+ */
+class AppUpdateChecker(private val context: Context) {
+
+    /** Cached "don't ask again for this version" flag (soft updates only). */
+    private val prefs by lazy {
+        context.getSharedPreferences("hasikit_update", Context.MODE_PRIVATE)
+    }
+
+    suspend fun checkForUpdate(): AppUpdate? = withContext(Dispatchers.IO) {
+        try {
+            val conn = URL(BuildConfig.UPDATE_FEED_URL).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.instanceFollowRedirects = true
+            val code = conn.responseCode
+            if (code != 200) {
+                Log.w(TAG, "update feed HTTP $code — treating as no update")
+                return@withContext null
+            }
+            val body = conn.inputStream.use { input ->
+                val buffer = ByteArrayOutputStream()
+                input.copyTo(buffer)
+                buffer.toString("UTF-8")
+            }
+            conn.disconnect()
+
+            val json = JSONObject(body)
+            val tagName = json.optString("tag_name", "")
+            if (tagName.isBlank()) return@withContext null
+            val remoteVersion = normalizeVersion(tagName)
+
+            val currentVersion = normalizeVersion(BuildConfig.VERSION_NAME)
+            val cmp = compareVersions(currentVersion, remoteVersion)
+            if (cmp >= 0) {
+                Log.d(TAG, "up to date: current=${BuildConfig.VERSION_NAME} remote=$remoteVersion")
+                return@withContext null
+            }
+
+            // Force update when the major version differs (1.x → 2.x per the request).
+            val isForce = remoteVersion[0] > currentVersion[0]
+            if (!isForce && isSkipped(remoteVersion.joinToString("."))) {
+                Log.d(TAG, "update $remoteVersion was skipped by the user — staying quiet")
+                return@withContext null
+            }
+
+            // Pick the APK asset — prefer the universal APK, then arm64, then any apk.
+            val apkUrl = json.optJSONArray("assets")?.let { assets ->
+                (0 until assets.length()).mapNotNull { i ->
+                    assets.optJSONObject(i)?.takeIf {
+                        it.optString("name", "").endsWith(".apk", ignoreCase = true)
+                    }
+                }.let { apks ->
+                    apks.firstOrNull { it.optString("name") == "app-universal-release.apk" }
+                        ?: apks.firstOrNull { it.optString("name").contains("arm64") }
+                        ?: apks.firstOrNull()
+                }?.optString("browser_download_url")
+            }
+
+            AppUpdate(
+                versionName = remoteVersion.joinToString("."),
+                notes = json.optString("body", "").ifBlank { null },
+                apkUrl = apkUrl,
+                isForce = isForce
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "update check failed: ${e.message}")
+            null
+        }
+    }
+
+    fun markSkipped(version: String) {
+        prefs.edit().putString(KEY_SKIPPED, version).apply()
+    }
+
+    private fun isSkipped(version: String): Boolean =
+        prefs.getString(KEY_SKIPPED, null) == version
+
+    companion object {
+        private const val KEY_SKIPPED = "skipped_version"
+
+        /** "v1.1.0" / "1.1" / "1.1-beta" → [1, 1, 0]. */
+        fun normalizeVersion(raw: String): IntArray {
+            val digits = raw.trim()
+                .removePrefix("v")
+                .removePrefix("V")
+                .substringBefore('-')
+                .split('.')
+                .mapNotNull { it.toIntOrNull() }
+            return intOf(digits.getOrNull(0), digits.getOrNull(1), digits.getOrNull(2))
+        }
+
+        private fun intOf(a: Int?, b: Int?, c: Int?): IntArray =
+            intArrayOf(a ?: 0, b ?: 0, c ?: 0)
+
+        /** Negative → left is older; zero → equal; positive → left is newer. */
+        fun compareVersions(a: IntArray, b: IntArray): Int {
+            for (i in 0 until 3) {
+                if (a[i] != b[i]) return a[i] - b[i]
+            }
+            return 0
+        }
+    }
+}

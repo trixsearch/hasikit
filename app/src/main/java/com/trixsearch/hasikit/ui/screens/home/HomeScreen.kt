@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -14,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -42,8 +45,11 @@ import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.domain.model.WatchProgress
 import com.trixsearch.hasikit.domain.repository.VideoRepository
+import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
+import com.trixsearch.hasikit.update.UpdateDialog
 import com.trixsearch.hasikit.ui.components.FastScrollerBox
 import com.trixsearch.hasikit.ui.components.FeedSkeletonLoader
+import com.trixsearch.hasikit.ui.components.ShimmerBox
 import com.trixsearch.hasikit.ui.navigation.Screen
 import com.trixsearch.hasikit.ui.theme.HasikitTheme
 
@@ -86,6 +92,26 @@ fun HomeScreen(
     val favoriteIds by viewModel.favoriteIds.collectAsState()
     val watchLaterIds by viewModel.watchLaterIds.collectAsState()
 
+    // ── PDF-requested features ─────────────────────────────────────────────
+    val availableUpdate by viewModel.availableUpdate.collectAsState()
+    val mainChannelGate by viewModel.mainChannelGate.collectAsState()
+    val tmdbState by viewModel.tmdbState.collectAsState()
+    val forwardTargets by viewModel.forwardTargets.collectAsState()
+    val forwardResult by viewModel.forwardResult.collectAsState()
+    var showForwardPickerFor by remember { mutableStateOf<Video?>(null) }
+    var tmdbForVideo by remember { mutableStateOf<Video?>(null) }
+    var updateDismissed by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // Forward result feedback
+    val toastHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    LaunchedEffect(forwardResult) {
+        if (forwardResult != null) {
+            android.widget.Toast.makeText(context, forwardResult, android.widget.Toast.LENGTH_LONG).show()
+            viewModel.clearForwardResult()
+        }
+    }
+
     // Search isolation: suppress infinite-scroll prefetch while a search query is active.
     // loadMore() appends to _sourcePages which would bleed feed content into search results.
     listState.OnNearBottom(threshold = viewModel.prefetchThreshold) {
@@ -126,16 +152,15 @@ fun HomeScreen(
                     )
                     // Status Bar Top Padding — windowInsetsPadding handles the status bar height automatically
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    // Title Top Padding — set to 4.dp top to keep title close to status bar
-                    // Scaffold Top Padding — controlled here; adjust vertical value to change spacing
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    // PDF fix: title sits right below the status bar — no wide gap.
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Hasikit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.5.sp)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -203,11 +228,12 @@ fun HomeScreen(
                             onClick = { viewModel.setSourceFilter(null) },
                             label = { Text("All Sources", style = MaterialTheme.typography.labelMedium) }
                         )
+                        // PDF fix: chips show the resolved Telegram channel title
                         availableSources.forEach { source ->
                             FilterChip(
-                                selected = selectedSourceFilter == source.displayName,
-                                onClick = { viewModel.setSourceFilter(source.displayName) },
-                                label = { Text(source.displayName, style = MaterialTheme.typography.labelMedium) }
+                                selected = selectedSourceFilter == source.chatId,
+                                onClick = { viewModel.setSourceFilter(source.chatId) },
+                                label = { Text(source.title, style = MaterialTheme.typography.labelMedium) }
                             )
                         }
                     }
@@ -215,6 +241,81 @@ fun HomeScreen(
             }
         }
     ) { padding ->
+        // In-app update dialog (soft = dismissible "Later"; major bump = forced)
+        val update = availableUpdate
+        if (update != null && !(updateDismissed && !update.isForce)) {
+            UpdateDialog(update = update, onDismiss = { updateDismissed = true })
+        }
+
+        // Main channel gate (PDF): join popup for logged-in non-members
+        val gate = mainChannelGate
+        if (gate != null) {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissMainChannelGate() },
+                icon = { Icon(Icons.Default.Campaign, null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("Join ${gate.channelTitle}", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text("You are not a member of the Hasikit main channel yet.\n\nJoin to keep receiving new releases inside the app.")
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(gate.inviteLink)))
+                        viewModel.dismissMainChannelGate()
+                    }) { Text("Join Channel") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissMainChannelGate() }) { Text("Not now") }
+                }
+            )
+        }
+
+        // TMDB/IMDb info dialog — Loading / Ready / Failed
+        when (val t = tmdbState) {
+            is HomeViewModel.TmdbState.Loading -> AlertDialog(
+                onDismissRequest = { viewModel.clearTmdbState() },
+                icon = { CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp) },
+                title = { Text("Generating TMDB Info") },
+                text = { Text("Asking the @IMDbxTMDB bot for \"${tmdbForVideo?.title?.take(40) ?: ""}\"…") },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { viewModel.clearTmdbState() }) { Text("Cancel") } }
+            )
+            is HomeViewModel.TmdbState.Ready -> AlertDialog(
+                onDismissRequest = { viewModel.clearTmdbState() },
+                icon = { Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("TMDB Info", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())
+                    ) {
+                        Text(t.text, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { viewModel.clearTmdbState() }) { Text("Close") } }
+            )
+            is HomeViewModel.TmdbState.Failed -> AlertDialog(
+                onDismissRequest = { viewModel.clearTmdbState() },
+                icon = { Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error) },
+                title = { Text("TMDB Info failed") },
+                text = { Text(t.message) },
+                confirmButton = { TextButton(onClick = { viewModel.clearTmdbState() }) { Text("OK") } },
+                dismissButton = {}
+            )
+            else -> Unit
+        }
+
+        // Forward-to-Telegram picker
+        if (showForwardPickerFor != null) {
+            ForwardPickerDialog(
+                targets = forwardTargets,
+                onDismiss = { showForwardPickerFor = null },
+                onPick = { target ->
+                    showForwardPickerFor?.let { viewModel.forwardVideo(it, target) }
+                    showForwardPickerFor = null
+                }
+            )
+        }
+
         PullToRefreshBox(
             isRefreshing = isLoading && videos.isNotEmpty(),
             onRefresh = { viewModel.refresh() },
@@ -331,7 +432,11 @@ fun HomeScreen(
                                 onAddFavorite = { viewModel.addFavorite(video) },
                                 onRemoveFavorite = { viewModel.removeFavorite(video.id) },
                                 onAddWatchLater = { viewModel.addWatchLater(video) },
-                                onRemoveWatchLater = { viewModel.removeWatchLater(video.id) }
+                                onRemoveWatchLater = { viewModel.removeWatchLater(video.id) },
+                                // PDF: TMDB info, forward, save-to-gallery
+                                onTmdbInfo = { tmdbForVideo = video; viewModel.generateTmdbInfo(video) },
+                                onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
+                                onSaveToGallery = { saveVideoToGallery(context, video) }
                             )
                         }
                     }
@@ -399,7 +504,11 @@ fun HomeScreen(
                         onAddFavorite = { viewModel.addFavorite(video) },
                         onRemoveFavorite = { viewModel.removeFavorite(video.id) },
                         onAddWatchLater = { viewModel.addWatchLater(video) },
-                        onRemoveWatchLater = { viewModel.removeWatchLater(video.id) }
+                        onRemoveWatchLater = { viewModel.removeWatchLater(video.id) },
+                        // PDF: TMDB info, forward, save-to-gallery
+                        onTmdbInfo = { tmdbForVideo = video; viewModel.generateTmdbInfo(video) },
+                        onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
+                        onSaveToGallery = { saveVideoToGallery(context, video) }
                     )
                 }
 
@@ -454,6 +563,12 @@ fun RecentCard(video: Video, onClick: () -> Unit) {
             // Pass localPath for video frame fallback when Telegram thumbnail is absent
             VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(90.dp))
             Box(modifier = Modifier.fillMaxWidth().height(90.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
+            // PDF: duration + size badges on every card
+            VideoMetaBadge(
+                duration = video.duration,
+                size = video.size,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+            )
             Text(
                 video.title,
                 color = Color.White,
@@ -466,6 +581,23 @@ fun RecentCard(video: Video, onClick: () -> Unit) {
                     .padding(6.dp)
             )
         }
+    }
+}
+
+/** Small translucent chip with duration + file size (PDF metadata request). */
+@Composable
+fun VideoMetaBadge(duration: Long, size: Long, modifier: Modifier = Modifier) {
+    if (duration <= 0L && size <= 0L) return
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (duration > 0L) Text(formatTime(duration), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        if (size > 0L) Text(formatBytes(size), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -510,6 +642,12 @@ fun DownloadedCard(video: Video, onClick: () -> Unit) {
         Box {
             VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(84.dp))
             Box(modifier = Modifier.fillMaxWidth().height(84.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
+            // PDF: duration + size badges on every card
+            VideoMetaBadge(
+                duration = video.duration,
+                size = video.size,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+            )
             // W12 fix: theme color instead of hardcoded 0xFF1DB954; 11sp min text
             Surface(modifier = Modifier.align(Alignment.TopEnd).padding(5.dp), shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)) {
                 Row(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -552,7 +690,11 @@ fun HorizontalVideoCard(
     onAddWatchLater: (() -> Unit)? = null,
     onRemoveWatchLater: (() -> Unit)? = null,
     isFavorite: Boolean = false,
-    isWatchLater: Boolean = false
+    isWatchLater: Boolean = false,
+    // PDF-requested context-menu actions
+    onTmdbInfo: (() -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
+    onSaveToGallery: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var showDownloadMenu by remember { mutableStateOf(false) }
@@ -560,6 +702,9 @@ fun HorizontalVideoCard(
     var showContextMenu by remember { mutableStateOf(false) }
     // View Info dialog state — replaces the previous toast
     var showInfoDialog by remember { mutableStateOf(false) }
+    // PDF: press-observing interaction source — drives the marquee title
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardPressed by cardInteraction.collectIsPressedAsState()
 
     Card(
         modifier = Modifier
@@ -567,6 +712,8 @@ fun HorizontalVideoCard(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             // Long-press opens context menu; single tap plays/downloads
             .combinedClickable(
+                interactionSource = cardInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
                 // W7 fix: TDLib offset-download streaming plays documents too — the old
                 // "download first" gate is gone.
                 onClick = { onClick() },
@@ -579,27 +726,23 @@ fun HorizontalVideoCard(
             Box(modifier = Modifier.width(136.dp)) {
                 // Pass localPath for video frame fallback when Telegram thumbnail is absent
                 VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxSize())
-                // Streamability overlay — only show play icon for streamable videos
-                if (video.isStreamable) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.PlayCircle, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(28.dp))
-                    }
-                }
+                // PDF fix ("two play buttons — one blue, one white"): the card itself is
+                // the single play affordance now — no second centered play icon on the
+                // thumbnail, and no duplicate download badge.
                 if (video.isDownloaded) {
                     Icon(Icons.Default.DownloadDone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
                 }
             }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                // W11 fix: infinite marquee dropped — ellipsis instead
+                // PDF: title scrolls (marquee) while the card is pressed/held so long
+                // names are readable; ellipsis the rest of the time.
                 Text(
                     video.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = if (cardPressed) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (video.sourceLabel.isNotBlank()) Text(video.sourceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
@@ -633,24 +776,31 @@ fun HorizontalVideoCard(
             // Download action button — shows menu when download is active/paused/completed
             Box(modifier = Modifier.align(Alignment.CenterVertically)) {
                 IconButton(onClick = {
-                    when (downloadState) {
-                        DownloadState.DOWNLOADING, DownloadState.PAUSED, DownloadState.COMPLETED -> showDownloadMenu = true
+                    when {
+                        // PDF fix: DB-confirmed downloads win over stale task state —
+                        // previously a leftover FAILED task showed an error sign on
+                        // already-downloaded videos.
+                        video.isDownloaded -> showDownloadMenu = true
+                        downloadState == DownloadState.DOWNLOADING ||
+                        downloadState == DownloadState.PAUSED ||
+                        downloadState == DownloadState.COMPLETED -> showDownloadMenu = true
+                        downloadState == DownloadState.FAILED -> onDownloadClick() // retry
                         else -> onDownloadClick()
                     }
                 }) {
                     Icon(
-                        when (downloadState) {
-                            DownloadState.COMPLETED -> Icons.Default.DownloadDone
-                            DownloadState.DOWNLOADING -> Icons.Default.Downloading
-                            DownloadState.PAUSED -> Icons.Default.PauseCircle
-                            DownloadState.FAILED -> Icons.Default.ErrorOutline
-                            else -> if (video.isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download
+                        when {
+                            video.isDownloaded || downloadState == DownloadState.COMPLETED -> Icons.Default.DownloadDone
+                            downloadState == DownloadState.DOWNLOADING -> Icons.Default.Downloading
+                            downloadState == DownloadState.PAUSED -> Icons.Default.PauseCircle
+                            downloadState == DownloadState.FAILED -> Icons.Default.ErrorOutline
+                            else -> Icons.Default.Download
                         },
                         "Download",
-                        tint = when (downloadState) {
-                            DownloadState.COMPLETED -> MaterialTheme.colorScheme.primary
-                            DownloadState.FAILED -> MaterialTheme.colorScheme.error
-                            else -> if (video.isDownloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        tint = when {
+                            downloadState == DownloadState.FAILED && !video.isDownloaded -> MaterialTheme.colorScheme.error
+                            video.isDownloaded || downloadState == DownloadState.COMPLETED -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurface
                         }
                     )
                 }
@@ -683,169 +833,30 @@ fun HorizontalVideoCard(
         }
     }
 
-    // Long-press context menu — View Info, Favorites, Watch Later, Download, Share, Share Telegram Link, Cancel
+    // Long-press context menu — PDF upgrade: smooth draggable bottom sheet with
+    // every action (play, info, TMDB, favorite, watch later, download, share,
+    // forward, copy link, save to gallery) and a duration/size header.
     if (showContextMenu) {
-        AlertDialog(
-            onDismissRequest = { showContextMenu = false },
-            title = {
-                Text(
-                    video.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            text = {
-                Column {
-                    // ▶ Play
-                    DropdownMenuItem(
-                        text = { Text("Play") },
-                        leadingIcon = { Icon(Icons.Default.PlayCircle, null, modifier = Modifier.size(20.dp)) },
-                        onClick = {
-                            showContextMenu = false
-                            onClick()
-                        }
-                    )
-                    HorizontalDivider()
-                    // ℹ View Info — opens a proper dialog instead of a toast
-                    DropdownMenuItem(
-                        text = { Text("View Info") },
-                        leadingIcon = { Icon(Icons.Default.Info, null, modifier = Modifier.size(20.dp)) },
-                        onClick = {
-                            showContextMenu = false
-                            showInfoDialog = true
-                        }
-                    )
-                    HorizontalDivider()
-                    // ❤ Favorites toggle
-                    DropdownMenuItem(
-                        text = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
-                        leadingIcon = {
-                            Icon(
-                                if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                null,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (isFavorite) Color.Red else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            showContextMenu = false
-                            if (isFavorite) onRemoveFavorite?.invoke() else onAddFavorite?.invoke()
-                        }
-                    )
-                    HorizontalDivider()
-                    // ⏰ Watch Later toggle
-                    DropdownMenuItem(
-                        text = { Text(if (isWatchLater) "Remove from Watch Later" else "Add to Watch Later") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.WatchLater,
-                                null,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (isWatchLater) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            showContextMenu = false
-                            if (isWatchLater) onRemoveWatchLater?.invoke() else onAddWatchLater?.invoke()
-                        }
-                    )
-                    HorizontalDivider()
-                    // ⬇ Download actions based on current state
-                    when (downloadState) {
-                        DownloadState.DOWNLOADING -> DropdownMenuItem(
-                            text = { Text("Pause Download") },
-                            leadingIcon = { Icon(Icons.Default.PauseCircle, null, modifier = Modifier.size(20.dp)) },
-                            onClick = { showContextMenu = false; onPauseDownload?.invoke() }
-                        )
-                        DownloadState.PAUSED -> DropdownMenuItem(
-                            text = { Text("Resume Download") },
-                            leadingIcon = { Icon(Icons.Default.PlayCircle, null, modifier = Modifier.size(20.dp)) },
-                            onClick = { showContextMenu = false; onResumeDownload?.invoke() }
-                        )
-                        DownloadState.COMPLETED -> DropdownMenuItem(
-                            text = { Text("Delete Download", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp)) },
-                            onClick = { showContextMenu = false; onDeleteDownload?.invoke() }
-                        )
-                        else -> if (!video.isDownloaded) DropdownMenuItem(
-                            text = { Text("Download") },
-                            leadingIcon = { Icon(Icons.Default.Download, null, modifier = Modifier.size(20.dp)) },
-                            onClick = { showContextMenu = false; onDownloadClick() }
-                        )
-                    }
-                    HorizontalDivider()
-                    // 📤 Share — share actual file if downloaded, else Telegram link, else title text
-                    DropdownMenuItem(
-                        text = { Text("Share") },
-                        leadingIcon = { Icon(Icons.Default.Share, null, modifier = Modifier.size(20.dp)) },
-                        onClick = {
-                            showContextMenu = false
-                            android.util.Log.d("HomeScreen", "[SHARE] videoId=${video.id} isDownloaded=${video.isDownloaded} localPath=${video.localPath} telegramLink=${video.telegramLink}")
-                            val shareIntent = if (video.isDownloaded && !video.localPath.isNullOrBlank()) {
-                                // Share actual video file via FileProvider
-                                try {
-                                    val file = java.io.File(video.localPath)
-                                    val uri = androidx.core.content.FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.fileprovider",
-                                        file
-                                    )
-                                    android.util.Log.d("HomeScreen", "[SHARE] sharing file uri=$uri")
-                                    android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                        type = "video/*"
-                                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                        putExtra(android.content.Intent.EXTRA_SUBJECT, video.title)
-                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                } catch (e: Exception) {
-                                    android.util.Log.e("HomeScreen", "[SHARE] FileProvider failed, falling back to link", e)
-                                    // Fallback to link share if FileProvider fails
-                                    android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(android.content.Intent.EXTRA_TEXT, video.telegramLink ?: video.title)
-                                    }
-                                }
-                            } else if (!video.telegramLink.isNullOrBlank()) {
-                                // Share Telegram link
-                                android.util.Log.d("HomeScreen", "[SHARE] sharing telegram link=${video.telegramLink}")
-                                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(android.content.Intent.EXTRA_TEXT, "${video.title}\n${video.telegramLink}")
-                                }
-                            } else {
-                                // Fallback: share title + channel
-                                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(android.content.Intent.EXTRA_TEXT, "${video.title} — ${video.sourceLabel} — shared from Hasikit")
-                                }
-                            }
-                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share via"))
-                        }
-                    )
-                    // 🔗 Copy Telegram Link
-                    if (!video.telegramLink.isNullOrBlank()) {
-                        DropdownMenuItem(
-                            text = { Text("Copy Telegram Link") },
-                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(20.dp)) },
-                            onClick = {
-                                showContextMenu = false
-                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Telegram Link", video.telegramLink))
-                                android.util.Log.d("HomeScreen", "[SHARE] copied telegram link=${video.telegramLink}")
-                                android.widget.Toast.makeText(context, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showContextMenu = false }) { Text("Cancel") }
-            }
+        VideoActionsSheet(
+            video = video,
+            isFavorite = isFavorite,
+            isWatchLater = isWatchLater,
+            downloadState = downloadState,
+            onDismiss = { showContextMenu = false },
+            onPlay = onClick,
+            onInfo = { showInfoDialog = true },
+            onTmdbInfo = { onTmdbInfo?.invoke() },
+            onToggleFavorite = { if (isFavorite) onRemoveFavorite?.invoke() else onAddFavorite?.invoke() },
+            onToggleWatchLater = { if (isWatchLater) onRemoveWatchLater?.invoke() else onAddWatchLater?.invoke() },
+            onDownload = onDownloadClick,
+            onPauseDownload = { onPauseDownload?.invoke() },
+            onResumeDownload = { onResumeDownload?.invoke() },
+            onDeleteDownload = { onDeleteDownload?.invoke() },
+            onForward = { onForward?.invoke() },
+            onSaveToGallery = { onSaveToGallery?.invoke() }
         )
     }
+
     // View Info dialog — shows full video metadata, stays open until user dismisses
     if (showInfoDialog) {
         AlertDialog(
@@ -939,17 +950,24 @@ fun VideoThumbnail(url: String?, localVideoPath: String? = null, modifier: Modif
         modifier = modifier.clip(RoundedCornerShape(0.dp)),
         contentScale = ContentScale.Crop,
         loading = {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            // PDF: skeleton loader + spinner while the thumbnail downloads
+            Box(modifier = Modifier.fillMaxSize()) {
+                ShimmerBox(modifier = Modifier.fillMaxSize())
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                }
             }
         },
         error = {
-            // Hasikit Fallback Thumbnail — show Hasikit logo instead of blank black card
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                    Spacer(Modifier.height(4.dp))
-                    Text("Hasikit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            // Hasikit Fallback Thumbnail — shimmer + brand mark instead of a blank card
+            Box(modifier = Modifier.fillMaxSize()) {
+                ShimmerBox(modifier = Modifier.fillMaxSize())
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Text("Hasikit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

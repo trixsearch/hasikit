@@ -4,6 +4,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 sealed class Screen(val route: String) {
+    // Dedicated splash destination — session restore happens behind it (PDF login-flash fix)
+    object Splash : Screen("splash")
     object Home : Screen("home")
     object Search : Screen("search")
     object Library : Screen("library")

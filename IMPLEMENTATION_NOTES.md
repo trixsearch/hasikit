@@ -188,3 +188,69 @@ the JDK now comes from `JAVA_HOME` (JDK 17+; Kotlin toolchain pins 21).
 - Earlier full local verification on the implementation branch: `./gradlew assembleDebug`
   BUILD SUCCESSFUL, `testDebugUnitTest` 48/48 (SearchEngine, WindowMath, Formatters,
   ControlLayout); Room-generated code inspected to confirm the FTS trigger DDL parity (§3.1).
+
+---
+
+# Phase 3 — "Screenshots with problem statement" PDF implementation
+
+Branch `feature/pdf-improvements`. Every point from the user's PDF is mapped below.
+
+## 8. PDF requirement → implementation map
+
+| PDF request | What was done | Key files |
+|---|---|---|
+| Title too far below the status bar (wide gap) | Top bar tightened: `vertical = 2.dp` padding, section spacing 6 dp. | `HomeScreen.kt` |
+| Filter shows "test hasikit channel" instead of the real channel name | `getChatTitle(chatId)` (TDLib `GetChat`) resolved once per source; filter chips + card labels now use the **real Telegram chat title** (fallback: configured name). Filter key changed from display name to **chatId** (stable, no drift). | `TelegramChannelRepositoryImpl.kt`, `HomeViewModel.kt` (`SourcePage.chatTitle`, `SourceFilter`) |
+| Show file size on each file | Size shown in the long-press menu header, "View Info" dialog, hero card, and a new translucent `VideoMetaBadge` (duration + size) on Recent/Downloaded cards; the main list already showed it. | `HomeScreen.kt` |
+| Error sign on already-downloaded videos | Right-side action icon precedence fixed: a DB-confirmed download (`video.isDownloaded`) always shows `DownloadDone`, even if a stale `FAILED` task lingers; FAILED (not downloaded) taps retry the download. | `HomeScreen.kt` |
+| Thumbnails not downloaded → show loader + skeleton | Thumbnail `loading` state is now a shimmer skeleton + spinner (`ShimmerBox`, PixelPlayerOSS-style); error state = shimmer + brand mark. | `ShimmerComponents.kt`, `HomeScreen.kt` |
+| PixelPlayerOSS-style loaders/smoothness | Shimmer skeletons (feed + thumbnails), spring-animated bottom-nav icons, fade NavHost transitions, draggable `ModalBottomSheet` context menu, press-driven marquee titles. | `HomeScreen.kt`, `MainActivity.kt`, `NavGraph.kt`, `VideoCardMenu.kt` |
+| "Two play buttons (one blue, one white) → make it one" | The centered white `PlayCircle` overlay was removed from list-card thumbnails — the card itself (tap) is the single play affordance; the right-side button is the download-state button. | `HomeScreen.kt` |
+| Video title should move (hover/press) | Title marquee (`basicMarquee`) runs only while the card is pressed (via `MutableInteractionSource`), ellipsis otherwise — smooth without the old whole-list marquee churn. | `HomeScreen.kt` |
+| Duration in the "under menu" + main screen | Menu header shows duration/size/channel; all card types gained the `VideoMetaBadge` duration chip. | `VideoCardMenu.kt`, `HomeScreen.kt` |
+| Click animation on Home/Library/Settings | Bottom-nav items scale with a spring bounce on selection; NavHost fade transitions. | `MainActivity.kt`, `NavGraph.kt` |
+| Login screen flash on startup | New dedicated **Splash destination** (`Screen.Splash` + `SplashGate`): branded logo + spinner while `AuthState.Loading`; routes straight to Home when restored. The login form can never flash. | `NavGraph.kt`, `Screen.kt` |
+| Duplicated Cache settings (Advanced > Cache vs Storage Management) | Merged into **one place**: Advanced Settings now has a single "Storage Management" entry; all clear-actions + the Force Telegram Reset danger zone live only on the Storage Management screen. Five duplicated dialogs deleted. | `AdvancedSettingsScreen.kt`, `StorageManagementScreen.kt` |
+| App size 110 MB → smaller | Release is now **R8-minified + resource-shrunk** with **ABI splits**: arm64-v8a ≈ 26.9 MB, armeabi-v7a ≈ 20.1 MB, universal ≈ 96.5 MB (was ~110 MB single APK). All three are published per release. | `app/build.gradle.kts`, `proguard-rules.pro`, `release.yml` |
+| Versioning system (1.0 → 1.1 soft prompt, 1.x → 2.x forced) | `AppUpdateChecker` reads the public GitHub Releases latest release (`api.github.com/repos/trixsearch/hasikit/releases/latest`), compares with `BuildConfig.VERSION_NAME`, and shows `UpdateDialog`: soft (dismissible "Later", remembers skip) for same-major updates, **forced** (non-dismissable) when the major version bumps. Download via the system `DownloadManager` + install intent (`REQUEST_INSTALL_PACKAGES`). Also a manual "Check for Updates" row in Settings → About. | `update/AppUpdateChecker.kt`, `update/UpdateDialog.kt`, `SettingsScreen.kt`, manifest |
+| Main channel gate (join popup) | `TELEGRAM_MAIN_CHANNEL_URL` (comma list: invite link + `@testhasikit`) baked in via `local.properties`/secret with the owner-provided default. On login: `GetMe` → `SearchPublicChat` → `GetChatMember` — non-members get the "Join Channel" popup that opens the invite link. | `HomeViewModel.kt`, `build.gradle.kts`, `build.yml` |
+| IMDb/TMDB bot info on explicit action only | Long-press → **Generate TMDB Info** sends the title to `@IMDbxTMDB` and awaits the reply **event-driven** (`UpdateNewMessage` now routed in `TelegramClientService` into a `SharedFlow`), then shows it in a dialog. No automatic generation. | `TelegramClientService.kt`, `TelegramChannelRepositoryImpl.fetchTmdbInfo()`, `HomeViewModel.TmdbState` |
+| Share downloaded video / forward to any Telegram chat / save to gallery | Context menu: **Share** (file via FileProvider / link), **Forward via Telegram** (chat picker from `GetChats`; `ForwardMessages` — restricted channels fall back with a toast), **Save to Gallery** (copy to Movies dir + MediaScanner). | `VideoCardMenu.kt`, `HomeViewModel.forwardVideo()` |
+
+## 9. Production / release configuration
+
+- `versionName "1.1"`, `versionCode 2`.
+- Release: `isMinifyEnabled = true`, `isShrinkResources = true`, proguard keeps for
+  TDLib (JNI), Hilt, Room, WorkManager, `BuildConfig`.
+- New workflow **`.github/workflows/release.yml`**: tag push `v*` → unit tests →
+  `assembleRelease` → rename (`hasikit-<version>-<abi>.apk`) → **GitHub Release**
+  created via `gh` with all three APKs attached. This release is the in-app
+  updater's feed (soft/force rules above).
+- `build.yml` now also writes `TELEGRAM_MAIN_CHANNEL_URL` into `local.properties`
+  (secret, owner-provided default fallback) so the gate works in CI builds.
+
+## 10. Environment / secrets inventory
+
+CI (`build.yml` + `release.yml`) consumes, from the repository environment
+`LOCAL_PROPERTIES`:
+
+| Secret | Purpose | Fallback when unset |
+|---|---|---|
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | TDLib login (BuildConfig) | build fails fast (intentional) |
+| `TELEGRAM_SOURCE_CHANNEL` | extra content channels (comma list) | blank — seed channels only |
+| `TELEGRAM_MAIN_CHANNEL_URL` | main-channel gate (invite link + username) | owner-provided default `https://t.me/+WH4Ju9TD-dA2MDll,https://t.me/testhasikit` |
+| `KEYSTORE_BASE64`/`KEYSTORE_PASSWORD`/`KEY_ALIAS`/`KEY_PASSWORD` | production signing | debug-key signing (sideload-only) |
+
+Note on the sandbox `.env`: it contains only `DATABASE_URL`, which the Android
+app does not use — Hasikit has no backend; all runtime configuration comes from
+`local.properties`/CI secrets as documented above.
+
+## 11. Local verification (this phase)
+
+- `testDebugUnitTest` 48/48 green.
+- `assembleDebug` BUILD SUCCESSFUL (3 split APKs).
+- `assembleRelease` BUILD SUCCESSFUL — R8 + resource shrinking + ABI splits
+  (arm64-v8a 26.9 MB / armeabi-v7a 20.1 MB / universal 96.5 MB).
+- `lintVitalRelease` BUILD SUCCESSFUL.
+- Sandbox RAM note: local release builds need `-Dorg.gradle.jvmargs=-Xmx1600m`
+  to avoid the 4 GB OOM kill; CI runners are unaffected.

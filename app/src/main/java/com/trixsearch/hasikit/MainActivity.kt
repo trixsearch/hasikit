@@ -20,8 +20,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
@@ -53,6 +57,7 @@ val THEME_KEY = stringPreferencesKey("app_theme")
 // which resolves to a resource ID that may not exist in the back stack after navigation
 private val HIDE_BOTTOM_NAV_ROUTES = setOf(
     Screen.Auth.route,
+    Screen.Splash.route,
     Screen.Player.route
 )
 
@@ -122,11 +127,27 @@ class MainActivity : ComponentActivity() {
                                     Triple(Screen.Settings, "Settings", Icons.Default.Settings)
                                 )
                                 items.forEach { (screen, label, icon) ->
+                                    val selected = navBackStackEntry?.destination?.hierarchy
+                                        ?.any { it.route == screen.route } == true
+                                    // PDF: tap feedback — icon pops with a spring on selection
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.15f else 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        ),
+                                        label = "navIconScale"
+                                    )
                                     NavigationBarItem(
-                                        icon = { Icon(icon, contentDescription = label) },
+                                        icon = {
+                                            Icon(
+                                                icon,
+                                                contentDescription = label,
+                                                modifier = Modifier.scale(iconScale)
+                                            )
+                                        },
                                         label = { Text(label) },
-                                        selected = navBackStackEntry?.destination?.hierarchy
-                                            ?.any { it.route == screen.route } == true,
+                                        selected = selected,
                                         onClick = {
                                             navController.navigate(screen.route) {
                                                 // Use Home route string directly — findStartDestination().id

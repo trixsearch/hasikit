@@ -79,6 +79,13 @@ class TelegramClientService @Inject constructor(
     private val _fileChanges = MutableSharedFlow<Int>(extraBufferCapacity = 256)
     val fileChanges: SharedFlow<Int> = _fileChanges.asSharedFlow()
 
+    // ── New-message event pipeline (PDF request: IMDb/TMDB bot replies) ────────
+    // TDLib pushes incoming messages as UpdateNewMessage; previously dropped in
+    // `else -> Unit`. ChatId + the raw message are emitted so repositories can
+    // await a bot reply (e.g. @IMDbxTMDB movie info) without polling.
+    private val _newMessages = MutableSharedFlow<Pair<Long, TdApi.Message>>(extraBufferCapacity = 64)
+    val newMessages: SharedFlow<Pair<Long, TdApi.Message>> = _newMessages.asSharedFlow()
+
     /** Latest known state of a TDLib file, or null if never seen. */
     fun getFileState(fileId: Int): TdApi.File? = fileStates[fileId]
 
@@ -175,6 +182,12 @@ class TelegramClientService @Inject constructor(
                 fileStates[f.id] = f
                 _fileUpdates.tryEmit(f)
                 _fileChanges.tryEmit(f.id)
+            }
+            is TdApi.UpdateNewMessage -> {
+                // PDF request: route incoming messages so the IMDb/TMDB bot reply
+                // can be awaited event-driven (chatId → message).
+                val chatId = update.message.chatId
+                if (chatId != 0L) _newMessages.tryEmit(chatId to update.message)
             }
             else -> Unit
         }

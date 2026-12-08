@@ -58,4 +58,39 @@ interface TelegramChannelRepository {
      * Returns null if no thumbnail or download fails.
      */
     suspend fun downloadThumbnail(thumbnailFileId: Long): String?
+
+    // ── PDF-requested features ─────────────────────────────────────────────────
+
+    /**
+     * Real Telegram chat title for [chatId] (GetChat). Used so the Home filter
+     * chips show the channel's actual name instead of the configured seed name.
+     */
+    suspend fun getChatTitle(chatId: Long): Result<String>
+
+    /** The logged-in user's TDLib user id (GetMe) — used by the main-channel gate. */
+    suspend fun getMyUserId(): Result<Long>
+
+    /**
+     * Membership check for the main channel gate (GetChatMember). Returns true
+     * when the user is a member/admin/creator of [chatId].
+     */
+    suspend fun isChatMember(chatId: Long, userId: Long): Boolean
+
+    /**
+     * Movie info from the @IMDbxTMDB bot (PDF request): send the title to the bot,
+     * await its first text reply (event-driven via UpdateNewMessage), return the text.
+     */
+    suspend fun fetchTmdbInfo(movieTitle: String): Result<String>
+
+    /** A chat the user can forward messages into (id + display title). */
+    data class ForwardTarget(val chatId: Long, val title: String, val isChannel: Boolean)
+
+    /** Loads the user's chat list (GetChats + GetChat titles) for the forward picker. */
+    suspend fun getForwardableChats(limit: Int = 60): Result<List<ForwardTarget>>
+
+    /**
+     * Forward a video message to another Telegram chat. Fails when the source
+     * channel forbids forwarding — callers fall back to share-link / save-to-gallery.
+     */
+    suspend fun forwardMessage(fromChatId: Long, messageId: Long, toChatId: Long): Result<Unit>
 }

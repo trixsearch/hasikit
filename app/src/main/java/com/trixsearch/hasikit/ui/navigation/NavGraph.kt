@@ -1,5 +1,13 @@
 package com.trixsearch.hasikit.ui.navigation
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -11,6 +19,9 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.telegram.domain.model.AuthState
 import com.trixsearch.hasikit.ui.screens.auth.AuthScreen
@@ -37,11 +48,30 @@ fun NavGraph(
     // Single HomeViewModel instance scoped to the NavGraph so HomeScreen and SearchScreen share it
     val homeViewModel: HomeViewModel = hiltViewModel()
 
-    // Always start on Auth; navigate to Home once session restore confirms authenticated.
+    // PDF fix (login flash): start on a dedicated splash destination. While the
+    // session restore is in progress (AuthState.Loading) the user sees branded
+    // splash — never the phone form — then lands directly on Home.
     NavHost(
         navController = navController,
-        startDestination = Screen.Auth.route
+        startDestination = Screen.Splash.route,
+        enterTransition = { fadeIn(tween(220)) },
+        exitTransition = { fadeOut(tween(180)) }
     ) {
+        composable(Screen.Splash.route) {
+            SplashGate(
+                authState = authState,
+                onAuthenticated = {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(Screen.Splash.route) { inclusive = true }
+                    }
+                },
+                onNeedsAuth = {
+                    navController.navigate(Screen.Auth.route) {
+                        popUpTo(Screen.Splash.route) { inclusive = true }
+                    }
+                }
+            )
+        }
         composable(Screen.Auth.route) {
             // Login flash fix: only navigate to Home when Authenticated.
             // AuthScreen shows a spinner for AuthState.Loading so the login form
@@ -153,6 +183,51 @@ fun NavGraph(
                     onBack = { navController.popBackStack() }
                 )
             }
+        }
+    }
+}
+
+
+// Splash gate — shows the Hasikit brand + spinner while the Telegram session is
+// being restored. Never renders the login form during Loading, so the "login
+// screen for a second" flash is gone (PDF request).
+@Composable
+private fun SplashGate(
+    authState: AuthState,
+    onAuthenticated: () -> Unit,
+    onNeedsAuth: () -> Unit
+) {
+    LaunchedEffect(authState) {
+        when (authState) {
+            is AuthState.Authenticated -> onAuthenticated()
+            is AuthState.Unauthenticated,
+            is AuthState.CodeSent,
+            is AuthState.Error -> onNeedsAuth()
+            is AuthState.Loading -> Unit // stay on splash
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Filled.PlayCircle,
+                contentDescription = "Hasikit",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(72.dp)
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Hasikit",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(18.dp))
+            CircularProgressIndicator(strokeWidth = 2.dp)
         }
     }
 }
