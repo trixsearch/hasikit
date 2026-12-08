@@ -190,7 +190,7 @@ fun AdvancedSettingsScreen(
                     }
                 }
                 val globalEnabled = globalSearch ?: false
-                SettingsGroup("Search", Icons.Default.TravelExplore) {
+                SettingsGroup("Search", Icons.Default.Public) {
                     ListItem(
                         headlineContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -212,7 +212,7 @@ fun AdvancedSettingsScreen(
                         supportingContent = {
                             Text(t("global_search_hint"), style = MaterialTheme.typography.bodySmall)
                         },
-                        leadingContent = { Icon(Icons.Default.TravelExplore, null, tint = MaterialTheme.colorScheme.primary) },
+                        leadingContent = { Icon(Icons.Default.Public, null, tint = MaterialTheme.colorScheme.primary) },
                         trailingContent = {
                             Switch(
                                 checked = globalEnabled,
