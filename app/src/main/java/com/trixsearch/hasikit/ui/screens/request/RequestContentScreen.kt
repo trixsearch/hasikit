@@ -32,6 +32,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.util.t
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -152,9 +153,9 @@ private fun YearPickerDialog(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Select Year", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(t("year"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                Text("Optional", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("optional"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 // Wheel picker — snap-scroll list showing 5 items, centre item is selected
                 Box(modifier = Modifier.height(200.dp).fillMaxWidth()) {
@@ -193,10 +194,10 @@ private fun YearPickerDialog(
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Clear year — makes year optional
-                    TextButton(onClick = { onYearSelected(null); onDismiss() }) { Text("Clear") }
+                    TextButton(onClick = { onYearSelected(null); onDismiss() }) { Text(t("recent_searches_clear")) }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
-                    Button(onClick = { onYearSelected(centredYear); onDismiss() }) { Text("OK") }
+                    TextButton(onClick = onDismiss) { Text(t("cancel")) }
+                    Button(onClick = { onYearSelected(centredYear); onDismiss() }) { Text(t("ok")) }
                 }
             }
         }
@@ -247,7 +248,7 @@ fun RequestContentScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Request Content", fontWeight = FontWeight.Bold) },
+                title = { Text(t("request_title"), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -306,7 +307,7 @@ fun RequestContentScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Default.MovieFilter, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
                                 Spacer(Modifier.height(8.dp))
-                                Text("Send a request below", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+                                Text(t("send_request_hint"), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -366,7 +367,7 @@ fun RequestContentScreen(
                 OutlinedTextField(
                     value = contentName,
                     onValueChange = { contentName = it },
-                    label = { Text("Content Name *") },
+                    label = { Text(t("content_name")) },
                     placeholder = { Text("e.g. Inception, Attack on Titan") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -383,8 +384,8 @@ fun RequestContentScreen(
                         OutlinedTextField(
                             value = selectedType ?: "",
                             onValueChange = {},
-                            label = { Text("Type(optional)") },
-                            placeholder = { Text("Select type…") },
+                            label = { Text(t("type_optional")) },
+                            placeholder = { Text(t("select_type")) },
                             modifier = Modifier.fillMaxWidth(),
                             readOnly = true,
                             singleLine = true,
@@ -412,7 +413,7 @@ fun RequestContentScreen(
                         ) {
                             // None option to clear selection
                             DropdownMenuItem(
-                                text = { Text("None", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                text = { Text(t("optional"), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = { selectedType = null; typeDropdownExpanded = false }
                             )
                             HorizontalDivider()
@@ -439,8 +440,8 @@ fun RequestContentScreen(
                         OutlinedTextField(
                             value = selectedYear?.toString() ?: "",
                             onValueChange = {},
-                            label = { Text("Year") },
-                            placeholder = { Text("Optional") },
+                            label = { Text(t("year")) },
+                            placeholder = { Text(t("optional")) },
                             modifier = Modifier.fillMaxWidth(),
                             readOnly = true,
                             singleLine = true,
@@ -469,11 +470,11 @@ fun RequestContentScreen(
                     if (sendState is RequestContentViewModel.SendState.Sending) {
                         CurvyLoader(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Sending…")
+                        Text(t("sending"))
                     } else {
                         Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Send Request")
+                        Text(t("send_request"))
                     }
                 }
             }

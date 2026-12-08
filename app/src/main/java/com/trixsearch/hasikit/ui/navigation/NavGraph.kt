@@ -33,6 +33,7 @@ import com.trixsearch.hasikit.ui.screens.library.LibraryScreen
 import com.trixsearch.hasikit.ui.screens.player.PlayerScreen
 import com.trixsearch.hasikit.ui.screens.search.SearchScreen
 import com.trixsearch.hasikit.ui.screens.request.RequestContentScreen
+import com.trixsearch.hasikit.ui.screens.chat.MaintainerChatScreen
 import com.trixsearch.hasikit.ui.screens.settings.AdvancedSettingsScreen
 import com.trixsearch.hasikit.ui.screens.settings.LanguageScreen
 import com.trixsearch.hasikit.ui.screens.settings.SettingsScreen
@@ -116,6 +117,10 @@ fun NavGraph(
         }
         composable(Screen.RequestContent.route) {
             RequestContentScreen(navController)
+        }
+        // v1.1.3: full in-app chat screen with @hasikit_m_bot (was a t.me link)
+        composable(Screen.MaintainerChat.route) {
+            MaintainerChatScreen(navController)
         }
         composable(Screen.Language.route) {
             LanguageScreen(navController)

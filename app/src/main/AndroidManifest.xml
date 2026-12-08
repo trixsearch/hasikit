@@ -103,6 +103,20 @@
             </intent-filter>
         </activity>
 
+        <!-- v1.1.3 in-app updater: receives PackageInstaller session statuses
+             (real install failure reasons) and MY_PACKAGE_REPLACED (install
+             finished → delete the leftover APK from the Downloads folder). -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.trixsearch.hasikit.UPDATE_INSTALL_RESULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

@@ -12,6 +12,8 @@ sealed class Screen(val route: String) {
     object Settings : Screen("settings")
     object Auth : Screen("auth")
     object RequestContent : Screen("request_content")
+    // v1.1.3: in-app chat with the maintainer bot (replaces the external t.me link)
+    object MaintainerChat : Screen("maintainer_chat")
     object Language : Screen("language")
     // Advanced Settings sub-screen for dangerous/advanced options
     object AdvancedSettings : Screen("advanced_settings")

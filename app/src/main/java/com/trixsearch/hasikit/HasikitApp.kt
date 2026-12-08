@@ -30,6 +30,11 @@ class HasikitApp : Application(), Configuration.Provider {
         Log.d(TAG, "Android SDK=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MODEL}")
         logBuildConfig()
         logStorageInfo()
+        // v1.1.3 updater cleanup: delete update APKs left in the public Downloads
+        // folder from PREVIOUS versions (if the running build is already newer, the
+        // APK was installed — "if installed will be deleted from download place").
+        runCatching { com.trixsearch.hasikit.update.UpdateApkManager.cleanupStaleApks(this) }
+            .onFailure { Log.w(TAG, "update APK cleanup failed: ${it.message}") }
         telegramClientService.initClient()
     }
 

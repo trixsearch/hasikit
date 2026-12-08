@@ -157,9 +157,9 @@ fun HomeScreen(
 
     Scaffold(
         topBar = {
-            // v1.1.2 Pixel header: translucent gradient scrim over the feed (PixelPlayerOSS
-            // vibe) with even 16 dp horizontal + 8 dp vertical padding — the title and
-            // navigation padding are now visually balanced end-to-end.
+            // v1.1.3 glass header (MovieDex reference): HasikitTopBar gives Home the
+            // SAME top spacing as Library and Settings (status bar + 8dp top, 12dp
+            // bottom) — titles now sit equally close to the top on all three screens.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -172,13 +172,13 @@ fun HomeScreen(
                             )
                         )
                     )
-                    // Status Bar Top Padding — windowInsetsPadding handles the status bar height automatically
+                    // v1.1.3: identical inset + paddings on all three main screens
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(top = 8.dp, start = 16.dp, end = 16.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text("Hasikit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.5.sp)
                 }
                 Spacer(Modifier.height(10.dp))

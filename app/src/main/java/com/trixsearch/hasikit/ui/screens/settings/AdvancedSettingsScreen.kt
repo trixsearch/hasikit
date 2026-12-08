@@ -19,6 +19,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.download.DownloadGate
+import com.trixsearch.hasikit.util.t
 
 // P2 ControlLayout persistence key — shared with PlayerScreen
 val playerControlLayoutKey = androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
@@ -171,6 +172,60 @@ fun AdvancedSettingsScreen(
                         steps = com.trixsearch.hasikit.search.SearchHistoryManager.MAX_STORED -
                             com.trixsearch.hasikit.search.SearchHistoryManager.MIN_LIMIT - 1,
                         modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
+            // v1.1.3: GLOBAL SEARCH (Beta) — searches the same video name / string
+            // across ALL of Telegram (TDLib SearchMessages over every chat the
+            // account can see), not only the selected channels. Videos found this way
+            // download into the Library like any other result.
+            item {
+                var globalSearch by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    context.settingsDataStore.data.collect { prefs ->
+                        if (globalSearch == null) {
+                            globalSearch = prefs[com.trixsearch.hasikit.util.GlobalSearchPrefs.KEY] ?: false
+                        }
+                    }
+                }
+                val globalEnabled = globalSearch ?: false
+                SettingsGroup("Search", Icons.Default.TravelExplore) {
+                    ListItem(
+                        headlineContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(t("global_search_beta"), fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(8.dp))
+                                androidx.compose.material3.Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        "BETA",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        },
+                        supportingContent = {
+                            Text(t("global_search_hint"), style = MaterialTheme.typography.bodySmall)
+                        },
+                        leadingContent = { Icon(Icons.Default.TravelExplore, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = {
+                            Switch(
+                                checked = globalEnabled,
+                                onCheckedChange = { on ->
+                                    globalSearch = on
+                                    editorScope.launch {
+                                        context.settingsDataStore.edit {
+                                            it[com.trixsearch.hasikit.util.GlobalSearchPrefs.KEY] = on
+                                        }
+                                    }
+                                }
+                            )
+                        }
                     )
                 }
             }

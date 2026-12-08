@@ -17,8 +17,19 @@ data class Country(
     val dial: String,      // dial prefix without "+", e.g. "91"
     val name: String       // English display name
 ) {
-    /** Flag emoji derived from the ISO code (regional indicator symbols). */
-    val flag: String get() = iso.map { Character.toChars(0x1F1E6 + (it - 'A')) }.joinToString("")
+    /**
+     * Flag emoji derived from the ISO code (regional indicator symbols).
+     * v1.1.3 fix: the previous `iso.map { Character.toChars(...) }.joinToString("")`
+     * produced a List<CharArray> whose join printed "[C@hash[C@hash" garbage
+     * next to country names. buildString appends the actual chars instead.
+     * (The UI no longer shows flags — kept for correctness.)
+     */
+    val flag: String
+        get() = buildString {
+            iso.forEach { ch ->
+                Character.toChars(0x1F1E6 + (ch - 'A')).forEach { c -> append(c) }
+            }
+        }
 }
 
 object Countries {

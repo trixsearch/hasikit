@@ -156,7 +156,9 @@ private fun PhoneScreen(
             lineHeight = 20.sp
         )
         Spacer(Modifier.height(32.dp))
-        // Country selector chip (flag + +code) — opens the searchable picker
+        // v1.1.3: country selector shows ONLY the country name + dial code —
+        // flag emoji rendering was corrupted on many devices (char[] toString like
+        // "[C@2531183" appeared next to the names); the flag is dropped entirely.
         OutlinedButton(
             onClick = { showCountryPicker = true },
             enabled = !isLoading,
@@ -164,7 +166,7 @@ private fun PhoneScreen(
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryBlue)
         ) {
-            Text("${country.flag}  ${country.name}  (+${country.dial})", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${country.name} (+${country.dial})", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.weight(1f))
             Icon(Icons.Default.ExpandMore, null, modifier = Modifier.size(18.dp))
         }
@@ -341,7 +343,9 @@ private fun CountryPickerDialog(
                     items(list, key = { it.iso }) { c ->
                         ListItem(
                             headlineContent = {
-                                Text("${c.flag}  ${c.name}", style = MaterialTheme.typography.bodyMedium,
+                                // v1.1.3: name + code only — the flag emoji was the
+                                // corrupted "[C@..." garbage shown in the picker
+                                Text(c.name, style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (c.iso == current.iso) FontWeight.Bold else FontWeight.Normal)
                             },
                             supportingContent = { Text("+${c.dial}", style = MaterialTheme.typography.labelSmall) },

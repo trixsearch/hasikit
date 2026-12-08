@@ -38,11 +38,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.ui.components.CurvyLoader
+import com.trixsearch.hasikit.ui.theme.AccentTint
+import com.trixsearch.hasikit.ui.theme.AccentPalette
 import com.trixsearch.hasikit.BuildConfig
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.download.HasikitDownloadManager
 import com.trixsearch.hasikit.themeDataStore
 import com.trixsearch.hasikit.ui.theme.AppTheme
+import com.trixsearch.hasikit.ACCENT_KEY
 import com.trixsearch.hasikit.THEME_KEY
 import com.trixsearch.hasikit.telegram.config.TelegramSource
 import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
@@ -103,6 +106,20 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             context.themeDataStore.edit { it[THEME_KEY] = theme.name }
             Log.d(TAG, "theme=$theme")
+        }
+    }
+
+    // v1.1.3: accent tint — Settings → Appearance → Accent Color (MovieDex
+    // setAccentColor pattern). MainActivity reads the same key and rebuilds the
+    // whole Material color scheme from the selected tint.
+    val accentTint: StateFlow<AccentTint> = context.themeDataStore.data
+        .map { prefs -> AccentTint.fromKey(prefs[ACCENT_KEY]) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccentTint.PURPLE)
+
+    fun setAccentTint(tint: AccentTint) {
+        viewModelScope.launch {
+            context.themeDataStore.edit { it[ACCENT_KEY] = tint.key }
+            Log.d(TAG, "accent=$tint")
         }
     }
 
@@ -620,7 +637,7 @@ private fun allSections(): List<SettingsSection> = listOf(
     SettingsSection("language", t("settings_language"), Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
     // Advanced settings section — dangerous options moved here from main settings
     SettingsSection("advanced", t("settings_advanced"), Icons.Default.Tune, listOf("advanced", "cache", "clear", "delete", "telegram", "reset", "aspect", "ratio", "custom")),
-    SettingsSection("request", "Request Content", Icons.Default.MovieFilter, listOf("request", "movie", "anime", "series", "content", "bot")),
+    SettingsSection("request", t("settings_request"), Icons.Default.MovieFilter, listOf("request", "movie", "anime", "series", "content", "bot")),
     SettingsSection("about", t("settings_about"), Icons.Default.Info, listOf("about", "version", "developer", "github", "website", "trixsearch")),
     // Sign Out moved to bottom — users rarely need it
     SettingsSection("signout", t("settings_sign_out"), Icons.AutoMirrored.Filled.ExitToApp, listOf("logout", "sign out", "exit", "session"))
@@ -674,18 +691,21 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars)
                     // Title Top Padding — reduce to tighten header spacing
-                    .padding(horizontal = 16.dp, vertical = 0.dp)
+                    .padding(top = 8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    Icon(Icons.Default.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(t("nav_settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search settings…", style = MaterialTheme.typography.bodyMedium) },
+                    placeholder = { Text(t("settings_search_hint"), style = MaterialTheme.typography.bodyMedium) },
                     leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(20.dp)) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -694,7 +714,7 @@ fun SettingsScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -713,7 +733,7 @@ fun SettingsScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.SearchOff, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
-                    Text("No settings found for \"$searchQuery\"", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("no_settings_found").replace("%1", searchQuery), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
@@ -767,7 +787,7 @@ fun SettingsScreen(
                         // Advanced settings navigates to dedicated sub-screen
                         "advanced" -> AdvancedSection(onClick = { navController.navigate(Screen.AdvancedSettings.route) })
                         "request" -> RequestSection(onClick = { navController.navigate(Screen.RequestContent.route) })
-                        "about" -> AboutSection()
+                        "about" -> AboutSection(onOpenChat = { navController.navigate(Screen.MaintainerChat.route) })
                         // Sign Out section — placed at bottom so users don’t tap it accidentally
                         "signout" -> SignOutSection(onLogout = { showLogoutDialog = true })
                     }
@@ -777,26 +797,68 @@ fun SettingsScreen(
         }
     }
 
-    // Theme dialog
+    // Theme dialog — v1.1.3: mode (dark/light/system) + ACCENT COLOR swatches
+    // (MovieDex ThemeProvider.setAccentColor pattern: the selected tint re-derives
+    // the whole Material color scheme live).
     if (showThemeDialog) {
+        val accentTint by viewModel.accentTint.collectAsState()
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
             icon = { Icon(Icons.Default.Palette, null) },
-            title = { Text("App Theme") },
+            title = { Text(t("app_theme")) },
             text = {
                 Column {
-                    listOf(AppTheme.SYSTEM to "System Default", AppTheme.LIGHT to "Light", AppTheme.DARK to "Dark").forEach { (theme, label) ->
+                    listOf(AppTheme.SYSTEM to t("theme_system"), AppTheme.LIGHT to t("theme_light"), AppTheme.DARK to t("theme_dark")).forEach { (theme, label) ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { viewModel.setTheme(theme); showThemeDialog = false }.padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { viewModel.setTheme(theme) }.padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = appTheme == theme, onClick = { viewModel.setTheme(theme); showThemeDialog = false })
+                            RadioButton(selected = appTheme == theme, onClick = { viewModel.setTheme(theme) })
                             Text(label, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                    Text(
+                        t("accent_color"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        t("accent_color_hint"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    // Accent color swatches — pick any of the 9 tints
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+                    ) {
+                        com.trixsearch.hasikit.ui.theme.AccentTint.entries.take(5).forEach { tint ->
+                            AccentSwatch(
+                                tint = tint,
+                                selected = accentTint == tint,
+                                onClick = { viewModel.setAccentTint(tint) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+                    ) {
+                        com.trixsearch.hasikit.ui.theme.AccentTint.entries.drop(5).forEach { tint ->
+                            AccentSwatch(
+                                tint = tint,
+                                selected = accentTint == tint,
+                                onClick = { viewModel.setAccentTint(tint) }
+                            )
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text(t("ok")) } }
         )
     }
 
@@ -805,8 +867,8 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
             icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Sign Out") },
-            text = { Text("Sign out of your Telegram account? You will need to log in again to access content.") },
+            title = { Text(t("sign_out_title")) },
+            text = { Text(t("sign_out_confirm")) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -817,9 +879,9 @@ fun SettingsScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Sign Out") }
+                ) { Text(t("sign_out_title")) }
             },
-            dismissButton = { TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showLogoutDialog = false }) { Text(t("cancel")) } }
         )
     }
 }
@@ -845,15 +907,15 @@ private fun TelegramSourcesSection(
     // Multi-select state for import dialog — copy-on-write set, avoids SnapshotStateSet classpath issues
     var selectedChats by remember { mutableStateOf(setOf<Long>()) }
 
-    SettingsGroup("My Sources", Icons.Default.Subscriptions) {
+    SettingsGroup(t("my_sources"), Icons.Default.Subscriptions) {
         // Official sources work internally but are NOT displayed here
         // They are always active in the background for content fetching
 
         // User-added sources only
         if (userSources.isEmpty()) {
             ListItem(
-                headlineContent = { Text("No sources added yet", style = MaterialTheme.typography.bodyMedium) },
-                supportingContent = { Text("Add channels or groups to see their content", style = MaterialTheme.typography.bodySmall) },
+                headlineContent = { Text(t("no_sources_yet"), style = MaterialTheme.typography.bodyMedium) },
+                supportingContent = { Text(t("add_channels_hint"), style = MaterialTheme.typography.bodySmall) },
                 leadingContent = { Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             )
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -877,8 +939,8 @@ private fun TelegramSourcesSection(
             // Import from Telegram — fetch joined channels/groups for multi-select
             SettingsClickRow(
                 icon = Icons.Default.ImportExport,
-                title = "Import from Telegram",
-                subtitle = "Add from your joined channels and groups",
+                title = t("import_from_telegram"),
+                subtitle = t("import_hint"),
                 onClick = {
                     selectedChats = emptySet()
                     onFetchChats()
@@ -889,8 +951,8 @@ private fun TelegramSourcesSection(
             // Manual add by identifier
             SettingsClickRow(
                 icon = Icons.Default.Add,
-                title = "Add Manually",
-                subtitle = "Enter a channel username, ID, or invite link",
+                title = t("add_manually"),
+                subtitle = t("add_manually_hint"),
                 onClick = { showAddDialog = true }
             )
         }
@@ -904,7 +966,7 @@ private fun TelegramSourcesSection(
         AlertDialog(
             onDismissRequest = { showImportDialog = false; chatSearchQuery = "" },
             icon = { Icon(Icons.Default.ImportExport, null) },
-            title = { Text("Import from Telegram") },
+            title = { Text(t("import_from_telegram")) },
             text = {
                 Column {
                     if (isLoadingChats) {
@@ -912,17 +974,17 @@ private fun TelegramSourcesSection(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 CurvyLoader(modifier = Modifier.size(32.dp))
                                 Spacer(Modifier.height(8.dp))
-                                Text("Loading your chats…", style = MaterialTheme.typography.bodySmall)
+                                Text(t("loading_chats"), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     } else if (joinedChats.isEmpty()) {
-                        Text("No channels or groups found.", style = MaterialTheme.typography.bodySmall)
+                        Text(t("no_chats_found"), style = MaterialTheme.typography.bodySmall)
                     } else {
                         // FIX #1 — Search bar filters channels/groups/supergroups by name instantly
                         OutlinedTextField(
                             value = chatSearchQuery,
                             onValueChange = { chatSearchQuery = it },
-                            placeholder = { Text("Search channels & groups…", style = MaterialTheme.typography.bodySmall) },
+                            placeholder = { Text(t("search_chats_hint"), style = MaterialTheme.typography.bodySmall) },
                             leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
                             trailingIcon = {
                                 if (chatSearchQuery.isNotEmpty()) {
@@ -942,10 +1004,10 @@ private fun TelegramSourcesSection(
                             else joinedChats.filter { it.title.contains(chatSearchQuery.trim(), ignoreCase = true) }
                         }
                         if (filteredChats.isEmpty()) {
-                            Text("No results for \"$chatSearchQuery\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(t("no_results_query").replace("%1", chatSearchQuery), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             Text(
-                                "Select channels/groups to add as sources:",
+                                t("select_chats_to_add"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -995,7 +1057,7 @@ private fun TelegramSourcesSection(
                 ) {
                     // Use local val to avoid size() parse ambiguity in string template
                     val selSize = selectedChats.size
-                    val addLabel = if (selectedChats.isEmpty()) "Add" else "Add ($selSize)"
+                    val addLabel = if (selectedChats.isEmpty()) t("add") else t("add_count").replace("%1", selSize.toString())
                     Text(addLabel)
                 }
             },
@@ -1008,13 +1070,13 @@ private fun TelegramSourcesSection(
         AlertDialog(
             onDismissRequest = { showAddDialog = false; newIdentifier = ""; newDisplayName = "" },
             icon = { Icon(Icons.Default.Add, null) },
-            title = { Text("Add Source Manually") },
+            title = { Text(t("add_manually")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = newIdentifier,
                         onValueChange = { newIdentifier = it },
-                        label = { Text("Channel / Group") },
+                        label = { Text(t("channel_group_label")) },
                         placeholder = { Text("@channel, -1001234567890, or t.me/+link") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -1023,8 +1085,8 @@ private fun TelegramSourcesSection(
                     OutlinedTextField(
                         value = newDisplayName,
                         onValueChange = { newDisplayName = it },
-                        label = { Text("Display Name") },
-                        placeholder = { Text("My Channel") },
+                        label = { Text(t("display_name_label")) },
+                        placeholder = { Text(t("my_channel_placeholder")) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp)
@@ -1053,7 +1115,7 @@ private fun TelegramSourcesSection(
 private fun AccountSection(
     user: com.trixsearch.hasikit.telegram.domain.model.TelegramUser?
 ) {
-    SettingsGroup("Account", Icons.Default.AccountCircle) {
+    SettingsGroup(t("settings_account"), Icons.Default.AccountCircle) {
         if (user != null) {
             ListItem(
                 headlineContent = { Text(user.displayName, fontWeight = FontWeight.SemiBold) },
@@ -1094,7 +1156,7 @@ private fun AccountSection(
             )
         } else {
             ListItem(
-                headlineContent = { Text("Not signed in", fontWeight = FontWeight.Medium) },
+                headlineContent = { Text(t("not_signed_in"), fontWeight = FontWeight.Medium) },
                 leadingContent = { Icon(Icons.Default.AccountCircle, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp)) }
             )
         }
@@ -1104,11 +1166,11 @@ private fun AccountSection(
 // Sign Out section — placed at bottom of settings list so users don’t tap it accidentally
 @Composable
 private fun SignOutSection(onLogout: () -> Unit) {
-    SettingsGroup("Sign Out", Icons.AutoMirrored.Filled.ExitToApp) {
+    SettingsGroup(t("sign_out_title"), Icons.AutoMirrored.Filled.ExitToApp) {
         SettingsClickRow(
             icon = Icons.AutoMirrored.Filled.ExitToApp,
-            title = "Sign Out",
-            subtitle = "Sign out of your Telegram account",
+            title = t("sign_out_title"),
+            subtitle = t("sign_out_hint"),
             onClick = onLogout,
             tintColor = MaterialTheme.colorScheme.error
         )
@@ -1117,11 +1179,11 @@ private fun SignOutSection(onLogout: () -> Unit) {
 
 @Composable
 private fun LanguageSection(onClick: () -> Unit) {
-    SettingsGroup("Language", Icons.Default.Language) {
+    SettingsGroup(t("settings_language"), Icons.Default.Language) {
         SettingsClickRow(
             icon = Icons.Default.Translate,
-            title = "App Language",
-            subtitle = "Change display language",
+            title = t("app_language"),
+            subtitle = t("change_display_language"),
             onClick = onClick
         )
     }
@@ -1129,11 +1191,11 @@ private fun LanguageSection(onClick: () -> Unit) {
 
 @Composable
 private fun RequestSection(onClick: () -> Unit) {
-    SettingsGroup("Request Content", Icons.Default.MovieFilter) {
+    SettingsGroup(t("settings_request"), Icons.Default.MovieFilter) {
         SettingsClickRow(
             icon = Icons.Default.Send,
-            title = "Request a Movie / Anime / Series",
-            subtitle = "Send a request to @hasikit_m_bot via Telegram",
+            title = t("request_row"),
+            subtitle = t("request_via_bot"),
             onClick = onClick
         )
     }
@@ -1141,14 +1203,14 @@ private fun RequestSection(onClick: () -> Unit) {
 
 @Composable
 private fun AppearanceSection(appTheme: AppTheme, onThemeClick: () -> Unit) {
-    SettingsGroup("Appearance", Icons.Default.Palette) {
+    SettingsGroup(t("settings_appearance"), Icons.Default.Palette) {
         SettingsClickRow(
             icon = Icons.Default.DarkMode,
-            title = "Theme",
+            title = t("theme"),
             subtitle = when (appTheme) {
-                AppTheme.DARK -> "Dark"
-                AppTheme.LIGHT -> "Light"
-                AppTheme.SYSTEM -> "System Default"
+                AppTheme.DARK -> t("theme_dark")
+                AppTheme.LIGHT -> t("theme_light")
+                AppTheme.SYSTEM -> t("theme_system")
             },
             onClick = onThemeClick
         )
@@ -1174,24 +1236,24 @@ private fun PlayerSection(
     autoplayNext: Boolean,
     onAutoplayNext: (Boolean) -> Unit
 ) {
-    SettingsGroup("Player", Icons.Default.PlayCircle) {
-        SettingsToggleRow(Icons.Default.PlayArrow, "Auto-play", "Automatically play next video", autoPlay, onAutoPlay)
+    SettingsGroup(t("settings_player"), Icons.Default.PlayCircle) {
+        SettingsToggleRow(Icons.Default.PlayArrow, t("auto_play"), t("auto_play_hint"), autoPlay, onAutoPlay)
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // Added resume playback after phone calls setting
-        SettingsToggleRow(Icons.Default.Phone, "Resume Playback After Calls", "Auto-resume when a phone call ends", resumeAfterCall, onResumeAfterCall)
+        SettingsToggleRow(Icons.Default.Phone, t("resume_after_calls"), t("resume_after_calls_hint"), resumeAfterCall, onResumeAfterCall)
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // Added pause on headphone removal setting
-        SettingsToggleRow(Icons.Default.HeadsetOff, "Pause On Headphone Removal", "Pause when headphones are disconnected", pauseOnHeadphoneRemoval, onPauseOnHeadphoneRemoval)
+        SettingsToggleRow(Icons.Default.HeadsetOff, t("pause_on_headphone_removal"), t("pause_on_headphone_removal_hint"), pauseOnHeadphoneRemoval, onPauseOnHeadphoneRemoval)
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // Added background audio (continue when screen locked) setting
-        SettingsToggleRow(Icons.Default.ScreenLockPortrait, "Continue Audio When Screen Locked", "Keep playing audio when screen turns off", backgroundAudio, onBackgroundAudio)
+        SettingsToggleRow(Icons.Default.ScreenLockPortrait, t("background_audio"), t("background_audio_hint"), backgroundAudio, onBackgroundAudio)
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // Autoplay settings — radio group: Auto Play Next Video vs Repeat Same Video
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.SkipNext, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(16.dp))
-                Text("After Video Ends", fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+                Text(t("after_video_ends"), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
             }
             Spacer(Modifier.height(6.dp))
             // Radio option: Auto Play Next Video After Completion
@@ -1202,8 +1264,8 @@ private fun PlayerSection(
                 RadioButton(selected = autoplayNext, onClick = { onAutoplayNext(true) })
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("Auto Play Next Video After Completion", style = MaterialTheme.typography.bodyMedium)
-                    Text("Automatically start the next video", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("autoplay_next"), style = MaterialTheme.typography.bodyMedium)
+                    Text(t("autoplay_next_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             // Radio option: Repeat Same Video
@@ -1214,8 +1276,8 @@ private fun PlayerSection(
                 RadioButton(selected = !autoplayNext, onClick = { onAutoplayNext(false) })
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("Repeat Same Video", style = MaterialTheme.typography.bodyMedium)
-                    Text("Loop the current video on completion", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("repeat_same"), style = MaterialTheme.typography.bodyMedium)
+                    Text(t("repeat_same_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1225,11 +1287,11 @@ private fun PlayerSection(
 // Added Advanced Settings entry point — dangerous options moved here from main settings
 @Composable
 private fun AdvancedSection(onClick: () -> Unit) {
-    SettingsGroup("Advanced Settings", Icons.Default.Tune) {
+    SettingsGroup(t("settings_advanced"), Icons.Default.Tune) {
         SettingsClickRow(
             icon = Icons.Default.Tune,
-            title = "Advanced Settings",
-            subtitle = "Cache, Telegram reset, custom aspect ratios",
+            title = t("settings_advanced"),
+            subtitle = t("storage_hint"),
             onClick = onClick
         )
     }
@@ -1253,18 +1315,18 @@ private fun DownloadsSection(
         uri?.let { onPickFolder(it.toString()) }
     }
     val displayPath = when {
-        downloadPath.isBlank() -> "App-specific storage (default)"
+        downloadPath.isBlank() -> t("download_location_default")
         else -> try { Uri.parse(downloadPath).lastPathSegment ?: downloadPath } catch (e: Exception) { downloadPath }
     }
-    SettingsGroup("Downloads", Icons.Default.Download) {
-        SettingsToggleRow(Icons.Default.Wifi, "Wi-Fi Only", "Only download on Wi-Fi", wifiOnly, onWifiOnly)
+    SettingsGroup(t("settings_downloads"), Icons.Default.Download) {
+        SettingsToggleRow(Icons.Default.Wifi, t("wifi_only"), t("wifi_only_hint"), wifiOnly, onWifiOnly)
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // Download Location is only enabled when Show In Gallery is ON.
         // When gallery is OFF, files go to app-private storage which cannot be user-selected.
         ListItem(
             headlineContent = {
                 Text(
-                    "Download Location",
+                    t("download_location"),
                     fontWeight = FontWeight.Medium,
                     color = if (galleryVisible) MaterialTheme.colorScheme.onSurface
                             else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -1273,7 +1335,7 @@ private fun DownloadsSection(
             supportingContent = {
                 Text(
                     if (galleryVisible) displayPath
-                    else "Enable \"Show in Gallery\" to choose a custom location",
+                    else t("download_location_locked"),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (galleryVisible) MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
@@ -1298,8 +1360,8 @@ private fun DownloadsSection(
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsToggleRow(
             icon = Icons.Default.PhotoLibrary,
-            title = "Show in Gallery",
-            subtitle = "Make downloaded videos visible in Gallery apps",
+            title = t("show_in_gallery"),
+            subtitle = t("show_in_gallery_hint"),
             checked = galleryVisible,
             onCheckedChange = onGalleryVisible
         )
@@ -1307,9 +1369,9 @@ private fun DownloadsSection(
         // Delete files when deleted in app — ON = immediate delete, OFF = move to trash folder
         SettingsToggleRow(
             icon = Icons.Default.DeleteForever,
-            title = "Delete Files When Deleted In App",
-            subtitle = if (deleteFilesOnDelete) "Files are permanently deleted immediately"
-                       else "Files are moved to trash (Download/Hasikit/.trash/)",
+            title = t("delete_files_when_deleted"),
+            subtitle = if (deleteFilesOnDelete) t("delete_files_immediately")
+                       else t("delete_files_trash"),
             checked = deleteFilesOnDelete,
             onCheckedChange = onDeleteFilesOnDelete
         )
@@ -1335,7 +1397,7 @@ private fun StorageSection(
 }
 
 @Composable
-private fun AboutSection() {
+private fun AboutSection(onOpenChat: () -> Unit) {
     val context = LocalContext.current
     // PDF: in-app update check (soft 1.x→1.y, forced on major bump) + dynamic version
     var update by remember { mutableStateOf<com.trixsearch.hasikit.update.AppUpdate?>(null) }
@@ -1354,7 +1416,7 @@ private fun AboutSection() {
     update?.let { u ->
         com.trixsearch.hasikit.update.UpdateDialog(update = u, onDismiss = { update = null })
     }
-    SettingsGroup("About", Icons.Default.Info) {
+    SettingsGroup(t("settings_about"), Icons.Default.Info) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1374,9 +1436,9 @@ private fun AboutSection() {
             Spacer(Modifier.width(14.dp))
             Column {
                 Text("Hasikit", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("version_by").replace("%1", BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    "by @trixsearch",
+                    t("by_developer"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable {
@@ -1390,17 +1452,17 @@ private fun AboutSection() {
         ListItem(
             headlineContent = {
                 Text(
-                    if (checking) "Checking for updates…"
-                    else if (update == null) "Check for Updates"
-                    else "Version ${update!!.versionName} available",
+                    if (checking) t("checking_updates")
+                    else if (update == null) t("check_for_updates")
+                    else t("update_available_short").replace("%1", update!!.versionName),
                     fontWeight = FontWeight.Medium,
                     color = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
             },
             supportingContent = {
                 Text(
-                    if (update != null) "Tap to download the new release"
-                    else "Latest release from GitHub",
+                    if (update != null) t("tap_to_download")
+                    else t("check_updates_hint"),
                     style = MaterialTheme.typography.bodySmall
                 )
             },
@@ -1414,25 +1476,25 @@ private fun AboutSection() {
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsLinkRow(
             icon = Icons.Default.Code,
-            title = "GitHub",
+            title = t("github_row"),
             subtitle = "github.com/trixsearch/hasikit",
             url = "https://github.com/trixsearch/hasikit"
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsLinkRow(
             icon = Icons.Default.Language,
-            title = "Website",
+            title = t("website_row"),
             subtitle = "trixsearch.github.io/",
             url = "https://trixsearch.github.io/"
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // v1.1.2: opens the REAL chat with @hasikit_m_bot (tg:// deep link first,
-        // https://t.me fallback) so users can talk to the maintainer directly.
-        SettingsLinkRow(
+        // v1.1.3: FULL IN-APP CHAT with @hasikit_m_bot — opens the chat screen
+        // (like Request a Movie) instead of leaving the app for a t.me link.
+        SettingsClickRow(
             icon = Icons.Default.ChatBubble,
-            title = "Chat with Maintainer",
-            subtitle = "@hasikit_m_bot — talk to us directly",
-            url = "https://t.me/hasikit_m_bot"
+            title = t("chat_maintainer"),
+            subtitle = t("chat_maintainer_hint"),
+            onClick = onOpenChat
         )
     }
 }
@@ -1502,6 +1564,31 @@ private fun SettingsLinkRow(icon: ImageVector, title: String, subtitle: String, 
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }
     )
+}
+
+@Composable
+private fun AccentSwatch(
+    tint: AccentTint,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val color = AccentPalette.primary(tint)
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clickable(onClick = onClick)
+            .background(color, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
 }
 
 private fun formatBytes(bytes: Long): String = when {

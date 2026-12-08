@@ -1,34 +1,31 @@
 package com.trixsearch.hasikit.update
 
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.database.Cursor
-import android.net.Uri
-import android.os.Environment
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
+import com.trixsearch.hasikit.util.t
 import kotlinx.coroutines.delay
 
 /**
- * In-app update dialog (PDF request, Metrolist-style):
- *  - soft update (1.x → 1.y): "Version X is available — download now / later"
- *  - forced update (major bump 1.x → 2.x): the dialog cannot be dismissed
- *  - downloads the APK with the system DownloadManager and launches the
- *    installer intent (REQUEST_INSTALL_PACKAGES permission is declared).
+ * v1.1.3 in-app update dialog (Metrolist reference):
+ *  - downloads the APK to the PUBLIC Downloads folder via the system
+ *    DownloadManager (visible in the Files/Downloads app — not the hidden
+ *    app-specific dir where the old flow "vanished")
+ *  - if the APK is already in Downloads for this version it will NOT
+ *    re-download — the button becomes "Install"
+ *  - install runs through a PackageInstaller session; failures show the REAL
+ *    reason (including the "install unknown apps" permission case)
+ *  - after a successful install the leftover APK is auto-deleted from the
+ *    Downloads folder (UpdateInstallReceiver on MY_PACKAGE_REPLACED)
+ *  - release notes render as clean text (raw markdown artifacts stripped)
  */
 @Composable
 fun UpdateDialog(
@@ -36,110 +33,94 @@ fun UpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val manager = remember { UpdateApkManager(context) }
     val checker = remember { AppUpdateChecker(context) }
-    var downloadId by remember { mutableStateOf<Long?>(null) }
-    var downloadStatus by remember { mutableStateOf<DownloadStatus>(DownloadStatus.Idle) }
-    var downloadManager by remember { mutableStateOf<DownloadManager?>(null) }
 
-    // Poll the system DownloadManager for progress + completion while a download is active.
+    var downloadId by remember { mutableStateOf<Long?>(null) }
+    var installSession by remember { mutableStateOf<Int?>(null) }
+    var installError by remember { mutableStateOf<String?>(null) }
+    var installing by remember { mutableStateOf(false) }
+    var alreadyDownloaded by remember { mutableStateOf(manager.isAlreadyDownloaded(update.versionName)) }
+    var status by remember { mutableStateOf<DownloadState>(DownloadState.Idle) }
+
+    // Observe PackageInstaller session results (real failure reasons)
+    val brokerResults by UpdateInstallBroker.results.collectAsState()
+    LaunchedEffect(installSession, brokerResults) {
+        val sid = installSession
+        if (sid != null && brokerResults.containsKey(sid)) {
+            val err = brokerResults[sid]
+            installing = false
+            installError = err
+        }
+    }
+
+    // Poll the system DownloadManager for progress + completion
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
-        val manager = downloadManager ?: return@LaunchedEffect
         while (true) {
-            val query = DownloadManager.Query().setFilterById(id)
-            val cursor: Cursor = manager.query(query)
-            if (cursor.moveToFirst()) {
-                val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                when (status) {
-                    DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> {
-                        val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                        val done = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                        if (total > 0) {
-                            downloadStatus = DownloadStatus.Running(done.toFloat() / total)
-                        }
-                    }
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        downloadStatus = DownloadStatus.Finished
-                        break
-                    }
-                    DownloadManager.STATUS_FAILED -> {
-                        downloadStatus = DownloadStatus.Failed
-                        break
-                    }
+            val poll = manager.pollDownload(id)
+            if (poll.done) {
+                if (poll.failed) status = DownloadState.Failed(poll.reason ?: "network error")
+                else {
+                    status = DownloadState.Finished
+                    alreadyDownloaded = manager.isAlreadyDownloaded(update.versionName)
                 }
+                break
             }
-            cursor.close()
-            delay(1000)
+            status = DownloadState.Running(poll.fraction)
+            delay(800)
         }
     }
 
-    fun startDownload() {
-        val url = update.apkUrl
-        if (url.isNullOrBlank()) {
-            // No APK asset attached to the release — open the release page instead.
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/trixsearch/hasikit/releases/latest")))
+    fun doInstall() {
+        val file = manager.apkFile(update.versionName)
+        if (!file.exists()) {
+            alreadyDownloaded = false
+            status = DownloadState.Idle
             return
         }
-        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        downloadManager = manager
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle("Hasikit ${update.versionName} update")
-            .setDescription("Downloading update APK")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, "hasikit-${update.versionName}.apk")
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-        downloadId = manager.enqueue(request)
-        downloadStatus = DownloadStatus.Running(0f)
+        if (!manager.canRequestInstalls()) {
+            installError = "permission"
+            return
+        }
+        installing = true
+        installError = null
+        installSession = manager.installApk(file)
+        if (installSession == -1) installing = false
     }
 
-    // Install intent once the APK has landed.
-    LaunchedEffect(downloadStatus) {
-        if (downloadStatus is DownloadStatus.Finished) {
-            val id = downloadId ?: return@LaunchedEffect
-            val manager = downloadManager ?: return@LaunchedEffect
-            val file = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                ?.let { java.io.File(it, "hasikit-${update.versionName}.apk") }
-            if (file != null && file.exists()) {
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                val install = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                    putExtra(Intent.EXTRA_RETURN_RESULT, true)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(install)
-                // Keep the dialog: user may cancel the installer and retry.
-                if (!update.isForce) onDismiss()
-            } else {
-                // DownloadManager reports success but file is gone — surface an error state.
-                downloadStatus = DownloadStatus.Failed
-            }
+    fun primaryAction() {
+        when {
+            installing -> Unit
+            status is DownloadState.Running -> Unit
+            status is DownloadState.Finished || alreadyDownloaded -> doInstall()
+            status is DownloadState.Failed -> startDownload(update, context, manager) { downloadId = it; status = DownloadState.Running(0f) }
+            else -> startDownload(update, context, manager) { downloadId = it; status = DownloadState.Running(0f) }
         }
     }
 
     AlertDialog(
-        onDismissRequest = { if (!update.isForce) onDismiss() },
+        onDismissRequest = { if (!update.isForce && !installing) onDismiss() },
         icon = { Icon(Icons.Default.Update, null, tint = MaterialTheme.colorScheme.primary) },
         title = {
             Text(
-                if (update.isForce) "Update Required" else "Update Available",
+                if (update.isForce) t("update_required") else t("update_available"),
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Version ${update.versionName} of Hasikit has been released.")
+                Text(t("update_released").replace("%1", update.versionName))
                 if (update.isForce) {
                     Text(
-                        "This update replaces an older app generation (2.x). You need to download and install it to keep using the app.",
+                        t("update_force_reason"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
                 }
                 if (!update.notes.isNullOrBlank()) {
                     Text(
-                        update.notes.take(600),
+                        renderNotes(update.notes ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -147,56 +128,139 @@ fun UpdateDialog(
                             .verticalScroll(rememberScrollState())
                     )
                 }
-                when (val st = downloadStatus) {
-                    is DownloadStatus.Running -> {
+                when (val st = status) {
+                    is DownloadState.Running -> {
                         Spacer(Modifier.height(4.dp))
                         LinearProgressIndicator(
                             progress = { st.fraction.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            "Downloading… ${(st.fraction * 100).toInt()}%",
+                            t("downloading_percent").replace("%1", (st.fraction * 100).toInt().toString()),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    is DownloadStatus.Failed -> {
+                    is DownloadState.Failed -> {
                         Text(
-                            "Download failed — check your connection and try again.",
+                            t("download_failed"),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    else -> Unit
+                    is DownloadState.Finished, DownloadState.Idle -> {
+                        if (alreadyDownloaded) {
+                            Text(
+                                t("already_downloaded_hint"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                // Install feedback
+                if (installing) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        CurvyLoaderSmall()
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            t("installing"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                installError?.let { err ->
+                    if (err == "permission") {
+                        Text(
+                            t("install_permission_needed"),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(onClick = { manager.openInstallPermissionSettings() }) {
+                            Text(t("allow_installs"))
+                        }
+                    } else {
+                        Text(
+                            t("install_failed").replace("%1", err),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            when (downloadStatus) {
-                is DownloadStatus.Running -> {
-                    // Download in flight — nothing to press.
-                    Text("Downloading…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                is DownloadStatus.Finished -> {
-                    Button(onClick = { startDownload() }) { Text("Download again") }
-                }
-                else -> Button(onClick = { startDownload() }) { Text(if (downloadStatus is DownloadStatus.Failed) "Retry" else "Download Now") }
+            when {
+                installing -> Text(t("installing"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                status is DownloadState.Running -> Text(
+                    t("downloading_percent").replace("%1", ((status as DownloadState.Running).fraction * 100).toInt().toString()),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                status is DownloadState.Failed -> Button(onClick = { primaryAction() }) { Text(t("retry")) }
+                status is DownloadState.Finished || alreadyDownloaded -> Button(onClick = { primaryAction() }) { Text(t("install")) }
+                else -> Button(onClick = { primaryAction() }) { Text(t("download_now")) }
             }
         },
         dismissButton = {
-            if (!update.isForce && downloadStatus !is DownloadStatus.Running) {
+            if (!update.isForce && status !is DownloadState.Running && !installing) {
                 TextButton(onClick = {
                     checker.markSkipped(update.versionName)
                     onDismiss()
-                }) { Text("Later") }
+                }) { Text(t("later")) }
             }
         }
     )
 }
 
-private sealed interface DownloadStatus {
-    data object Idle : DownloadStatus
-    data class Running(val fraction: Float) : DownloadStatus
-    data object Finished : DownloadStatus
-    data object Failed : DownloadStatus
+/** Starts the public-Downloads download (shared helper). */
+private fun startDownload(
+    update: AppUpdate,
+    context: android.content.Context,
+    manager: UpdateApkManager,
+    onStarted: (Long) -> Unit
+) {
+    if (update.apkUrl.isNullOrBlank()) {
+        // No APK asset attached to the release — open the release page instead.
+        val open = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://github.com/trixsearch/hasikit/releases/latest")
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(open) }
+        return
+    }
+    onStarted(manager.startDownload(update))
+}
+
+@Composable
+private fun CurvyLoaderSmall() {
+    com.trixsearch.hasikit.ui.components.CurvyLoader(
+        modifier = Modifier.size(18.dp),
+        strokeWidth = 2.dp
+    )
+}
+
+/** Renders release notes with markdown noise stripped (bold markers, asterisk bullets). */
+private fun renderNotes(raw: String): String {
+    val cleaned = raw
+        .replace("**", "")
+        .replace("\r", "")
+        .split("\n")
+        .map { line ->
+            line.trim()
+                .removePrefix("- ")
+                .removePrefix("• ")
+                .trim()
+        }
+        .filter { it.isNotBlank() }
+        .map { "• $it" }
+    return cleaned.take(24).joinToString("\n")
+}
+
+private sealed interface DownloadState {
+    data object Idle : DownloadState
+    data class Running(val fraction: Float) : DownloadState
+    data object Finished : DownloadState
+    data class Failed(val reason: String) : DownloadState
 }
