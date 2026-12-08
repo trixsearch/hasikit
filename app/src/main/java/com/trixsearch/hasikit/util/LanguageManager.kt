@@ -39,14 +39,30 @@ enum class AppLanguage(val code: String, val displayName: String, val nativeName
 class LanguageManager @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    // v1.1.4: HINDI is the app default (request: "By default put the whole App in
+    // Hindi language only") — a stored choice always wins.
     val selectedLanguage: Flow<AppLanguage> = context.appLanguageDataStore.data
-        .map { prefs -> AppLanguage.fromCode(prefs[KEY_LANGUAGE] ?: AppLanguage.SYSTEM.code) }
+        .map { prefs -> AppLanguage.fromCode(prefs[KEY_LANGUAGE] ?: AppLanguage.HINDI.code) }
 
     suspend fun setLanguage(language: AppLanguage) {
         context.appLanguageDataStore.edit { it[KEY_LANGUAGE] = language.code }
-        // Also persist to SharedPreferences for attachBaseContext (pre-Hilt)
-        context.getSharedPreferences("hasikit_lang_prefs", android.content.Context.MODE_PRIVATE)
-            .edit().putString("app_language_code", language.code).apply()
+        // Also persist to SharedPreferences for attachBaseContext (pre-Hilt).
+        // v1.1.4: COMMIT (synchronous) instead of apply() — the language screen
+        // recreates the activity right after this returns, and attachBaseContext
+        // reads this file; the previous async apply() sometimes lost the race and
+        // needed a second tap (request: "sometimes I need to click a language 2
+        // times to change app language").
+        context.getSharedPreferences("hasikit_lang_prefs", Context.MODE_PRIVATE)
+            .edit().putString("app_language_code", language.code).commit()
+    }
+
+    /**
+     * v1.1.4: synchronous-only write for callers that recreate immediately (the
+     * login screen's Hindi/English toggle) — the DataStore write follows async.
+     */
+    fun setLanguageSync(language: AppLanguage) {
+        context.getSharedPreferences("hasikit_lang_prefs", Context.MODE_PRIVATE)
+            .edit().putString("app_language_code", language.code).commit()
     }
 
     /** Apply locale to a Context — call from Activity.attachBaseContext */

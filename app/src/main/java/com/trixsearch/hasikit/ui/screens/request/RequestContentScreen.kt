@@ -122,6 +122,91 @@ class RequestContentViewModel @Inject constructor(
 // Content type options for the proper dropdown selector
 private val CONTENT_TYPES = listOf("Movie", "Anime", "Web Series", "TV Show", "Documentary", "Other")
 
+/**
+ * v1.1.4: Type picker — the SAME wheel-dialog style as the Year picker
+ * (request: "year selection pop up looks good but type option is looking bad make
+ * it same pop up like year option"). Snap-scroll wheel with a centred selection
+ * band, Clear / Cancel / OK buttons.
+ */
+@Composable
+private fun TypePickerDialog(
+    currentType: String?,
+    onTypeSelected: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    // "Optional" (null) sits first — the wheel can land on it to clear the type
+    val options = remember { listOf<String?>(null) + CONTENT_TYPES }
+    val initialIndex = options.indexOfFirst { it == currentType }.coerceAtLeast(1)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val centredType by remember {
+        derivedStateOf {
+            val offset = listState.firstVisibleItemScrollOffset
+            val idx = if (offset > 28) listState.firstVisibleItemIndex + 1 else listState.firstVisibleItemIndex
+            options.getOrNull(idx)
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(t("type_optional"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(t("select_type"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                // Wheel picker — same geometry as the Year picker
+                Box(modifier = Modifier.height(200.dp).fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp))
+                    )
+                    LazyColumn(
+                        state = listState,
+                        flingBehavior = rememberSnapFlingBehavior(listState),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 80.dp)
+                    ) {
+                        items(options.size) { idx ->
+                            val option = options[idx]
+                            val label = option ?: t("optional")
+                            val isSelected = option == centredType
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Clear type — makes the field optional again
+                    TextButton(onClick = { onTypeSelected(null); onDismiss() }) { Text(t("recent_searches_clear")) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text(t("cancel")) }
+                    Button(onClick = { onTypeSelected(centredType); onDismiss() }) { Text(t("ok")) }
+                }
+            }
+        }
+    }
+}
+
 // Wheel year picker dialog — range 1700 to current year, scroll-snap style
 @Composable
 private fun YearPickerDialog(
@@ -216,7 +301,8 @@ fun RequestContentScreen(
     var selectedType by remember { mutableStateOf<String?>(null) }
     // Year stored as Int? — null means not selected (optional field)
     var selectedYear by remember { mutableStateOf<Int?>(null) }
-    var typeDropdownExpanded by remember { mutableStateOf(false) }
+    // v1.1.4: type opens the SAME wheel-dialog style as the year picker (request)
+    var showTypePicker by remember { mutableStateOf(false) }
     // Year picker dialog visibility
     var showYearPicker by remember { mutableStateOf(false) }
 
@@ -245,7 +331,22 @@ fun RequestContentScreen(
         )
     }
 
+    // v1.1.4: type picker dialog — same wheel style as the year picker
+    if (showTypePicker) {
+        TypePickerDialog(
+            currentType = selectedType,
+            onTypeSelected = { selectedType = it },
+            onDismiss = { showTypePicker = false }
+        )
+    }
+
     Scaffold(
+        // v1.1.4 keyboard-gap fix: zeroed contentWindowInsets — the column below
+        // pads ONLY the IME inset; previously the default systemBars inset added
+        // ~48dp of dead space between the form and the keyboard/bottom edge
+        // ("the chat space where I type my chat and the keyboard both are separated
+        // with a big space").
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text(t("request_title"), fontWeight = FontWeight.Bold) },
@@ -379,7 +480,8 @@ fun RequestContentScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Type: proper dropdown selector — entire row is clickable, no text input
+                    // Type: v1.1.4 — opens the same wheel-dialog popup as the Year
+                    // field (previously a plain dropdown that "looked bad")
                     Box(modifier = Modifier.weight(1f)) {
                         OutlinedTextField(
                             value = selectedType ?: "",
@@ -392,47 +494,16 @@ fun RequestContentScreen(
                             shape = RoundedCornerShape(12.dp),
                             leadingIcon = { Icon(Icons.Default.Category, null, modifier = Modifier.size(18.dp)) },
                             trailingIcon = {
-                                Icon(
-                                    if (typeDropdownExpanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
-                                    null,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Icon(Icons.Default.ExpandMore, null, modifier = Modifier.size(20.dp))
                             },
-                            // Make entire field clickable to open dropdown
                             colors = OutlinedTextFieldDefaults.colors()
                         )
-                        // Invisible overlay to capture clicks on the entire field area
+                        // Invisible overlay to open the type picker on tap
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clickable { typeDropdownExpanded = true }
+                                .clickable { showTypePicker = true }
                         )
-                        DropdownMenu(
-                            expanded = typeDropdownExpanded,
-                            onDismissRequest = { typeDropdownExpanded = false }
-                        ) {
-                            // None option to clear selection
-                            DropdownMenuItem(
-                                text = { Text(t("optional"), color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                                onClick = { selectedType = null; typeDropdownExpanded = false }
-                            )
-                            HorizontalDivider()
-                            CONTENT_TYPES.forEach { type ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            type,
-                                            fontWeight = if (selectedType == type) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (selectedType == type) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    leadingIcon = if (selectedType == type) {
-                                        { Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
-                                    } else null,
-                                    onClick = { selectedType = type; typeDropdownExpanded = false }
-                                )
-                            }
-                        }
                     }
 
                     // FIX #5 — Year field: use weight(0.45f) instead of fixed 110.dp so label stays on one line

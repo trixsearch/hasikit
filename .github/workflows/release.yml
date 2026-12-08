@@ -119,29 +119,37 @@ jobs:
             --title "Hasikit $VERSION" \
             --notes "Production release (R8-minified; signed with the stable upload keystore — KEYSTORE_* secrets override).
 
-          **What is new in 1.1.3**
-          - Glass morphism redesign (MovieDex reference): rounded translucent
-            surfaces, glass bottom navigation, unified app bar spacing — titles now
-            sit equally close to the top on Home, Library and Settings
-          - Library tabs (Downloads / Saved / History) now divide the FULL width —
-            no more empty gap after History
-          - Theme tint picker: Settings → Appearance → Accent Color — 9 accent
-            colors (Pixel Purple stays the default)
-          - Library, Home, Search, Player, Auth and Updater strings translated too
-          - ALL app languages fully translated now: Hindi, Marathi, Tamil, Telugu,
-            Kannada, Malayalam, Gujarati, Punjabi, Bengali (+ English)
-          - Chat with Maintainer is a real IN-APP chat screen with @hasikit_m_bot
-            (history + live messages, like the Request screen)
-          - Global Search (Beta) toggle in Advanced Settings: search the same video
-            name across ALL of Telegram, not only your sources; downloads land in
-            the Library normally
-          - Zigzag loaders (Pixel pack style) replace the curvy ones
-          - Fixed the country picker: names + dial codes only (the corrupted
-            \"[C@2531183\" flag garbage is gone)
-          - Fixed the updater: APKs download to the public Downloads folder, are
-            never re-downloaded once saved, install failures show the REAL reason,
-            and the APK is auto-deleted after a successful install (Metrolist-style)
-          - In-app update notes render as clean bullet text
+          **What is new in 1.1.4**
+          - WAVY progress indicators (Material 3 Expressive style, m3.material.io
+            reference): LinearWavyProgressIndicator where there is space (download
+            rows in Home and Library, updater dialog) and CircularWavyProgressIndicator
+            where space is tight (buttons, search spinners) — the whole app now uses
+            the pixel wavy look
+          - NEW default theme: Material 3 Expressive (m3.spec.io / PixelPlayerOSS
+            reference) generated from the SAME Pixel Purple tint — full M3 token set,
+            expressive typography and shapes. Settings → Appearance lets you switch
+            between Expressive and the previous Glass look any time
+          - The \"Join channel\" popup now joins IN-APP through TDLib — no more
+            opening Chrome links (the app is the Telegram client)
+          - Fixed the big gap between the chat input and the keyboard in Chat with
+            Maintainer and Request Content
+          - Request Content: the Type field now opens the SAME wheel pop-up as the
+            Year field
+          - Chat with Maintainer: new ATTACH FILES button — send any file to
+            @hasikit_m_bot as a Telegram document (documents render as file bubbles)
+          - Download notification: Pause / Stop actions, live progress, and a clear
+            \"Downloaded\" state once a file completes — notifications follow the app
+            language (Hindi by default)
+          - Library: List / Gallery view toggle for downloads, and long-press on any
+            download now opens the SAME action sheet as Home (play, info, favorite,
+            watch later, share, forward, delete…)
+          - Removed the light line over the Home search bar
+          - Language: Hindi is the app-wide DEFAULT (notifications included);
+            Hindi / English selector right on the login screen; language switching
+            now works on the first tap (no second click needed); \"fully translated\"
+            badge removed — every language is complete
+          - Player controls: only the controls the player actually renders are
+            listed in Advanced Settings, and ALL of them are enabled by default
 
           Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere." \
             --latest \

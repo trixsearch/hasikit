@@ -569,6 +569,48 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         }
     }
 
+    /**
+     * v1.1.4: IN-APP channel join (request: the join popup's link used to open in
+     * Chrome — the app is a Telegram client, so it joins through TDLib itself).
+     * CheckChatInviteLink first: already-member → its chatId; otherwise
+     * JoinChatByInviteLink. Errors surface the real TDLib code+message.
+     */
+    override suspend fun joinChatByInviteLink(inviteLink: String): Result<Long> {
+        Log.i(TAG, "joinChatByInviteLink link=$inviteLink")
+        return suspendCancellableCoroutine { cont ->
+            clientService.send(TdApi.CheckChatInviteLink(inviteLink)) { result ->
+                when (result) {
+                    is TdApi.ChatInviteLinkInfo -> {
+                        if (result.chatId != 0L) {
+                            Log.i(TAG, "joinChatByInviteLink already member chatId=${result.chatId}")
+                            cont.resume(Result.success(result.chatId))
+                        } else {
+                            clientService.send(TdApi.JoinChatByInviteLink(inviteLink)) { joinResult ->
+                                when (joinResult) {
+                                    is TdApi.Chat -> {
+                                        Log.i(TAG, "joinChatByInviteLink joined chatId=${joinResult.id} title=${joinResult.title}")
+                                        cont.resume(Result.success(joinResult.id))
+                                    }
+                                    is TdApi.Error -> {
+                                        Log.e(TAG, "joinChatByInviteLink join error ${joinResult.code}: ${joinResult.message}")
+                                        cont.resume(Result.failure(Exception("${joinResult.code}: ${joinResult.message}")))
+                                    }
+                                    else -> cont.resume(Result.failure(Exception("Unexpected join result: $joinResult")))
+                                }
+                            }
+                        }
+                    }
+                    is TdApi.Error -> {
+                        Log.w(TAG, "joinChatByInviteLink CheckChatInviteLink error ${result.code}: ${result.message}")
+                        cont.resume(Result.failure(Exception("${result.code}: ${result.message}")))
+                    }
+                    else -> cont.resume(Result.failure(Exception("Unexpected: $result")))
+                }
+            }
+            cont.invokeOnCancellation {}
+        }
+    }
+
     override suspend fun isChatMember(chatId: Long, userId: Long): Boolean {
         Log.d(TAG, "isChatMember chatId=$chatId userId=$userId")
         return suspendCancellableCoroutine { cont ->

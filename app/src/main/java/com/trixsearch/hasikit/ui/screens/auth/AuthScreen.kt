@@ -36,10 +36,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.datastore.preferences.core.edit
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.telegram.domain.model.AuthState
+import com.trixsearch.hasikit.util.APP_LANGUAGE_KEY
+import com.trixsearch.hasikit.util.AppLanguage
+import com.trixsearch.hasikit.util.LocalAppLanguage
+import com.trixsearch.hasikit.util.appLanguageDataStore
+import com.trixsearch.hasikit.util.t
 import com.trixsearch.hasikit.util.Countries
 import com.trixsearch.hasikit.util.Country
+import kotlinx.coroutines.launch
 
 private val BgGradient = Brush.verticalGradient(listOf(Color(0xFF0A0A0F), Color(0xFF12122A)))
 private val PrimaryBlue = Color(0xFF2AABEE)
@@ -122,6 +129,19 @@ private fun PhoneScreen(
     onClearError: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    // v1.1.4: Hindi / English selector on the LOGIN screen (request: "put the
+    // language change option Hindi / English in login screen when someone login,
+    // so a person can change language at first") — writes the same stores the
+    // Language screen uses, so the whole app follows instantly.
+    val lang = LocalAppLanguage.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val switchLoginLanguage: (AppLanguage) -> Unit = { choice ->
+        context.getSharedPreferences("hasikit_lang_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString("app_language_code", choice.code).commit()
+        scope.launch {
+            context.appLanguageDataStore.edit { it[APP_LANGUAGE_KEY] = choice.code }
+        }
+    }
     // v1.1.2 login fix: the phone field used to start as a bare "+" and the user had
     // to type the whole country code. The device country (SIM → network → locale) is
     // detected automatically and its +code is pre-selected; a searchable picker allows
@@ -140,16 +160,30 @@ private fun PhoneScreen(
             .padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(48.dp))
+        Spacer(Modifier.height(24.dp))
+        // v1.1.4: Hindi / English chips (Hindi is the app-wide default language)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = lang == AppLanguage.HINDI,
+                onClick = { switchLoginLanguage(AppLanguage.HINDI) },
+                label = { Text("हिन्दी", style = MaterialTheme.typography.labelLarge) }
+            )
+            FilterChip(
+                selected = lang == AppLanguage.ENGLISH,
+                onClick = { switchLoginLanguage(AppLanguage.ENGLISH) },
+                label = { Text("English", style = MaterialTheme.typography.labelLarge) }
+            )
+        }
+        Spacer(Modifier.height(28.dp))
         HasikitLogo(72)
         Spacer(Modifier.height(16.dp))
         Text("HASIKIT", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, letterSpacing = 3.sp, color = Color.White)
-        Text("Aapki Muskurahat ki Chavi", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.5f))
-        Spacer(Modifier.height(48.dp))
-        Text("Sign in with Telegram", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(t("auth_tagline"), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.5f))
+        Spacer(Modifier.height(36.dp))
+        Text(t("auth_sign_in"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Enter your phone number to receive a\nverification code via Telegram.",
+            t("auth_enter_phone"),
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.55f),
             textAlign = TextAlign.Center,
@@ -174,7 +208,7 @@ private fun PhoneScreen(
         OutlinedTextField(
             value = phone,
             onValueChange = { v -> onClearError(); phone = v.filter { it.isDigit() } },
-            label = { Text("Phone Number") },
+            label = { Text(t("auth_phone_number")) },
             placeholder = { Text("98765 43210") },
             prefix = { Text("+${country.dial} ", color = PrimaryBlue, fontWeight = FontWeight.SemiBold) },
             leadingIcon = { Icon(Icons.Default.Phone, null, tint = PrimaryBlue) },
@@ -205,14 +239,14 @@ private fun PhoneScreen(
             if (isLoading) {
                 CurvyLoader(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
             } else {
-                Text("Send Code", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(t("auth_send_code"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(18.dp))
             }
         }
         Spacer(Modifier.height(32.dp))
         Text(
-            "By continuing you agree to Telegram's Terms of Service.\nHasikit does not store your credentials.",
+            t("auth_terms"),
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.3f),
             textAlign = TextAlign.Center,
@@ -252,9 +286,9 @@ private fun OtpScreen(
             Icon(Icons.Default.Message, null, tint = PrimaryBlue, modifier = Modifier.size(36.dp))
         }
         Spacer(Modifier.height(20.dp))
-        Text("Check Telegram", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(t("auth_check_telegram"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
         Spacer(Modifier.height(8.dp))
-        Text("We sent a verification code to", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.55f))
+        Text(t("auth_we_sent_code"), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.55f))
         Spacer(Modifier.height(4.dp))
         Text(phone, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
         Spacer(Modifier.height(40.dp))
@@ -267,7 +301,7 @@ private fun OtpScreen(
                     if (v.length == 5) onVerify(v)
                 }
             },
-            label = { Text("Verification Code") },
+            label = { Text(t("auth_verification_code")) },
             placeholder = { Text("12345") },
             leadingIcon = { Icon(Icons.Default.Lock, null, tint = PrimaryBlue) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
@@ -290,7 +324,7 @@ private fun OtpScreen(
             if (isLoading) {
                 CurvyLoader(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
             } else {
-                Text("Verify Code", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(t("auth_verify_code"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
             }
@@ -299,7 +333,7 @@ private fun OtpScreen(
         TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.5f))
             Spacer(Modifier.width(6.dp))
-            Text("Wrong number? Go back", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodyMedium)
+            Text(t("auth_wrong_number"), color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodyMedium)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -324,13 +358,13 @@ private fun CountryPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Public, null) },
-        title = { Text("Select Country", fontWeight = FontWeight.Bold) },
+        title = { Text(t("auth_select_country"), fontWeight = FontWeight.Bold) },
         text = {
             Column {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Country or code") },
+                    placeholder = { Text(t("auth_country_search")) },
                     leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),

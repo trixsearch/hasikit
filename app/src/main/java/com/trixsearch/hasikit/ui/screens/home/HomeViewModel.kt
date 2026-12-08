@@ -231,6 +231,16 @@ class HomeViewModel @Inject constructor(
     private val _mainChannelGate = MutableStateFlow<MainChannelGate?>(null)
     val mainChannelGate: StateFlow<MainChannelGate?> = _mainChannelGate
 
+    // v1.1.4: IN-APP join state for the gate popup (TDLib join, no Chrome)
+    sealed class JoinState {
+        object Idle : JoinState()
+        object Joining : JoinState()
+        object Joined : JoinState()
+        data class Failed(val reason: String) : JoinState()
+    }
+    private val _joinState = MutableStateFlow<JoinState>(JoinState.Idle)
+    val joinState: StateFlow<JoinState> = _joinState
+
     /** TMDB/IMDb info generated on demand from the long-press menu. */
     sealed interface TmdbState {
         data object Idle : TmdbState
@@ -1095,6 +1105,52 @@ class HomeViewModel @Inject constructor(
 
     /** Dismiss the gate popup for this session — re-checked on next launch. */
     fun dismissMainChannelGate() { _mainChannelGate.value = null }
+
+    /**
+     * v1.1.4: join the main channel IN-APP via TDLib (request: the popup link
+     * opened in Chrome before — the app is a Telegram client and joins itself).
+     */
+    fun joinMainChannel() {
+        val gate = _mainChannelGate.value ?: return
+        _joinState.value = JoinState.Joining
+        viewModelScope.launch(Dispatchers.IO) {
+            channelRepository.joinChatByInviteLink(gate.inviteLink)
+                .onSuccess {
+                    Log.i(TAG, "[GATE] in-app join OK chatId=$it")
+                    _joinState.value = JoinState.Joined
+                    _mainChannelGate.value = null
+                    // Fresh membership unblocks the feed — reload sources now
+                    refresh()
+                }
+                .onFailure { e ->
+                    Log.w(TAG, "[GATE] in-app join failed: ${e.message}")
+                    _joinState.value = JoinState.Failed(e.message ?: "join failed")
+                }
+        }
+    }
+
+    /** Reset the join button state after a failed attempt. */
+    fun resetJoinState() { _joinState.value = JoinState.Idle }
+
+    /**
+     * v1.1.4: join ANY invite link in-app (used by the no-access state's
+     * "Join our Channels" button — previously bounced to Chrome).
+     */
+    fun joinInviteLinkInApp(inviteLink: String) {
+        _joinState.value = JoinState.Joining
+        viewModelScope.launch(Dispatchers.IO) {
+            channelRepository.joinChatByInviteLink(inviteLink)
+                .onSuccess {
+                    Log.i(TAG, "[JOIN] in-app join OK chatId=$it")
+                    _joinState.value = JoinState.Joined
+                    refresh()
+                }
+                .onFailure { e ->
+                    Log.w(TAG, "[JOIN] in-app join failed: ${e.message}")
+                    _joinState.value = JoinState.Failed(e.message ?: "join failed")
+                }
+        }
+    }
 
     // ── v1.1.2 channel info-above-file ("View Info") ─────────────────────────────
 

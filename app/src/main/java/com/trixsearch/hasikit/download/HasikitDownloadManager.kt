@@ -235,6 +235,40 @@ class HasikitDownloadManager @Inject constructor(
         startDownload(video)
     }
 
+    // v1.1.4: RESUME by videoId only — used by the notification action receiver
+    // (request: "I want options like pause and resume option in the notification
+    // too, also stop option too there") which only carries ids from the worker.
+    fun resumeDownloadById(videoId: String) {
+        scope.launch {
+            val video = repository.getVideoById(videoId) ?: return@launch
+            resumeDownload(video)
+        }
+    }
+
+    // v1.1.4: STOP a download from the notification — cancels the worker and the
+    // TDLib transfer, clears the task row and resets the video to not-downloaded.
+    // Unlike deleteDownload there is no completed file to remove; partial TDLib
+    // cache is dropped via CancelDownloadFile.
+    fun stopDownload(videoId: String) {
+        scope.launch {
+            val task = repository.getDownload(videoId)
+            val video = repository.getVideoById(videoId)
+            Log.d(TAG, "stopDownload videoId=$videoId state=${task?.state}")
+
+            workManager.cancelUniqueWork(DownloadWorker.workName(videoId))
+
+            video?.telegramFileId?.toLongOrNull()?.let { fileId ->
+                telegramClientService.send(TdApi.CancelDownloadFile(fileId.toInt(), false)) {}
+            }
+
+            repository.deleteDownload(videoId)
+            video?.let {
+                repository.updateVideo(it.copy(isDownloaded = false, localPath = null, downloadProgress = 0f))
+            }
+            Log.d(TAG, "stopDownload complete videoId=$videoId")
+        }
+    }
+
     // Trash folder path — files moved here when deleteFilesOnDelete=false
     private fun trashDir(): File {
         val base = context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)

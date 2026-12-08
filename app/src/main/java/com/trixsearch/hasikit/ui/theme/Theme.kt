@@ -15,17 +15,29 @@ import androidx.compose.ui.unit.dp
 enum class AppTheme { SYSTEM, LIGHT, DARK }
 
 /*
- * v1.1.3 glass morphism theme (MovieDex reference):
- *  - HasikitTheme now takes the selected ACCENT TINT (Settings → Appearance →
- *    Accent Color) and derives the whole scheme from it, exactly like
- *    MovieDex's ThemeProvider (ColorScheme.fromSeed with a custom primary).
- *  - "Pixel Purple" (the v1.1.2 Pixel pack palette) is simply the default
- *    accent — so the default look is unchanged, but the user can now tint the
- *    app any of 9 colors.
- *  - Surfaces stay translucent-glass: the screens draw them with alpha, and
- *    Theme.kt keeps the background/surface bases of the Pixel pack per accent.
- *  - Shape scale (8 / 16 / 24) unchanged from the Pixel pack.
+ * v1.1.4 theme styles (request: make the m3.material.io / PixelPlayerOSS spec
+ * theme the DEFAULT "with the same tint this project have, however anybody can
+ * change the theme accordingly"):
+ *
+ *  - EXPRESSIVE (default): the full Material 3 token set generated from the
+ *    selected accent seed (M3Schemes.kt) + M3 expressive typography and shapes —
+ *    the m3.spec.io baseline look, tinted with the app's Pixel Purple by default.
+ *  - GLASS: the v1.1.2/v1.1.3 glass morphism look (MovieDex reference) — kept as
+ *    a selectable option so the previous look remains available.
+ *
+ * Both styles follow the SAME accent tint and light/dark mode, so the accent
+ * picker and the mode selector keep working in either style.
  */
+enum class ThemeStyle(val key: String) {
+    EXPRESSIVE("expressive"),
+    GLASS("glass");
+
+    companion object {
+        fun fromKey(key: String?): ThemeStyle =
+            entries.firstOrNull { it.key == key } ?: EXPRESSIVE
+    }
+}
+
 private fun darkScheme(accent: AccentTint): ColorScheme {
     val base = AccentPalette.darkBackground(accent)
     return darkColorScheme(
@@ -75,17 +87,27 @@ private fun lightScheme(accent: AccentTint): ColorScheme = lightColorScheme(
     onError = PixelWhite
 )
 
-/** PixelPlayerOSS shape scale — kept for the glass cards and sheets. */
+/** Glass morphism shape scale (MovieDex / PixelPlayerOSS reference). */
 val PixelShapes = Shapes(
     small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(24.dp)
 )
 
+/** M3 Expressive shape scale — larger, softer radii per the expressive spec. */
+val ExpressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp)
+)
+
 @Composable
 fun HasikitTheme(
     appTheme: AppTheme = AppTheme.DARK,
     accent: AccentTint = AccentTint.PURPLE,
+    style: ThemeStyle = ThemeStyle.EXPRESSIVE,
     content: @Composable () -> Unit
 ) {
     val useDark = when (appTheme) {
@@ -93,10 +115,18 @@ fun HasikitTheme(
         AppTheme.LIGHT -> false
         AppTheme.SYSTEM -> isSystemInDarkTheme()
     }
+    val colorScheme = when (style) {
+        ThemeStyle.EXPRESSIVE ->
+            if (useDark) expressiveDarkScheme(accent) else expressiveLightScheme(accent)
+        ThemeStyle.GLASS ->
+            if (useDark) darkScheme(accent) else lightScheme(accent)
+    }
+    val typography = if (style == ThemeStyle.EXPRESSIVE) ExpressiveTypography else Typography
+    val shapes = if (style == ThemeStyle.EXPRESSIVE) ExpressiveShapes else PixelShapes
     MaterialTheme(
-        colorScheme = if (useDark) darkScheme(accent) else lightScheme(accent),
-        typography = Typography,
-        shapes = PixelShapes,
+        colorScheme = colorScheme,
+        typography = typography,
+        shapes = shapes,
         content = content
     )
 }

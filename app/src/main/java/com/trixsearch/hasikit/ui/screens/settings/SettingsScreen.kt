@@ -45,8 +45,10 @@ import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.download.HasikitDownloadManager
 import com.trixsearch.hasikit.themeDataStore
 import com.trixsearch.hasikit.ui.theme.AppTheme
+import com.trixsearch.hasikit.ui.theme.ThemeStyle
 import com.trixsearch.hasikit.ACCENT_KEY
 import com.trixsearch.hasikit.THEME_KEY
+import com.trixsearch.hasikit.THEME_STYLE_KEY
 import com.trixsearch.hasikit.telegram.config.TelegramSource
 import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
 import com.trixsearch.hasikit.telegram.domain.model.TelegramUser
@@ -120,6 +122,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             context.themeDataStore.edit { it[ACCENT_KEY] = tint.key }
             Log.d(TAG, "accent=$tint")
+        }
+    }
+
+    // v1.1.4: theme style — EXPRESSIVE (M3 spec default) or GLASS (v1.1.3 look)
+    val themeStyle: StateFlow<ThemeStyle> = context.themeDataStore.data
+        .map { prefs -> ThemeStyle.fromKey(prefs[THEME_STYLE_KEY]) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeStyle.EXPRESSIVE)
+
+    fun setThemeStyle(style: ThemeStyle) {
+        viewModelScope.launch {
+            context.themeDataStore.edit { it[THEME_STYLE_KEY] = style.key }
+            Log.d(TAG, "themeStyle=$style")
         }
     }
 
@@ -802,6 +816,7 @@ fun SettingsScreen(
     // the whole Material color scheme live).
     if (showThemeDialog) {
         val accentTint by viewModel.accentTint.collectAsState()
+        val themeStyle by viewModel.themeStyle.collectAsState()
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
             icon = { Icon(Icons.Default.Palette, null) },
@@ -814,6 +829,23 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(selected = appTheme == theme, onClick = { viewModel.setTheme(theme) })
+                            Text(label, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                    // v1.1.4: theme style — Expressive (M3 spec default) / Glass (v1.1.3 look)
+                    Text(
+                        t("theme_style"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    listOf(ThemeStyle.EXPRESSIVE to t("theme_style_expressive"), ThemeStyle.GLASS to t("theme_style_glass")).forEach { (style, label) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { viewModel.setThemeStyle(style) }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = themeStyle == style, onClick = { viewModel.setThemeStyle(style) })
                             Text(label, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
