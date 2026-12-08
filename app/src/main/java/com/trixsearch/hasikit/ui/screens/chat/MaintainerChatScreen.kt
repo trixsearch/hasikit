@@ -181,7 +181,7 @@ class MaintainerChatViewModel @Inject constructor(
             }
             cont.invokeOnCancellation {}
         }
-        val list = messages?.messages ?: emptyList()
+        val list: List<TdApi.Message> = messages?.messages?.toList() ?: emptyList()
         // API returns newest first — flip so ordering is chronological
         list.mapNotNull { m ->
             extractText(m)?.let { ChatMessage(m.id, it, m.isOutgoing, m.date.toLong()) }

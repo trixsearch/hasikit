@@ -830,7 +830,7 @@ class HomeViewModel @Inject constructor(
             cont.invokeOnCancellation {}
         } ?: return emptyList()
 
-        val messages = found.messages ?: emptyArray()
+        val messages: List<TdApi.Message> = found.messages?.toList() ?: emptyList()
         if (messages.isEmpty()) return emptyList()
 
         // Resolve chat titles once per unique chat for the source labels
@@ -846,38 +846,58 @@ class HomeViewModel @Inject constructor(
         }
 
         return messages.mapNotNull { m ->
-            if (!m.canBeSaved && m.id == 0L) return@mapNotNull null
+            if (m.id == 0L) return@mapNotNull null
             val id = "${m.chatId}_${m.id}"
             if (!seenIds.add(id)) return@mapNotNull null
-            val (fileId, fileName, durationSec, isStreamable, caption) = when (val content = m.content) {
+            val sourceLabel = chatTitles[m.chatId] ?: "Telegram"
+            val caption: String = when (val content = m.content) {
+                is TdApi.MessageVideo -> content.caption?.text ?: ""
+                is TdApi.MessageDocument -> content.caption?.text ?: ""
+                else -> ""
+            }
+            val video: Video = when (val content = m.content) {
                 is TdApi.MessageVideo -> {
                     val v = content.video
-                    Five(v.file.id, v.fileName ?: "", v.duration.toLong(), true, content.caption?.text ?: "")
+                    val fileName = v.fileName ?: ""
+                    Video(
+                        id = id,
+                        title = fileName.ifBlank { caption.substringBefore('\n').take(80) }.ifBlank { "Video" },
+                        thumbnail = null,
+                        videoUrl = "",
+                        telegramFileId = v.video.id.toString(),
+                        duration = v.duration.toLong() * 1000L,
+                        size = v.video.size,
+                        localPath = null,
+                        isDownloaded = false,
+                        sourceLabel = sourceLabel,
+                        isStreamable = true,
+                        fileName = fileName,
+                        caption = caption,
+                        uploadDate = m.date
+                    )
                 }
                 is TdApi.MessageDocument -> {
                     val d = content.document
-                    Five(d.document.id, d.fileName ?: "", 0L, false, content.caption?.text ?: "")
+                    val fileName = d.fileName ?: ""
+                    Video(
+                        id = id,
+                        title = fileName.ifBlank { caption.substringBefore('\n').take(80) }.ifBlank { "Video" },
+                        thumbnail = null,
+                        videoUrl = "",
+                        telegramFileId = d.document.id.toString(),
+                        duration = 0L,
+                        size = d.document.size,
+                        localPath = null,
+                        isDownloaded = false,
+                        sourceLabel = sourceLabel,
+                        isStreamable = true,
+                        fileName = fileName,
+                        caption = caption,
+                        uploadDate = m.date
+                    )
                 }
                 else -> return@mapNotNull null
             }
-            val title = fileName.ifBlank { caption.substringBefore('\n').take(80) }
-            val sourceLabel = chatTitles[m.chatId] ?: "Telegram"
-            val video = Video(
-                id = id,
-                title = title.ifBlank { "Video" },
-                thumbnail = null,
-                videoUrl = "",
-                telegramFileId = fileId.toString(),
-                duration = durationSec * 1000L,
-                size = 0L,
-                localPath = null,
-                isDownloaded = false,
-                sourceLabel = sourceLabel,
-                isStreamable = isStreamable,
-                fileName = fileName,
-                caption = caption,
-                uploadDate = m.date
-            )
             val sc = SearchEngine.scoreVideo(
                 intent,
                 SearchEngine.VideoFields(
@@ -890,8 +910,6 @@ class HomeViewModel @Inject constructor(
             if (sc >= SearchEngine.SCORE_IGNORE_BELOW) SearchEngine.SearchResult(video, sc, "global") else null
         }
     }
-
-    private data class Five(val a: Int, val b: String, val c: Long, val d: Boolean, val e: String)
 
     fun clearSearch() {
         _searchResults.value = emptyList()
