@@ -1,6 +1,7 @@
 package com.trixsearch.hasikit.update
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.trixsearch.hasikit.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -74,17 +75,22 @@ class AppUpdateChecker(private val context: Context) {
                 return@withContext null
             }
 
-            // Pick the APK asset — prefer the universal APK, then arm64, then any apk.
+            // Device-aware APK pick: this device's ABIs first (e.g. arm64-v8a →
+            // the 27 MB APK), then any other asset, then universal as last resort.
             val apkUrl = json.optJSONArray("assets")?.let { assets ->
-                (0 until assets.length()).mapNotNull { i ->
+                val apks = (0 until assets.length()).mapNotNull { i ->
                     assets.optJSONObject(i)?.takeIf {
                         it.optString("name", "").endsWith(".apk", ignoreCase = true)
                     }
-                }.let { apks ->
-                    apks.firstOrNull { it.optString("name") == "app-universal-release.apk" }
-                        ?: apks.firstOrNull { it.optString("name").contains("arm64") }
-                        ?: apks.firstOrNull()
-                }?.optString("browser_download_url")
+                }
+                if (apks.isEmpty()) return@let null
+                val deviceAbis = (Build.SUPPORTED_ABIS ?: emptyArray()).toList()
+                val chosen = apks.firstOrNull { asset ->
+                    val name = asset.optString("name")
+                    deviceAbis.any { abi -> name.contains(abi) }
+                } ?: apks.firstOrNull { it.optString("name").contains("universal") }
+                    ?: apks.first()
+                chosen.optString("browser_download_url")
             }
 
             AppUpdate(
