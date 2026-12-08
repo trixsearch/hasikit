@@ -18,7 +18,12 @@ import com.trixsearch.hasikit.telegram.domain.model.AuthState
 import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramAuthRepository
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
+import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.search.SearchEngine
+import com.trixsearch.hasikit.util.GlobalSearchPrefs
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.drinkless.tdlib.TdApi
+import kotlin.coroutines.resume
 import com.trixsearch.hasikit.update.AppUpdate
 import com.trixsearch.hasikit.update.AppUpdateChecker
 import java.util.Collections
@@ -64,6 +69,8 @@ class HomeViewModel @Inject constructor(
     private val repository: VideoRepository,
     private val downloadManager: HasikitDownloadManager,
     private val channelRepository: TelegramChannelRepository,
+    // v1.1.3: global search (SearchMessages across all chats) — Beta
+    private val telegramClientService: TelegramClientService,
     private val authRepository: TelegramAuthRepository,
     private val sourceConfig: TelegramSourceConfig,
     // v1.1.2: persisted search history (shown under the search bar, size 3..25)
@@ -758,6 +765,27 @@ class HomeViewModel @Inject constructor(
                 sourceJobs.awaitAll()
             }
 
+            // ── v1.1.3 GLOBAL SEARCH (BETA) ─────────────────────────────────────
+            // Advanced Settings → Global Search: additionally runs TDLib's
+            // SearchMessages over ALL chats (chatList = null), so the same video
+            // name / string is found "all over Telegram", not only in the
+            // configured source channels. Results download into the Library like
+            // any other video (id = chatId_messageId → the standard pipeline).
+            if (scopeChatId == null && GlobalSearchPrefs.isEnabled(appContext)) {
+                try {
+                    val global = globalTelegramSearch(query, intent, seenIds)
+                    if (global.isNotEmpty()) {
+                        pendingScores.addAll(global)
+                        mergeAndEmit()
+                        Log.d(TAG, "[SEARCH] global-beta: merged ${global.size} Telegram-wide results")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "[SEARCH] global-beta failed: ${e.message}")
+                }
+            }
+
             // Merge local + Telegram results, re-rank the combined set, single final emission
             val allCandidates = mutableListOf<SearchEngine.SearchResult<Video>>()
             val mergedSeenIds = mutableSetOf<String>()
@@ -784,6 +812,86 @@ class HomeViewModel @Inject constructor(
             if (newMedia.isNotEmpty()) fetchThumbnails(newMedia)
         }
     }
+
+    /**
+     * v1.1.3 Global search (Beta): TDLib SearchMessages across ALL chats with a
+     * video filter; converts each found video message into the same Video model
+     * the normal pipeline uses (so downloads land in the Library unchanged).
+     */
+    private suspend fun globalTelegramSearch(
+        query: String,
+        intent: SearchEngine.SearchIntent,
+        seenIds: MutableSet<String>
+    ): List<SearchEngine.SearchResult<Video>> {
+        val found = suspendCancellableCoroutine<TdApi.FoundMessages?> { cont ->
+            telegramClientService.send(
+                TdApi.SearchMessages(null, query, "", 100, TdApi.SearchMessagesFilterVideo(), null, 0, 0)
+            ) { result -> cont.resume(result as? TdApi.FoundMessages) }
+            cont.invokeOnCancellation {}
+        } ?: return emptyList()
+
+        val messages = found.messages ?: emptyArray()
+        if (messages.isEmpty()) return emptyList()
+
+        // Resolve chat titles once per unique chat for the source labels
+        val chatTitles = mutableMapOf<Long, String>()
+        messages.map { it.chatId }.distinct().take(25).forEach { chatId ->
+            val chat = suspendCancellableCoroutine<TdApi.Chat?> { cont ->
+                telegramClientService.send(TdApi.GetChat(chatId)) { result ->
+                    cont.resume(result as? TdApi.Chat)
+                }
+                cont.invokeOnCancellation {}
+            }
+            if (chat != null) chatTitles[chatId] = chat.title
+        }
+
+        return messages.mapNotNull { m ->
+            if (!m.canBeSaved && m.id == 0L) return@mapNotNull null
+            val id = "${m.chatId}_${m.id}"
+            if (!seenIds.add(id)) return@mapNotNull null
+            val (fileId, fileName, durationSec, isStreamable, caption) = when (val content = m.content) {
+                is TdApi.MessageVideo -> {
+                    val v = content.video
+                    Five(v.file.id, v.fileName ?: "", v.duration.toLong(), true, content.caption?.text ?: "")
+                }
+                is TdApi.MessageDocument -> {
+                    val d = content.document
+                    Five(d.document.id, d.fileName ?: "", 0L, false, content.caption?.text ?: "")
+                }
+                else -> return@mapNotNull null
+            }
+            val title = fileName.ifBlank { caption.substringBefore('\n').take(80) }
+            val sourceLabel = chatTitles[m.chatId] ?: "Telegram"
+            val video = Video(
+                id = id,
+                title = title.ifBlank { "Video" },
+                thumbnail = null,
+                videoUrl = "",
+                telegramFileId = fileId.toString(),
+                duration = durationSec * 1000L,
+                size = 0L,
+                localPath = null,
+                isDownloaded = false,
+                sourceLabel = sourceLabel,
+                isStreamable = isStreamable,
+                fileName = fileName,
+                caption = caption,
+                uploadDate = m.date
+            )
+            val sc = SearchEngine.scoreVideo(
+                intent,
+                SearchEngine.VideoFields(
+                    title = video.title,
+                    fileName = video.fileName,
+                    caption = video.caption,
+                    sourceLabel = video.sourceLabel
+                )
+            )
+            if (sc >= SearchEngine.SCORE_IGNORE_BELOW) SearchEngine.SearchResult(video, sc, "global") else null
+        }
+    }
+
+    private data class Five(val a: Int, val b: String, val c: Long, val d: Boolean, val e: String)
 
     fun clearSearch() {
         _searchResults.value = emptyList()

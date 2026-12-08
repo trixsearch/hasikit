@@ -269,17 +269,23 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 16.dp, vertical = 0.dp)
+                    // v1.1.3: same top spacing as Home and Settings — equal distance
+                    // from the top and the content; the TabRow below spans the FULL
+                    // width (no horizontal padding on the Column itself).
+                    .padding(top = 8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
                     Icon(
                         Icons.Default.VideoLibrary,
                         null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(10.dp))
+                    Text(t("nav_library"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                     // Sort button
                     Box {
@@ -349,10 +355,10 @@ fun LibraryScreen(
                             selectedIds = if (allSelected) emptySet()
                             else filteredDownloaded.map { it.video.id }.toSet()
                         }) {
-                            Text(if (allSelected) "Deselect All" else "Select All", style = MaterialTheme.typography.labelMedium)
+                            Text(if (allSelected) t("deselect_all") else t("select_all"), style = MaterialTheme.typography.labelMedium)
                         }
                         if (selCount > 0) {
-                            Text("$selCount selected", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(t("selected_count").replace("%1", selCount.toString()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.weight(1f))
                         if (selCount == 1) {
@@ -403,7 +409,7 @@ fun LibraryScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search downloads\u2026", style = MaterialTheme.typography.bodyMedium) },
+                        placeholder = { Text(t("search_downloads_hint"), style = MaterialTheme.typography.bodyMedium) },
                         leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(20.dp)) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -412,7 +418,7 @@ fun LibraryScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         shape = RoundedCornerShape(24.dp),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -421,20 +427,24 @@ fun LibraryScreen(
                         )
                     )
                 }
-                // Bug fix #11: tab row for Downloads / Favorites / Watch Later / History
+                // Bug fix #11: tab row for Downloads / Saved / History
+                // v1.1.3: fixed TabRow — the three tabs now divide the WHOLE width
+                // equally (ScrollableTabRow left the right side of the bar empty,
+                // which made the app look broken/unresponsive — "Downloads, Saved
+                // and History should cover the whole screen").
                 Spacer(Modifier.height(8.dp))
-                androidx.compose.material3.ScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    edgePadding = 0.dp
+                androidx.compose.material3.TabRow(
+                    selectedTabIndex = selectedTab
                 ) {
                     tabs.forEachIndexed { index, title ->
                         Tab(
                             selected = selectedTab == index,
                             onClick = { selectedTab = index },
-                            text = { Text(title, style = MaterialTheme.typography.labelMedium) }
+                            text = { Text(title, style = MaterialTheme.typography.labelLarge) }
                         )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
             }
         }
     ) { padding ->
@@ -497,7 +507,7 @@ fun LibraryScreen(
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(Icons.Default.SearchOff, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Spacer(Modifier.height(8.dp))
-                                            Text("No results for \"$searchQuery\"", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(t("no_results_query").replace("%1", searchQuery), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -698,9 +708,9 @@ private fun EmptyLibraryState(modifier: Modifier = Modifier) {
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
             )
             Spacer(Modifier.height(4.dp))
-            Text("No downloads yet", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(t("no_downloads"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "Download videos from Home to watch offline",
+                t("no_downloads_hint"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

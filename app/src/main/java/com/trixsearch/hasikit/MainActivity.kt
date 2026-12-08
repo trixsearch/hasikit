@@ -14,8 +14,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.draw.scale
@@ -41,6 +44,7 @@ import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramAuthRepository
 import com.trixsearch.hasikit.ui.navigation.NavGraph
 import com.trixsearch.hasikit.ui.navigation.Screen
+import com.trixsearch.hasikit.ui.theme.AccentTint
 import com.trixsearch.hasikit.ui.theme.AppTheme
 import com.trixsearch.hasikit.ui.theme.HasikitTheme
 import com.trixsearch.hasikit.util.APP_LANGUAGE_KEY
@@ -54,6 +58,8 @@ import javax.inject.Inject
 private const val TAG = "MainActivity"
 val Context.themeDataStore by preferencesDataStore(name = "hasikit_theme")
 val THEME_KEY = stringPreferencesKey("app_theme")
+// v1.1.3: accent tint (Settings → Appearance → Accent Color) — same DataStore as the theme
+val ACCENT_KEY = stringPreferencesKey("accent_tint")
 
 // Fix NavController crash: popBackStack with stale destination ID
 // Use Screen.Home.route as the explicit popUpTo target instead of findStartDestination().id
@@ -100,6 +106,12 @@ class MainActivity : ComponentActivity() {
                 runCatching { AppTheme.valueOf(themeString) }.getOrDefault(AppTheme.DARK)
             }
 
+            // v1.1.3: selected accent tint ("Pixel Purple" default = the v1.1.2 look)
+            val accentString by themeDataStore.data
+                .map { it[ACCENT_KEY] ?: AccentTint.PURPLE.key }
+                .collectAsStateWithLifecycle(initialValue = AccentTint.PURPLE.key)
+            val accentTint = remember(accentString) { AccentTint.fromKey(accentString) }
+
             // v1.1.2: live in-app language — collected from the same DataStore the
             // Language screen writes, provided via CompositionLocal so translated
             // chrome re-renders INSTANTLY (previously nothing changed because every
@@ -109,7 +121,7 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = "system")
             val appLanguage = remember(appLanguageCode) { AppLanguage.fromCode(appLanguageCode) }
 
-            HasikitTheme(appTheme = appTheme) {
+            HasikitTheme(appTheme = appTheme, accent = accentTint) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage
                 ) {
@@ -133,12 +145,35 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
+                    // v1.1.3 FIX: the outer Scaffold used to leave the default
+                    // contentWindowInsets (systemBars) in innerPadding — while every
+                    // screen's top bar ALSO applied the status-bar inset, so titles
+                    // sat double-inset deep below the status bar ("the Hasikit title is
+                    // too much down from the top"). The screens own the inset now; the
+                    // outer scaffold contributes ONLY the bottom bar height.
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
                         if (showBottomBar) {
-                            // v1.1.2 Pixel UI: translucent bottom bar over the feed
+                            // v1.1.3 glass morphism bottom bar (MovieDex reference):
+                            // rounded top corners (24dp), translucent frosted surface,
+                            // no pill indicator — the selected icon sits in a tinted circle.
+                            androidx.compose.foundation.layout.Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.background)
+                            ) {
+                            androidx.compose.material3.Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                                    topStart = 24.dp, topEnd = 24.dp
+                                ),
+                                shadowElevation = 12.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                             NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                                tonalElevation = 6.dp
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                tonalElevation = 0.dp,
+                                windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
                             ) {
                                 // v1.1.2: translated bottom navigation labels
                                 val items = listOf(
@@ -160,19 +195,37 @@ class MainActivity : ComponentActivity() {
                                     )
                                     NavigationBarItem(
                                         icon = {
-                                            Icon(
-                                                icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.scale(iconScale)
+                                            // MovieDex: selected icon sits in a tinted circle
+                                            androidx.compose.foundation.layout.Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .scale(iconScale)
+                                                    .background(
+                                                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                                        else androidx.compose.ui.graphics.Color.Transparent,
+                                                        androidx.compose.foundation.shape.CircleShape
+                                                    ),
+                                                contentAlignment = androidx.compose.ui.Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    icon,
+                                                    contentDescription = label,
+                                                    tint = if (selected) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                label,
+                                                color = if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         },
-                                        label = { Text(label) },
                                         selected = selected,
                                         onClick = {
                                             navController.navigate(screen.route) {
-                                                // Use Home route string directly — findStartDestination().id
-                                                // returns a resource ID (0x78d52eb5) that is not always
-                                                // present in the back stack, causing the NavController crash
                                                 popUpTo(Screen.Home.route) {
                                                     saveState = true
                                                 }
@@ -183,8 +236,10 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                        }
+                            }
+                            }
                     }
+                    } // end bottomBar
                 ) { innerPadding ->
                     Box(modifier = Modifier.padding(innerPadding)) {
                         NavGraph(navController = navController, player = player)
