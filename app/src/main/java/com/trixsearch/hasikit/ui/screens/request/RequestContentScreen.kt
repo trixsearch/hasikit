@@ -341,11 +341,12 @@ fun RequestContentScreen(
     }
 
     Scaffold(
-        // v1.1.4 keyboard-gap fix: zeroed contentWindowInsets — the column below
-        // pads ONLY the IME inset; previously the default systemBars inset added
-        // ~48dp of dead space between the form and the keyboard/bottom edge
-        // ("the chat space where I type my chat and the keyboard both are separated
-        // with a big space").
+        // v1.1.5 keyboard-gap fix round 2: the outer MainActivity Scaffold no longer
+        // shows the bottom NavigationBar on this route (it was the ~80dp gap), and
+        // this column pads the UNION of IME + navigation-bar insets — the form
+        // sticks flush to the keyboard when open, to the gesture bar when closed
+        // (request: "in every chat screen … message typing area is too much above
+        // from real keyboard, make it stick too it, remove all the padding").
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
@@ -362,8 +363,9 @@ fun RequestContentScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
-                // imePadding ensures keyboard does not overlap form fields
-                .imePadding()
+                // v1.1.5: ime ∪ navigationBars — flush with the keyboard when open,
+                // above the gesture bar when closed (no dead padding in either state)
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             // Chat-like message area showing sent requests
             LazyColumn(
@@ -533,7 +535,10 @@ fun RequestContentScreen(
 
                 // Send button
                 Button(
-                    onClick = { viewModel.sendRequest(contentName.trim(), selectedType, selectedYear?.toString()) },
+                    onClick = {
+                        com.trixsearch.hasikit.util.Haptics.tap()
+                        viewModel.sendRequest(contentName.trim(), selectedType, selectedYear?.toString())
+                    },
                     enabled = contentName.isNotBlank() && sendState !is RequestContentViewModel.SendState.Sending,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)

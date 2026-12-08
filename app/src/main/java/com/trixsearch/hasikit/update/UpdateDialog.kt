@@ -1,16 +1,24 @@
 package com.trixsearch.hasikit.update
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.trixsearch.hasikit.BuildConfig
 import com.trixsearch.hasikit.util.t
 import kotlinx.coroutines.delay
 
@@ -211,6 +219,62 @@ fun UpdateDialog(
                     onDismiss()
                 }) { Text(t("later")) }
             }
+        }
+    )
+}
+
+/**
+ * v1.1.5: M3-ANIMATED "already on the latest version" popup (request: "also if
+ * there is no update, when the app is already updated … make some m3 animation
+ * with a popup that you are already using the latest version"). Shown by the
+ * Settings → About "Check for updates" row when the feed finds nothing newer:
+ * a springy check badge + the wavy progress strip from the m3 loading-indicator
+ * spec, all in the active theme colors.
+ */
+@Composable
+fun UpToDateDialog(onDismiss: () -> Unit) {
+    // Springy badge entrance — scale 0 → 1 with a bouncy overshoot (M3 expressive motion)
+    val badgeScale by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "uptodateBadgeScale"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .scale(badgeScale),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(44.dp)
+                )
+            }
+        },
+        title = { Text(t("uptodate_title"), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.trixsearch.hasikit.ui.components.LinearWavyProgressIndicator(
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    t("uptodate_body").replace("%1", BuildConfig.VERSION_NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onDismiss() }) { Text(t("got_it")) }
         }
     )
 }

@@ -16,10 +16,13 @@ import javax.inject.Singleton
 // store and re-provide the language CompositionLocal without a restart.
 private val KEY_LANGUAGE = APP_LANGUAGE_KEY
 
+// v1.1.5: HINDI first, ENGLISH second (request: "Since app language is by default
+// Hindi, hindi is on the top and english in the second choice") — the enum order is
+// exactly the order the Language screen lists the choices; SYSTEM follows.
 enum class AppLanguage(val code: String, val displayName: String, val nativeName: String) {
-    SYSTEM("system", "System Default", "System Default"),
-    ENGLISH("en", "English", "English"),
     HINDI("hi", "Hindi", "हिन्दी"),
+    ENGLISH("en", "English", "English"),
+    SYSTEM("system", "System Default", "System Default"),
     MARATHI("mr", "Marathi", "मराठी"),
     TAMIL("ta", "Tamil", "தமிழ்"),
     TELUGU("te", "Telugu", "తెలుగు"),

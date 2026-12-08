@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.WatchLater
@@ -236,6 +237,13 @@ class LibraryViewModel @Inject constructor(
     fun deleteDownload(videoId: String) {
         Log.d(TAG, "deleteDownload videoId=$videoId")
         downloadManager.deleteDownload(videoId)
+    }
+
+    // v1.1.5: STOP an in-flight download from the Library rows (request: "the same
+    // pause and stop button should show in library too") — cancels worker + transfer.
+    fun stopDownload(videoId: String) {
+        Log.d(TAG, "stopDownload videoId=$videoId")
+        downloadManager.stopDownload(videoId)
     }
 
     fun retryDownload(video: Video) {
@@ -617,7 +625,13 @@ fun LibraryScreen(
                                 SectionLabel(t("library_downloading"), Icons.Default.Downloading)
                             }
                             items(activeDownloads, key = { it.video.id + "_active" }) { item ->
-                                ActiveDownloadCard(item = item, onPause = { viewModel.pauseDownload(item.video.id) }, onResume = { viewModel.resumeDownload(item.video) })
+                                ActiveDownloadCard(
+                                    item = item,
+                                    onPause = { viewModel.pauseDownload(item.video.id) },
+                                    onResume = { viewModel.resumeDownload(item.video) },
+                                    onStop = { viewModel.stopDownload(item.video.id) },
+                                    onDelete = { viewModel.deleteDownload(item.video.id) }
+                                )
                             }
                         }
                         if (filteredDownloaded.isNotEmpty()) {
@@ -647,7 +661,13 @@ fun LibraryScreen(
                             if (activeDownloads.isNotEmpty()) {
                                 item { SectionLabel(t("library_downloading"), Icons.Default.Downloading) }
                                 items(activeDownloads, key = { it.video.id + "_active" }) { item ->
-                                    ActiveDownloadCard(item = item, onPause = { viewModel.pauseDownload(item.video.id) }, onResume = { viewModel.resumeDownload(item.video) })
+                                    ActiveDownloadCard(
+                                        item = item,
+                                        onPause = { viewModel.pauseDownload(item.video.id) },
+                                        onResume = { viewModel.resumeDownload(item.video) },
+                                        onStop = { viewModel.stopDownload(item.video.id) },
+                                        onDelete = { viewModel.deleteDownload(item.video.id) }
+                                    )
                                 }
                             }
                             if (filteredDownloaded.isNotEmpty()) {
@@ -870,6 +890,7 @@ fun LibraryScreen(
             onDownload = { viewModel.retryDownload(video) },
             onPauseDownload = { viewModel.pauseDownload(video.id) },
             onResumeDownload = { viewModel.resumeDownload(video) },
+            onStopDownload = { viewModel.stopDownload(video.id) },
             onDeleteDownload = { viewModel.deleteDownload(video.id) },
             onForward = { viewModel.loadForwardTargets(); forwardPickerFor = video },
             onSaveToGallery = { saveVideoToGallery(context, video) }
@@ -937,7 +958,13 @@ private fun EmptyLibraryState(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> Unit) {
+fun ActiveDownloadCard(
+    item: LibraryItem,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+    onDelete: () -> Unit
+) {
     val isPaused = item.task?.state == DownloadState.PAUSED
     // v1.1.2: sequential mode — waiting jobs show an honest "Queued…" state
     val isQueued = item.task?.state == DownloadState.QUEUED
@@ -995,13 +1022,39 @@ fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> U
                 )
             }
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = { if (isPaused) onResume() else onPause() }, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = if (isPaused) "Resume" else "Pause",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp)
-                )
+            // v1.1.5: three controls on every active row (request: "the same pause and
+            // stop button should show in library too … in library the delete will be
+            // the third option which always show") — pause/resume, stop, delete.
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                IconButton(
+                    onClick = { com.trixsearch.hasikit.util.Haptics.tap(); if (isPaused) onResume() else onPause() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = if (isPaused) "Resume" else "Pause",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { com.trixsearch.hasikit.util.Haptics.tap(); onStop() }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Default.Stop,
+                            contentDescription = "Stop",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = { com.trixsearch.hasikit.util.Haptics.tap(); onDelete() }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Delete",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }

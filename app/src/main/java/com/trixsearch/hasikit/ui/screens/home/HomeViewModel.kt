@@ -275,6 +275,7 @@ class HomeViewModel @Inject constructor(
                     if (!mainChannelChecked) {
                         mainChannelChecked = true
                         checkForUpdate()
+                        watchForDayChange()
                         checkMainChannelGate()
                     }
                 }
@@ -1052,15 +1053,50 @@ class HomeViewModel @Inject constructor(
         downloadManager.resumeDownload(video)
     }
 
+    // v1.1.5: STOP an in-flight download from the Home card menu (request: "I want
+    // pause and stop button") — cancels the worker + TDLib transfer and resets the
+    // video to not-downloaded; the completed file is untouched by design.
+    fun stopDownload(videoId: String) {
+        Log.d(TAG, "stopDownload videoId=$videoId")
+        downloadManager.stopDownload(videoId)
+    }
+
     // ── PDF-requested features ─────────────────────────────────────────────────
 
-    /** Metrolist-style update check against the public GitHub Releases feed. */
+    /** Metrolist-style update check against the public GitHub Releases feed.
+     *
+     * v1.1.5 THROTTLING (request: "everytime when I see the settings it starts
+     * checking update … check only when I close app from recents and reopen it,
+     * or the day changed, or someone explicitly clicks"): this path still fires on
+     * every cold start (fresh process → fresh ViewModel), marks the check day, and
+     * [watchForDayChange] re-checks only when the calendar day rolls over. The
+     * Settings screen no longer auto-checks at all. */
     private fun checkForUpdate() {
         viewModelScope.launch(Dispatchers.IO) {
-            val update = AppUpdateChecker(appContext).checkForUpdate()
+            val checker = AppUpdateChecker(appContext)
+            checker.markCheckedNow()
+            val update = checker.checkForUpdate()
             if (update != null) {
                 Log.i(TAG, "[UPDATE] ${update.versionName} available force=${update.isForce}")
                 _availableUpdate.value = update
+            }
+        }
+    }
+
+    /**
+     * v1.1.5: day-change re-check — the app may stay alive across midnight; every
+     * 30 minutes compare the calendar day to the last check day and re-run the
+     * update check only when the day actually changed.
+     */
+    private fun watchForDayChange() {
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                delay(30 * 60 * 1000L)
+                val checker = AppUpdateChecker(appContext)
+                if (checker.isDayChanged()) {
+                    Log.i(TAG, "[UPDATE] day changed — re-checking for updates")
+                    checkForUpdate()
+                }
             }
         }
     }

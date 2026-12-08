@@ -24,6 +24,7 @@ import androidx.core.content.FileProvider
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
+import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.Formatters
 import java.io.File
 
@@ -49,6 +50,8 @@ fun VideoActionsSheet(
     onDownload: () -> Unit,
     onPauseDownload: () -> Unit,
     onResumeDownload: () -> Unit,
+    // v1.1.5: STOP — cancels an in-flight transfer without touching files
+    onStopDownload: () -> Unit,
     onDeleteDownload: () -> Unit,
     onForward: () -> Unit,
     onSaveToGallery: () -> Unit
@@ -96,10 +99,18 @@ fun VideoActionsSheet(
                 if (isWatchLater) "Remove from Watch Later" else "Add to Watch Later"
             ) { onDismiss(); onToggleWatchLater() }
 
-            // Download state actions
+            // Download state actions — v1.1.5: PAUSE/STOP while a transfer runs
+            // (request: "the same pause and stop button should show in library too"),
+            // DELETE only for completed downloads.
             when (downloadState) {
-                DownloadState.DOWNLOADING -> SheetAction(Icons.Default.PauseCircle, "Pause Download") { onDismiss(); onPauseDownload() }
-                DownloadState.PAUSED -> SheetAction(Icons.Default.PlayCircle, "Resume Download") { onDismiss(); onResumeDownload() }
+                DownloadState.DOWNLOADING -> {
+                    SheetAction(Icons.Default.PauseCircle, "Pause Download") { onDismiss(); onPauseDownload() }
+                    SheetAction(Icons.Default.Stop, "Stop Download") { onDismiss(); onStopDownload() }
+                }
+                DownloadState.PAUSED -> {
+                    SheetAction(Icons.Default.PlayCircle, "Resume Download") { onDismiss(); onResumeDownload() }
+                    SheetAction(Icons.Default.Stop, "Stop Download") { onDismiss(); onStopDownload() }
+                }
                 DownloadState.COMPLETED -> SheetAction(Icons.Default.Delete, "Delete Download", destructive = true) { onDismiss(); onDeleteDownload() }
                 else -> if (!video.isDownloaded) SheetAction(Icons.Default.Download, "Download") { onDismiss(); onDownload() }
             }
@@ -143,7 +154,7 @@ private fun SheetAction(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .clickable { Haptics.tap(); onClick() }
     )
 }
 

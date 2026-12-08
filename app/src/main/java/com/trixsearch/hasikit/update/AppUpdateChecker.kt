@@ -37,6 +37,30 @@ class AppUpdateChecker(private val context: Context) {
         context.getSharedPreferences("hasikit_update", Context.MODE_PRIVATE)
     }
 
+    // ── v1.1.5: update-check THROTTLING ──────────────────────────────────────────
+    // Request: "everytime when I see the settings it starts checking update, see what
+    // we need to do is when I close app from recents and again open it, it should
+    // check update, or either the day is changed, it should check updates, not
+    // everytime … also when someone explicitly clicks in update it should check".
+    // The day stamp marks when the last check ran; the Settings screen stopped
+    // auto-checking and the HomeViewModel re-checks only on day change.
+
+    /** Marks that a check just ran (epoch day). */
+    fun markCheckedNow() {
+        prefs.edit().putLong(KEY_LAST_CHECK_DAY, todayEpochDay()).apply()
+    }
+
+    /** The epoch day the last check ran on, or null if never. */
+    fun lastCheckDay(): Long = prefs.getLong(KEY_LAST_CHECK_DAY, -1L)
+
+    /** True when the calendar day changed since the last check (day-change rule). */
+    fun isDayChanged(): Boolean {
+        val last = lastCheckDay()
+        return last == -1L || last != todayEpochDay()
+    }
+
+    private fun todayEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
+
     suspend fun checkForUpdate(): AppUpdate? = withContext(Dispatchers.IO) {
         try {
             val conn = URL(BuildConfig.UPDATE_FEED_URL).openConnection() as HttpURLConnection
@@ -114,6 +138,7 @@ class AppUpdateChecker(private val context: Context) {
 
     companion object {
         private const val KEY_SKIPPED = "skipped_version"
+        private const val KEY_LAST_CHECK_DAY = "last_check_day"
 
         /** "v1.1.0" / "1.1" / "1.1-beta" → [1, 1, 0]. */
         fun normalizeVersion(raw: String): IntArray {
