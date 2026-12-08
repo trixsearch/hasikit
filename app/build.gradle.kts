@@ -47,6 +47,28 @@ android {
         buildConfigField("String", "UPDATE_FEED_URL", "\"https://api.github.com/repos/trixsearch/hasikit/releases/latest\"")
     }
 
+    signingConfigs {
+        create("upload") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+                ?: localProps.getProperty("KEYSTORE_PATH")
+            val ksPassword = System.getenv("KEYSTORE_PASSWORD")
+                ?: localProps.getProperty("KEYSTORE_PASSWORD")
+            val ksAlias = System.getenv("KEY_ALIAS")
+                ?: localProps.getProperty("KEY_ALIAS")
+            val kPassword = System.getenv("KEY_PASSWORD")
+                ?: localProps.getProperty("KEY_PASSWORD")
+            // Only create the config when every input is present — otherwise the
+            // release build falls back to the debug signing config below.
+            if (ksPath != null && File(ksPath).exists() && !ksPassword.isNullOrBlank() &&
+                !ksAlias.isNullOrBlank() && !kPassword.isNullOrBlank()
+            ) {
+                storeFile = File(ksPath)
+                storePassword = ksPassword
+                keyAlias = ksAlias
+                keyPassword = kPassword
+            }
+        }
+    }
     buildTypes {
         release {
             // Production build (PDF request): R8 shrinking + resource shrinking ON —
@@ -61,7 +83,9 @@ android {
             // from KEYSTORE_* secrets, or local.properties KEYS_* entries for dev
             // machines); otherwise fall back to the debug key so the APK is still
             // installable (sideload/dev use).
-            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("upload")
+                ?.takeIf { it.storeFile != null }
+                ?: signingConfigs.getByName("debug")
         }
         debug {
             // Debug mode OFF for production behaviour: keep the debug build type for
@@ -79,28 +103,6 @@ android {
             reset()
             include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = true
-        }
-    }
-    signingConfigs {
-        create("upload") {
-            val ksPath = System.getenv("KEYSTORE_PATH")
-                ?: localProps.getProperty("KEYSTORE_PATH")
-            val ksPassword = System.getenv("KEYSTORE_PASSWORD")
-                ?: localProps.getProperty("KEYSTORE_PASSWORD")
-            val ksAlias = System.getenv("KEY_ALIAS")
-                ?: localProps.getProperty("KEY_ALIAS")
-            val kPassword = System.getenv("KEY_PASSWORD")
-                ?: localProps.getProperty("KEY_PASSWORD")
-            // Only create the config when every input is present — otherwise the
-            // release build falls back to the debug signing config above.
-            if (ksPath != null && File(ksPath).exists() && !ksPassword.isNullOrBlank() &&
-                !ksAlias.isNullOrBlank() && !kPassword.isNullOrBlank()
-            ) {
-                storeFile = File(ksPath)
-                storePassword = ksPassword
-                keyAlias = ksAlias
-                keyPassword = kPassword
-            }
         }
     }
     compileOptions {
