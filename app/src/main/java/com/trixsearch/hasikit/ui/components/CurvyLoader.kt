@@ -32,7 +32,7 @@ fun CurvyLoader(
     CircularWavyProgressIndicator(
         progress = null,
         modifier = modifier,
-        size = size,
+        diameter = size,
         strokeWidth = strokeWidth,
         color = color ?: MaterialTheme.colorScheme.primary,
         trackColor = trackColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
