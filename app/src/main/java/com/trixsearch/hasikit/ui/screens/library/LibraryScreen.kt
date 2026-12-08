@@ -216,7 +216,7 @@ class LibraryViewModel @Inject constructor(
 
     fun addWatchLater(video: Video) {
         viewModelScope.launch {
-            repository.addWatchLater(
+            repository.addToWatchLater(
                 com.trixsearch.hasikit.data.local.entities.WatchLaterEntity(
                     videoId = video.id, title = video.title, thumbnail = video.thumbnail,
                     source = video.sourceLabel, addedAt = System.currentTimeMillis()
@@ -1007,6 +1007,7 @@ fun ActiveDownloadCard(item: LibraryItem, onPause: () -> Unit, onResume: () -> U
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryVideoCard(
     item: LibraryItem,
