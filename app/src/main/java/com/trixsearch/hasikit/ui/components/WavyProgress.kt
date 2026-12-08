@@ -17,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.minDimension
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -211,7 +210,7 @@ fun CircularWavyProgressIndicator(
                 )
             }
     ) {
-        val c = size.minDimension / 2f
+        val c = minOf(size.width, size.height) / 2f
         val radius = c - strokePx / 2f - 2f
         val centre = Offset(c, c)
         val ampPx = radius * 0.16f * amplitude * 2f
