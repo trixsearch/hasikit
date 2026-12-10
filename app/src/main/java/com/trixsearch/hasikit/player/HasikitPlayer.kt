@@ -14,6 +14,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -98,8 +99,8 @@ class HasikitPlayer @Inject constructor(
     // v1.1.6 (issue #12): current subtitle cues, exposed so PlayerScreen renders them
     // through the customizable Compose overlay (background on/off, radius, border,
     // shadow, text color, font size — subtitle appearance is user-configurable now).
-    private val _cues = MutableStateFlow<List<androidx.media3.common.text.Cue>(emptyList())
-    val cues: StateFlow<List<androidx.media3.common.text.Cue>> = _cues
+    private val _cues = MutableStateFlow<List<Cue>>(emptyList())
+    val cues: StateFlow<List<Cue>> = _cues
 
     // ── P2 Player extras (VLC-grade): sleep timer + A-B repeat ────────────────────
 

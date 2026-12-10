@@ -34,7 +34,8 @@ fun SubtitleOverlay(
     lifted: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val visibleCues = cues.filter { it.text.isNotBlank() }
+    // v1.1.6 fix: Cue.text is a nullable Java CharSequence — null/blank cues are skipped
+    val visibleCues = cues.filter { !it.text.isNullOrBlank() }
     if (visibleCues.isEmpty()) return
     Box(
         modifier = modifier
@@ -49,7 +50,7 @@ fun SubtitleOverlay(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             visibleCues.forEach { cue ->
                 SubtitleSurface(
-                    text = cue.text.toString(),
+                    text = cue.text?.toString().orEmpty(),
                     appearance = appearance,
                     fontSize = 16.sp
                 )

@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ResetSettings
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
  * same styling, so what you preview is EXACTLY what plays).
  */
 
-object SubtitleAppearance {
+object SubtitleAppearanceStore {
     val KEY_SHOW_BG = booleanPreferencesKey("subtitle_show_background")
     val KEY_BG_COLOR = longPreferencesKey("subtitle_background_color")
     val KEY_BG_OPACITY = floatPreferencesKey("subtitle_background_opacity")
@@ -177,8 +177,8 @@ fun SubtitleAppearanceScreen(navController: NavController) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val appearance by context.settingsDataStore.data
-        .map { SubtitleAppearance.read(it) }
-        .collectAsState(initial = SubtitleAppearance.DEFAULTS)
+        .map { SubtitleAppearanceStore.read(it) }
+        .collectAsState(initial = SubtitleAppearanceStore.DEFAULTS)
 
     fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         scope.launch { context.settingsDataStore.edit(block) }
@@ -196,7 +196,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                 actions = {
                     IconButton(onClick = {
                         update { it.clear() }
-                    }) { Icon(Icons.Default.ResetSettings, "Reset to defaults") }
+                    }) { Icon(Icons.Default.Restore, "Reset to defaults") }
                 }
             )
         }
@@ -245,8 +245,8 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         Text("Background", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Switch(checked = appearance.showBackground && !appearance.useShadow, onCheckedChange = {
                             update { p ->
-                                p[SubtitleAppearance.KEY_SHOW_BG] = it
-                                if (it) p[SubtitleAppearance.KEY_USE_SHADOW] = false
+                                p[SubtitleAppearanceStore.KEY_SHOW_BG] = it
+                                if (it) p[SubtitleAppearanceStore.KEY_USE_SHADOW] = false
                             }
                         })
                     }
@@ -254,7 +254,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         Text("Opacity — ${"%.0f".format(appearance.backgroundOpacity * 100)}%", style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = appearance.backgroundOpacity,
-                            onValueChange = { v -> update { p -> p[SubtitleAppearance.KEY_BG_OPACITY] = v } },
+                            onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_BG_OPACITY] = v } },
                             valueRange = 0.05f..1f
                         )
                         Text("Background Color", style = MaterialTheme.typography.labelMedium)
@@ -274,7 +274,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                                             RoundedCornerShape(8.dp)
                                         )
                                         .clickableNoIndication {
-                                            update { p -> p[SubtitleAppearance.KEY_BG_COLOR] = color }
+                                            update { p -> p[SubtitleAppearanceStore.KEY_BG_COLOR] = color }
                                         }
                                 )
                             }
@@ -292,8 +292,8 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     trailingContent = {
                         Switch(checked = appearance.useShadow, onCheckedChange = {
                             update { p ->
-                                p[SubtitleAppearance.KEY_USE_SHADOW] = it
-                                if (it) p[SubtitleAppearance.KEY_SHOW_BG] = false
+                                p[SubtitleAppearanceStore.KEY_USE_SHADOW] = it
+                                if (it) p[SubtitleAppearanceStore.KEY_SHOW_BG] = false
                             }
                         })
                     }
@@ -306,7 +306,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     Text("Corner Radius — ${appearance.cornerRadiusDp}dp", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Slider(
                         value = appearance.cornerRadiusDp.toFloat(),
-                        onValueChange = { v -> update { p -> p[SubtitleAppearance.KEY_RADIUS] = v.toInt() } },
+                        onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_RADIUS] = v.toInt() } },
                         valueRange = 0f..16f
                     )
                 }
@@ -317,13 +317,13 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Border", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Switch(checked = appearance.showBorder, onCheckedChange = { update { p -> p[SubtitleAppearance.KEY_SHOW_BORDER] = it } })
+                        Switch(checked = appearance.showBorder, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_SHOW_BORDER] = it } })
                     }
                     if (appearance.showBorder) {
                         Text("Border Width — ${appearance.borderWidthDp}dp", style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = appearance.borderWidthDp.toFloat(),
-                            onValueChange = { v -> update { p -> p[SubtitleAppearance.KEY_BORDER_WIDTH] = v.toInt() } },
+                            onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_BORDER_WIDTH] = v.toInt() } },
                             valueRange = 1f..4f
                         )
                     }
@@ -347,7 +347,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                                         RoundedCornerShape(8.dp)
                                     )
                                     .clickableNoIndication {
-                                        update { p -> p[SubtitleAppearance.KEY_TEXT_COLOR] = color }
+                                        update { p -> p[SubtitleAppearanceStore.KEY_TEXT_COLOR] = color }
                                     }
                             )
                         }
@@ -361,7 +361,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     Text("Font Size — ${"%.0f".format(appearance.fontScale * 100)}%", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Slider(
                         value = appearance.fontScale,
-                        onValueChange = { v -> update { p -> p[SubtitleAppearance.KEY_FONT_SCALE] = v } },
+                        onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_FONT_SCALE] = v } },
                         valueRange = 0.75f..2f
                     )
                 }

@@ -119,39 +119,37 @@ jobs:
             --title "Hasikit $VERSION" \
             --notes "Production release (R8-minified; signed with the stable upload keystore — KEYSTORE_* secrets override).
 
-          **What is new in 1.1.4**
-          - WAVY progress indicators (Material 3 Expressive style, m3.material.io
-            reference): LinearWavyProgressIndicator where there is space (download
-            rows in Home and Library, updater dialog) and CircularWavyProgressIndicator
-            where space is tight (buttons, search spinners) — the whole app now uses
-            the pixel wavy look
-          - NEW default theme: Material 3 Expressive (m3.spec.io / PixelPlayerOSS
-            reference) generated from the SAME Pixel Purple tint — full M3 token set,
-            expressive typography and shapes. Settings → Appearance lets you switch
-            between Expressive and the previous Glass look any time
-          - The \"Join channel\" popup now joins IN-APP through TDLib — no more
-            opening Chrome links (the app is the Telegram client)
-          - Fixed the big gap between the chat input and the keyboard in Chat with
-            Maintainer and Request Content
-          - Request Content: the Type field now opens the SAME wheel pop-up as the
-            Year field
-          - Chat with Maintainer: new ATTACH FILES button — send any file to
-            @hasikit_m_bot as a Telegram document (documents render as file bubbles)
-          - Download notification: Pause / Stop actions, live progress, and a clear
-            \"Downloaded\" state once a file completes — notifications follow the app
-            language (Hindi by default)
-          - Library: List / Gallery view toggle for downloads, and long-press on any
-            download now opens the SAME action sheet as Home (play, info, favorite,
-            watch later, share, forward, delete…)
-          - Removed the light line over the Home search bar
-          - Language: Hindi is the app-wide DEFAULT (notifications included);
-            Hindi / English selector right on the login screen; language switching
-            now works on the first tap (no second click needed); \"fully translated\"
-            badge removed — every language is complete
-          - Player controls: only the controls the player actually renders are
-            listed in Advanced Settings, and ALL of them are enabled by default
+          **What is new in 1.1.6**
+          - रक्षणम् (Save For Later): \"Add to Favorites\" and \"Add to Watch Later\" were
+            the same feature — now ONE single action with the exact same title
+            everywhere (long-press sheet on Home and Library). The Library Saved tab
+            shows one merged list; your old saved videos all still appear
+          - Download queue: when one video finishes, the NEXT one starts
+            automatically. Per-video notifications with live progress; on completion
+            the SAME notification flips to \"Downloaded: …\" (Metrolist-style)
+          - Player lock screen: the unlock button disappears by itself after 2
+            seconds; tap anywhere to show/hide it — always clickable when visible
+          - Pinch-zoom no longer turns the screen black while scaling
+          - Double-tap pause now RESUMES on the second double tap; hold-to-2x speed
+            works on BOTH sides of the screen
+          - Progress bar: simple (non-wavy) line, tap anywhere to play from there,
+            stays visible while you hold it, and shows BOTH timestamps (current ➜
+            target) while scrubbing
+          - Full screen: when the player controls hide, the status bar / time /
+            battery hide too — the whole screen is video
+          - Subtitle appearance editor in Advanced Settings: background on/off,
+            color, opacity, corner radius, border, drop shadow instead of
+            background, text color, font size — with a real-time live preview
+          - Long subtitle lists now scroll
+          - Video end: plays the next video automatically; with none left, playback
+            stops with a Play Again button (no silent restart). No more portrait
+            flash between videos
+          - Play any video from your gallery/device inside the Hasikit player
+            (folder icon on Home)
+          - The updater always jumps straight to the latest release (1.1.5 users
+            get 1.1.6 directly — and every future release works the same way)
 
-          Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere." \
+          Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere. \
             --latest \
             "$APK_DIR"/hasikit-*.apk
           fi

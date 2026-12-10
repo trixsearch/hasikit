@@ -266,8 +266,8 @@ fun PlayerScreen(
     // v1.1.6 (issue #12): subtitle appearance (Advanced Settings → Subtitle Appearance)
     // drives the Compose subtitle overlay + hides Media3's built-in subtitle view.
     val subtitleAppearance by context.settingsDataStore.data
-        .map { prefs -> com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearance.read(prefs) }
-        .collectAsState(initial = com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearance.DEFAULTS)
+        .map { prefs -> com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearanceStore.read(prefs) }
+        .collectAsState(initial = com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearanceStore.DEFAULTS)
     // v1.1.6 (issue #12): live cues rendered through the customizable overlay.
     val cues by player.cues.collectAsState()
     // v1.1.6 (issue #12): external (gallery / ACTION_VIEW) videos skip ALL DB writes —
