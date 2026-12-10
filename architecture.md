@@ -264,12 +264,15 @@ Rules:
 - `restoreFromTrash(title)` called by `startDownload` before enqueuing — restores instantly if match found in `.trash/`
 - Trash folder: `<Movies parent>/.trash/` created on demand
 - reconcileStaleDownloads on startup: FAILED-but-downloaded rows heal to COMPLETED; dead DOWNLOADING rows reset to PAUSED; QUEUED rows are left to the queue pump
+- **v1.1.8 (issue #17) — series-cancel stability**: `DownloadWorker.copyToDestination` NEVER records TDLib's volatile cache path as the permanent `localPath` (a failed copy retries honestly instead); `verifyDownloadedFiles` treats any localPath inside `filesDir/tdlib` as invalid and heals it; `stopDownload` on an already-COMPLETED task is a DB no-op. Root cause fixed: canceling E3–E5 evicted E1/E2's cache-backed rows and the DB↔disk reconciliation loop then reset them to not-downloaded — "canceling E3-E5 also deleted E1 and E2"
 
 ---
 
 ## Playback Architecture
 
 `HasikitPlayer` is a Hilt singleton wrapping Media3 ExoPlayer 1.5.1.
+
+**v1.1.8 (issue #17) — VLC parity:** the player screen's extra sheets live in `ui/screens/player/VlcPlayerSheets.kt` — the ONE merged Audio+Subtitles sheet (VLC merged the two buttons), the Jump-to-time dialog (mm:ss / hh:mm:ss) and the Equalizer sheet (presets + per-band sliders) driven by `player/EqualizerController.kt`, which attaches `android.media.audiofx.Equalizer` to the ExoPlayer audio session and never breaks playback on unsupported sessions. The seekbar row follows VLC: LEFT clock = current position (+ buffered %), RIGHT clock = total duration, tap to flip to −time-left. While locked, a horizontal swipe anywhere unlocks (VLC's swipe-to-unlock). `util/DiagLog.kt` keeps an in-memory ring buffer of the playback pipeline's key events (HasikitPlayer → PlayerViewModel.resolvePlayUrl → TdlibStreamDataSource) which — together with the stack trace and the relevant source excerpts in `PlaybackCodeMap` — is written into the debug-report TEXT FILE (`util/FeedbackReporter.kt`) that the maintainer chat auto-attaches as a Telegram document.
 
 ```
 User selects video
@@ -399,6 +402,8 @@ Does not store hidden downloads. Validates file existence before showing resume 
 
 Settings stored in DataStore (`hasikit_settings`). Shared across `SettingsViewModel` and `PlayerScreen`.
 
+**v1.1.8 (issue #17) — Metrolist navigation structure:** the main Settings screen renders one ROW per category; every category is a dedicated Navigation Compose destination that reuses the SAME section composables (`ui/screens/settings/SettingsSubScreens.kt`) — one implementation, two layouts. New keys below.
+
 | Key | Type | Default | Purpose |
 |---|---|---|---|
 | theme | String | "system" | Light / Dark / System |
@@ -422,6 +427,8 @@ Settings stored in DataStore (`hasikit_settings`). Shared across `SettingsViewMo
 | subtitle_font_scale | Float | 1.0 | v1.1.6 — font size scale (0.75–2.0) |
 | parallel_downloads | Boolean | false | Sequential (default) / parallel transfers |
 | player_control_layout | String | default set | Which player top-bar controls are enabled |
+| use_external_player | Boolean | false | v1.1.8 — videos open in the chosen external player app |
+| external_player_package | String | "" | v1.1.8 — pinned external player package ("" = ask every time) |
 
 ---
 

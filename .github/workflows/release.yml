@@ -119,43 +119,31 @@ jobs:
             --title "Hasikit $VERSION" \
             --notes "Production release (R8-minified; signed with the stable upload keystore — KEYSTORE_* secrets override).
 
-          **What is new in 1.1.7** (all 28 points of issue #15)
-          - Download manager: deleted/externally-removed or cache-cleared files no
-            longer show as \"already downloaded\" — the database heals against the
-            real file on disk, so re-download always works
-          - Download queue: stable selection order in Library (files keep their
-            place while downloading; the app knows which file was selected first —
-            jarvis2f/telegram-files + Metrolist patterns)
-          - Notifications: a completed download can never flip back to
-            \"downloading\" again; Pause/Stop buttons are state-aware (dead buttons
-            just dismiss)
-          - Search: only files with streaming capacity open in the player (others
-            show a hint + the download way), and search results are SAVED — they are
-            still there when you come back from the player
-          - History tab: Play only when the file is on the device, Download
-            otherwise; share the FILE (when present) or the Telegram link / copy
-            link; multi-select bulk sharing; Metrolist-style sorting
-          - \"Open in (other app)\" as the LAST action of the long-press video menu —
-            hand any video to VLC / MX Player
-          - Playback: Matroska/MKV streaming fixed (tail-clamped windows, edge
-            read-ahead, longer byte patience) — the error-code-2000 failure on MKV
-            seeks is gone
-          - Player errors: Retry + Send Feedback (full debug report through the
-            maintainer chat) + Open in
-          - Updates: checked 12 times a day (every 2 h) and on every explicit tap —
-            always straight to the LATEST release (never via intermediate versions)
-          - Wavy indicators: half the animation speed, true sine curve (no more
-            conical look), fixed height, TalkBack labels, ≥3:1 contrast
-          - Appearance: यादृच्छिक (Random) accent — Metrolist-style per-video
-            dynamic theming
-          - Settings: new Updates section with changelog (no nightly builds — we
-            have none); Storage is a first-level section with the save-to-gallery
-            toggle (moved out of Downloads — no duplicate settings)
-          - Library: list ↔ gallery toggle with smooth animation + sorting tabs;
-            pull-to-refresh uses the wavy loader
-          - Home folder icon REMOVED — local device videos are imported from the new
-            Library → Local tab (files, a folder, or the whole phone — VLC-style
-            references, nothing is copied)
+          **What is new in 1.1.8** (all points of issue #17 — VLC + Metrolist parity)
+          - VLC-parity player: ONE merged Audio & Subtitles button (single sheet),
+            Jump to time (mm:ss / hh:mm:ss), audio Equalizer (presets + bands),
+            file title in the top bar, LEFT current clock / RIGHT total time —
+            tap it to flip to \"-time left\" (VLC's exact toggle), swipe to unlock
+          - Player: Use External Player setting — pick the app that opens every
+            video (or Ask every time); switch off to return to the built-in player
+          - Settings (Metrolist structure): the main screen is a clean list of
+            category ROWS — Account / Sources / Player / Haptics / Downloads /
+            Storage / Appearance / Language / Updates / Advanced / Request / About
+            each open their own sub-screen
+          - Updates screen: Check for Updates + the ALL-VERSIONS scrollable
+            changelog (every release's notes — and it scrolls now) + Share this
+            APK (Metrolist)
+          - Storage Management now holds ALL storage things: stats, the
+            save-to-gallery toggle and the granular clearing with Apply
+          - Error feedback: Send Feedback now delivers a TEXT FILE (auto-attached
+            .txt document in the maintainer chat) containing the full stack trace,
+            the playback-pipeline diagnostics and the relevant source code map —
+            not a chat message
+          - Downloads: canceling E3–E5 can NEVER delete E1/E2 again — a completed
+            download is never recorded against TDLib's volatile cache path
+            (root cause of the series bug), stopping a COMPLETED task is a no-op
+          - Default source channel: users are subscribed AUTOMATICALLY in the
+            background — no join popup (it only appears if the silent join fails)
 
           Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere." \
             --latest \
