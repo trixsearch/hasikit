@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.trixsearch.hasikit.data.local.dao.VideoDao
 import com.trixsearch.hasikit.data.local.entities.DownloadEntity
 import com.trixsearch.hasikit.data.local.entities.FavoriteEntity
+import com.trixsearch.hasikit.data.local.entities.LocalVideoEntity
 import com.trixsearch.hasikit.data.local.entities.VideoEntity
 import com.trixsearch.hasikit.data.local.entities.VideoFtsEntity
 import com.trixsearch.hasikit.data.local.entities.WatchHistoryEntity
@@ -21,11 +22,13 @@ import com.trixsearch.hasikit.data.local.entities.WatchProgressEntity
         DownloadEntity::class,
         FavoriteEntity::class,
         WatchLaterEntity::class,
-        WatchHistoryEntity::class
+        WatchHistoryEntity::class,
+        LocalVideoEntity::class
     ],
     // Version 4: added fileName/caption columns to videos + FTS4 virtual table videos_fts
     // Version 5: added nullable infoText/infoUrl columns to videos (channel info-above-file)
-    version = 5,
+    // Version 6: downloads.queuedAt (stable queue order) + local_videos (VLC-style import)
+    version = 6,
     exportSchema = false
 )
 abstract class HasikitDatabase : RoomDatabase() {
@@ -128,6 +131,34 @@ abstract class HasikitDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `videos` ADD COLUMN `infoText` TEXT")
                 db.execSQL("ALTER TABLE `videos` ADD COLUMN `infoUrl` TEXT")
+            }
+        }
+
+        // Migration 5→6 (v1.1.7, issue #15):
+        //  - downloads.queuedAt: enqueue timestamp → the Library download list keeps
+        //    stable selection order instead of reshuffling on progress writes.
+        //  - local_videos: reference-only imports of device videos (VLC model) for the
+        //    new Library → Local tab.
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `downloads` ADD COLUMN `queuedAt` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `local_videos` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uri` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`size` INTEGER NOT NULL DEFAULT 0, " +
+                        "`durationMs` INTEGER NOT NULL DEFAULT 0, " +
+                        "`folderName` TEXT NOT NULL DEFAULT '', " +
+                        "`addedAt` INTEGER NOT NULL DEFAULT 0)"
+                )
+                // UNIQUE index on uri — matches the entity declaration so Room's
+                // post-migration schema validation passes; re-imports are IGNOREd.
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_local_videos_uri` ON `local_videos` (`uri`)"
+                )
             }
         }
     }

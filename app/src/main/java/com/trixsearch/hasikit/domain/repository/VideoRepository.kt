@@ -59,6 +59,13 @@ interface VideoRepository {
     // Clear all downloaded files and DB entries — does NOT remove login session
     suspend fun clearAllStorage()
 
+    // ── Local videos (v1.1.7, issue #15 pt.26) ────────────────────────────────
+    // Imported device videos — reference URIs, VLC-style import (no copying)
+    fun getLocalVideos(): Flow<List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>>
+    suspend fun insertLocalVideos(videos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>)
+    suspend fun deleteLocalVideo(id: Long)
+    suspend fun clearLocalVideos()
+
     // ── Favorites ─────────────────────────────────────────────────────────────
     // Returns full Video objects joined from videos table — no separate lookup needed
     fun getFavoriteVideos(): Flow<List<Video>>

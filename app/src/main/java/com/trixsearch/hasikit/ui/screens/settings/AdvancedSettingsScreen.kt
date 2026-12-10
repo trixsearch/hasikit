@@ -67,29 +67,11 @@ fun AdvancedSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // PDF fix (duplicated settings): Advanced Settings > Cache AND its
-            // Storage Management sub-screen had the same clear-actions. They are
-            // merged into ONE place — the Storage Management screen (stats,
-            // checkboxes, Apply, and the hidden Force Telegram Reset danger zone).
-            item {
-                SettingsGroup("Storage & Cache", Icons.Default.Storage) {
-                    ListItem(
-                        headlineContent = { Text("Storage Management", fontWeight = FontWeight.Medium) },
-                        supportingContent = {
-                            Text(
-                                if (cacheSize > 0L) "Cache ${formatAdvBytes(cacheSize)} — clear cache, downloads, thumbnails, player cache"
-                                else "Clear cache, downloads, thumbnails, player cache",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        leadingContent = { Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable {
-                            navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.StorageManagement.route)
-                        }
-                    )
-                }
-            }
+            // v1.1.7 (issue #15 pt.22): the Storage Management entry moved to the
+            // FIRST-LEVEL Settings → Storage section (Metrolist structure; request:
+            // "make sure there must not be two of similar settings"). This screen keeps
+            // only genuinely advanced options — download scheduling, aspect ratio,
+            // control layout.
 
             // v1.1.2: download scheduling — sequential by default ("first a file will
             // download then only second starts"), parallel via this switch; the active

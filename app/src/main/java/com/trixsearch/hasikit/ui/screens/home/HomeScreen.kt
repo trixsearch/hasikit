@@ -189,36 +189,12 @@ fun HomeScreen(
                     Spacer(Modifier.width(10.dp))
                     Text("Hasikit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.5.sp)
                     Spacer(Modifier.weight(1f))
-                    // v1.1.6 (issue #12): "Allow app Player to play outside videos too,
-                    // like a video from a gallery can be played" — pick any video from
-                    // the device (SAF picker) and play it in the Hasikit player.
-                    val galleryPicker = rememberLauncherForActivityResult(
-                        contract = ActivityResultContracts.OpenDocument()
-                    ) { uri ->
-                        if (uri != null) {
-                            // Persist read permission so the player can re-open it after
-                            // recomposition/process death.
-                            runCatching {
-                                context.contentResolver.takePersistableUriPermission(
-                                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                )
-                            }
-                            navController.navigate(
-                                Screen.Player.createRoute("external_${uri.toString()}")
-                            )
-                        }
-                    }
-                    IconButton(onClick = {
-                        Haptics.tap()
-                        galleryPicker.launch(arrayOf("video/*"))
-                    }) {
-                        Icon(
-                            Icons.Default.FolderOpen,
-                            contentDescription = "Play video from device",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    // v1.1.7 (issue #15 pt.26): the old FolderOpen "play video from
+                    // device" icon is REMOVED from Home ("there is some unwanted folder
+                    // icon, I think it is for open videos from local device, but no
+                    // that's not the way to open it in the player"). Local device
+                    // videos are now imported from Library → Local (files / folder /
+                    // whole phone) — the VLC-style import — and played from there.
                 }
                 Spacer(Modifier.height(10.dp))
                 PixelSearchBar(

@@ -353,6 +353,9 @@ class SettingsViewModel @Inject constructor(
                     Log.d(TAG, "clearPlayerCache — removed $deleted TDLib cache files from ${tdlibFiles.absolutePath}")
                 }
                 Log.d(TAG, "FIX #7 — Player cache cleared")
+                // v1.1.7 (issue #15 pt.11): physical files were deleted — heal the DB
+                // immediately so a re-download works instead of "already downloaded".
+                downloadManager.reconcileNow()
                 refreshStorageStats()
             } catch (e: Exception) {
                 Log.e(TAG, "FIX #7 — Failed to clear player cache", e)
@@ -412,6 +415,10 @@ class SettingsViewModel @Inject constructor(
                 val sizeAfter = calcCacheSize()
                 Log.d(TAG, "clearCache — done: deletedFiles=$deletedFiles deletedBytes=$deletedBytes sizeAfter=$sizeAfter bytes")
                 _cacheSize.value = sizeAfter
+                // v1.1.7 (issue #15 pt.11): clear-cache deleted physical files —
+                // reconcile the download rows NOW so re-download works instead of the
+                // app "recognising it not to download" (phantom already-downloaded).
+                downloadManager.reconcileNow()
                 refreshStorageStats()
             } catch (e: Exception) {
                 Log.e(TAG, "clearCache — failed", e)
@@ -489,6 +496,7 @@ class SettingsViewModel @Inject constructor(
                 repository.clearAllStorage()
 
                 Log.d(TAG, "clearAllStorage — complete: deletedFiles=$deletedFiles deletedBytes=$deletedBytes; Telegram session preserved")
+                downloadManager.reconcileNow()
                 refreshStorageStats()
             } catch (e: Exception) {
                 Log.e(TAG, "clearAllStorage — failed", e)
@@ -654,6 +662,13 @@ private fun allSections(): List<SettingsSection> = listOf(
     SettingsSection("downloads", t("settings_downloads"), Icons.Default.Download, listOf("download", "wifi", "network", "location", "folder")),
     SettingsSection("appearance", t("settings_appearance"), Icons.Default.Palette, listOf("appearance", "theme", "dark", "light", "color")),
     SettingsSection("language", t("settings_language"), Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
+    // v1.1.7 (issue #15 pt.22): STORAGE is now a FIRST-LEVEL section (Metrolist
+    // structure): stats + save-to-gallery toggle + Storage Management entry — the
+    // old split (gallery toggle in Downloads, management in Advanced) is gone.
+    SettingsSection("storage", t("settings_storage"), Icons.Default.Storage, listOf("storage", "cache", "gallery", "save", "space", "clear")),
+    // v1.1.7 (issue #15 pt.20): Metrolist-style Updates section (check + changelog);
+    // NO nightly-builds option because Hasikit has no nightly builds (request).
+    SettingsSection("updates", t("settings_updates"), Icons.Default.Update, listOf("update", "version", "changelog", "release", "whats new")),
     // Advanced settings section — dangerous options moved here from main settings
     SettingsSection("advanced", t("settings_advanced"), Icons.Default.Tune, listOf("advanced", "cache", "clear", "delete", "telegram", "reset", "aspect", "ratio", "custom")),
     SettingsSection("request", t("settings_request"), Icons.Default.MovieFilter, listOf("request", "movie", "anime", "series", "content", "bot")),
@@ -679,6 +694,10 @@ fun SettingsScreen(
     val joinedChats by viewModel.joinedChats.collectAsState()
     val isLoadingChats by viewModel.isLoadingChats.collectAsState()
     val galleryVisible by viewModel.galleryVisible.collectAsState()
+    // v1.1.7 (issue #15 pt.21/22): storage stats for the first-level Storage section
+    val cacheSize by viewModel.cacheSize.collectAsState()
+    val storageUsed by viewModel.storageUsed.collectAsState()
+    val downloadCount by viewModel.downloadCount.collectAsState()
     val downloadPath by viewModel.downloadPath.collectAsState()
     val resumeAfterCall by viewModel.resumeAfterCall.collectAsState()
     val pauseOnHeadphoneRemoval by viewModel.pauseOnHeadphoneRemoval.collectAsState()
@@ -793,16 +812,30 @@ fun SettingsScreen(
                         )
                         // v1.1.5: touch-vibration section — enable/disable + Sanskrit levels
                         "haptics" -> HapticsSection()
+                        // v1.1.7 (issue #15 pt.22): gallery toggle moved to Storage —
+                        // Downloads keeps ONLY download semantics (wifi / location /
+                        // delete behaviour); no two similar settings remain.
                         "downloads" -> DownloadsSection(
                             wifiOnly = wifiOnly,
                             onWifiOnly = viewModel::setWifiOnly,
-                            galleryVisible = galleryVisible,
-                            onGalleryVisible = viewModel::setGalleryVisible,
                             downloadPath = downloadPath,
                             onPickFolder = viewModel::setDownloadPath,
                             deleteFilesOnDelete = deleteFilesOnDelete,
-                            onDeleteFilesOnDelete = viewModel::setDeleteFilesOnDelete
+                            onDeleteFilesOnDelete = viewModel::setDeleteFilesOnDelete,
+                            galleryVisible = galleryVisible
                         )
+                        // v1.1.7 (issue #15 pt.22): first-level Storage section — stats,
+                        // save-to-gallery toggle, and the Storage Management entry
+                        "storage" -> StorageSection(
+                            downloadCount = downloadCount,
+                            storageUsed = storageUsed,
+                            cacheSize = cacheSize,
+                            galleryVisible = galleryVisible,
+                            onGalleryVisible = viewModel::setGalleryVisible,
+                            onManageStorage = { navController.navigate(Screen.StorageManagement.route) }
+                        )
+                        // v1.1.7 (issue #15 pt.20): Updates — check-now + changelog
+                        "updates" -> UpdatesSection()
                         "appearance" -> AppearanceSection(appTheme, onThemeClick = { showThemeDialog = true })
                         "language" -> LanguageSection(onClick = { navController.navigate(Screen.Language.route) })
                         // Advanced settings navigates to dedicated sub-screen
@@ -869,7 +902,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    // Accent color swatches — pick any of the 9 tints
+                    // Accent color swatches — pick any of the 9 tints + RANDOM
                     androidx.compose.foundation.layout.Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
@@ -887,13 +920,27 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
                     ) {
-                        com.trixsearch.hasikit.ui.theme.AccentTint.entries.drop(5).forEach { tint ->
+                        com.trixsearch.hasikit.ui.theme.AccentTint.entries.drop(5).filter { it != com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM }.forEach { tint ->
                             AccentSwatch(
                                 tint = tint,
                                 selected = accentTint == tint,
                                 onClick = { viewModel.setAccentTint(tint) }
                             )
                         }
+                        // v1.1.7 (issue #15 pt.18): RANDOM — Metrolist-style per-video
+                        // dynamic theming; the app re-themes on every video open.
+                        AccentSwatch(
+                            tint = com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM,
+                            selected = accentTint == com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM,
+                            onClick = { viewModel.setAccentTint(com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM) }
+                        )
+                    }
+                    if (accentTint == com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM) {
+                        Text(
+                            t("theme_random"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             },
@@ -1340,13 +1387,16 @@ private fun AdvancedSection(onClick: () -> Unit) {
 private fun DownloadsSection(
     wifiOnly: Boolean,
     onWifiOnly: (Boolean) -> Unit,
-    galleryVisible: Boolean,
-    onGalleryVisible: (Boolean) -> Unit,
     downloadPath: String,
     onPickFolder: (String) -> Unit,
     // Delete files when deleted in app — true = immediate delete, false = move to trash
     deleteFilesOnDelete: Boolean,
-    onDeleteFilesOnDelete: (Boolean) -> Unit
+    onDeleteFilesOnDelete: (Boolean) -> Unit,
+    // v1.1.7 (issue #15 pt.22): read-only interlock — the Save-to-Gallery toggle
+    // itself now lives in the STORAGE section (Metrolist structure, request:
+    // "maybe save to gallery option is not inside Storage option same as
+    // Metrolist … there must not be two of similar settings").
+    galleryVisible: Boolean = false
 ) {
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -1397,14 +1447,6 @@ private fun DownloadsSection(
             modifier = if (galleryVisible) Modifier.clickable { folderPickerLauncher.launch(null) } else Modifier
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingsToggleRow(
-            icon = Icons.Default.PhotoLibrary,
-            title = t("show_in_gallery"),
-            subtitle = t("show_in_gallery_hint"),
-            checked = galleryVisible,
-            onCheckedChange = onGalleryVisible
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // Delete files when deleted in app — ON = immediate delete, OFF = move to trash folder
         SettingsToggleRow(
             icon = Icons.Default.DeleteForever,
@@ -1417,21 +1459,45 @@ private fun DownloadsSection(
     }
 }
 
-// Storage section shows stats only — dangerous clear actions moved to AdvancedSettings
+// v1.1.7 (issue #15 pt.21 + pt.22): Storage is a Metrolist-style section — stats,
+// the Save-to-Gallery toggle (moved here from Downloads) and the ONE entry to
+// Storage Management (the old duplicate entry in Advanced Settings is removed).
 @Composable
 private fun StorageSection(
     downloadCount: Int,
     storageUsed: Long,
     cacheSize: Long,
-    onClearCache: () -> Unit,
-    onClearAll: () -> Unit
+    galleryVisible: Boolean,
+    onGalleryVisible: (Boolean) -> Unit,
+    onManageStorage: () -> Unit
 ) {
-    SettingsGroup("Storage", Icons.Default.Storage) {
+    SettingsGroup(t("settings_storage"), Icons.Default.Storage) {
         SettingsInfoRow(Icons.Default.VideoFile, "Downloaded Videos", "$downloadCount file" + if (downloadCount != 1) "s" else "")
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsInfoRow(Icons.Default.Download, "Downloads Used", formatBytes(storageUsed))
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsInfoRow(Icons.Default.Cached, "Cache Size", formatBytes(cacheSize))
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // v1.1.7 (issue #15 pt.22): Save-to-Gallery toggle — lives HERE now
+        // ("maybe save to gallery option is not inside Storage option same as
+        // Metrolist"), not in Downloads. One place, no duplicates.
+        SettingsToggleRow(
+            icon = Icons.Default.PhotoLibrary,
+            title = t("show_in_gallery"),
+            subtitle = t("show_in_gallery_hint"),
+            checked = galleryVisible,
+            onCheckedChange = onGalleryVisible
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // ONE entry to Storage Management (cache thumbnails / player cache /
+        // downloads clearing with sizes — the Metrolist-style storage manager)
+        ListItem(
+            headlineContent = { Text(t("manage_storage"), fontWeight = FontWeight.Medium) },
+            supportingContent = { Text(t("storage_management_hint"), style = MaterialTheme.typography.bodySmall) },
+            leadingContent = { Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable { Haptics.tap(); onManageStorage() }
+        )
     }
 }
 
@@ -1520,32 +1586,121 @@ private fun HapticsSection() {
     }
 }
 
+/**
+ * v1.1.7 (issue #15 pt.20): Metrolist-style UPDATES section.
+ *
+ * Request: "Metrolist put Changelogs too in there Update session, copy there
+ * Updates session of Settings too, the thing is that we don't have nightly
+ * builds yet so don't put that option, keep rest of the things as it is".
+ *
+ *  - current version row
+ *  - "Check for Updates" — explicit tap (checks run automatically 12x/day)
+ *  - "What's new (changelog)" — the latest release notes from GitHub
+ *  - NO nightly-builds row (Hasikit has none)
+ */
 @Composable
-private fun AboutSection(onOpenChat: () -> Unit) {
+private fun UpdatesSection() {
     val context = LocalContext.current
-    // v1.1.5 update policy (request): the About row NO LONGER auto-checks on every
-    // Settings visit — checks run on app open / day change (HomeViewModel) and ONLY
-    // on an explicit tap here. No-update → the M3 animated "already latest" popup.
     var update by remember { mutableStateOf<com.trixsearch.hasikit.update.AppUpdate?>(null) }
     var checking by remember { mutableStateOf(false) }
     var upToDate by remember { mutableStateOf(false) }
+    var changelogVersion by remember { mutableStateOf<String?>(null) }
+    var changelogNotes by remember { mutableStateOf<String?>(null) }
+    var showChangelog by remember { mutableStateOf(false) }
+    var loadingChangelog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
     val runCheck: () -> Unit = {
         if (!checking) {
             scope.launch {
                 checking = true
-                update = com.trixsearch.hasikit.update.AppUpdateChecker(context).checkForUpdate()
+                val checker = com.trixsearch.hasikit.update.AppUpdateChecker(context)
+                checker.markCheckedNow()
+                update = checker.checkForUpdate()
                 checking = false
                 if (update == null) upToDate = true
             }
         }
     }
+
     update?.let { u ->
         com.trixsearch.hasikit.update.UpdateDialog(update = u, onDismiss = { update = null })
     }
     if (upToDate) {
         com.trixsearch.hasikit.update.UpToDateDialog(onDismiss = { upToDate = false })
     }
+    if (showChangelog) {
+        AlertDialog(
+            onDismissRequest = { showChangelog = false },
+            icon = { Icon(Icons.Default.NewReleases, null) },
+            title = { Text("${t("whats_new")} — v${changelogVersion ?: BuildConfig.VERSION_NAME}") },
+            text = {
+                if (loadingChangelog) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) { com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(28.dp), strokeWidth = 2.dp) }
+                } else {
+                    Text(changelogNotes ?: t("changelog_empty"), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showChangelog = false }) { Text(t("ok")) } }
+        )
+    }
+
+    SettingsGroup(t("settings_updates"), Icons.Default.Update) {
+        // Current version
+        SettingsInfoRow(Icons.Default.Info, t("current_version"), "v${BuildConfig.VERSION_NAME}")
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // Check now — the explicit tap the request keeps ("when clicked to check")
+        ListItem(
+            headlineContent = {
+                Text(
+                    if (checking) t("checking_updates")
+                    else if (update == null) t("update_check_now")
+                    else t("update_available_short").replace("%1", update!!.versionName),
+                    fontWeight = FontWeight.Medium,
+                    color = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+            },
+            supportingContent = { Text(t("updates_hint"), style = MaterialTheme.typography.bodySmall) },
+            leadingContent = {
+                if (checking) com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.Update, null, tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable { Haptics.tap(); runCheck() }
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // Changelog row — fetches the latest release notes (Metrolist's "What's new")
+        ListItem(
+            headlineContent = { Text(t("update_changelog_row"), fontWeight = FontWeight.Medium) },
+            supportingContent = { Text(t("changelog_hint"), style = MaterialTheme.typography.bodySmall) },
+            leadingContent = { Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable {
+                Haptics.tap()
+                showChangelog = true
+                if (changelogNotes == null) {
+                    scope.launch {
+                        loadingChangelog = true
+                        val info = com.trixsearch.hasikit.update.AppUpdateChecker(context).fetchLatestReleaseInfo()
+                        changelogVersion = info?.first
+                        changelogNotes = info?.second
+                        loadingChangelog = false
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AboutSection(onOpenChat: () -> Unit) {
+    val context = LocalContext.current
+    // v1.1.7 (issue #15 pt.20): the update-check row moved to the dedicated
+    // UPDATES section (Metrolist-style); About keeps the app info + links + chat.
     SettingsGroup(t("settings_about"), Icons.Default.Info) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1577,32 +1732,6 @@ private fun AboutSection(onOpenChat: () -> Unit) {
                 )
             }
         }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // PDF: manual "check for updates" — same feed the automatic startup check uses
-        ListItem(
-            headlineContent = {
-                Text(
-                    if (checking) t("checking_updates")
-                    else if (update == null) t("check_for_updates")
-                    else t("update_available_short").replace("%1", update!!.versionName),
-                    fontWeight = FontWeight.Medium,
-                    color = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                )
-            },
-            supportingContent = {
-                Text(
-                    if (update != null) t("tap_to_download")
-                    else t("check_updates_hint"),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            },
-            leadingContent = {
-                if (checking) CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Update, null, tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            },
-            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-            modifier = Modifier.clickable { Haptics.tap(); runCheck() }
-        )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsLinkRow(
             icon = Icons.Default.Code,
@@ -1704,15 +1833,38 @@ private fun AccentSwatch(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val color = AccentPalette.primary(tint)
+    // v1.1.7 (issue #15 pt.18): the RANDOM swatch shows a Shuffle icon over a
+    // multi-color sweep — it is a MODE, not a single color.
+    val isRandom = tint == AccentTint.RANDOM
+    val color = if (isRandom) androidx.compose.ui.graphics.Color(0xFF6750A4) else AccentPalette.primary(tint)
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
             .size(34.dp)
             .clickable { Haptics.tap(); onClick() }
-            .background(color, CircleShape),
+            .background(
+                if (isRandom) androidx.compose.ui.graphics.Brush.sweepGradient(
+                    listOf(
+                        androidx.compose.ui.graphics.Color(0xFFEC407A),
+                        androidx.compose.ui.graphics.Color(0xFFFF7043),
+                        androidx.compose.ui.graphics.Color(0xFFFFCA28),
+                        androidx.compose.ui.graphics.Color(0xFF66BB6A),
+                        androidx.compose.ui.graphics.Color(0xFF29B6F6),
+                        androidx.compose.ui.graphics.Color(0xFF5C6BC0),
+                        androidx.compose.ui.graphics.Color(0xFFEC407A)
+                    )
+                ) else androidx.compose.ui.graphics.SolidColor(color),
+                CircleShape
+            ),
         contentAlignment = Alignment.Center
     ) {
-        if (selected) {
+        if (isRandom) {
+            Icon(
+                Icons.Default.Shuffle,
+                contentDescription = t("theme_random"),
+                tint = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        } else if (selected) {
             Icon(
                 Icons.Default.Check,
                 contentDescription = null,

@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -170,12 +173,23 @@ fun EndedOverlay(
 /**
  * Playback error panel. The Retry button (W9 fix) re-resolves the stream URL when the
  * original play URL is empty — previously it was a no-op in the streaming path.
+ *
+ * v1.1.7 (issue #15 pt.7 + pt.9): alongside Retry the panel now offers
+ *  - "Open in (other app)" — hand the file to VLC/MX Player when the in-app
+ *    player can't handle it, and
+ *  - "Send feedback" — composes a full DEBUG REPORT (app version, device,
+ *    Android, error code/HTTP, video id + title, play URL) and routes it to the
+ *    maintainer chat screen pre-filled, exactly as requested: "each of these time
+ *    give a send feedback option, with whole debug report in text … this report
+ *    is sent through the chat screen of chat with maintainer".
  */
 @Composable
 fun ErrorOverlay(
     error: HasikitPlayer.PlaybackError,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSendFeedback: (() -> Unit)? = null,
+    onOpenInExternal: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier.padding(24.dp),
@@ -190,5 +204,21 @@ fun ErrorOverlay(
         Text(error.message, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
         Button(onClick = onRetry, colors = ButtonDefaults.buttonColors()) { Text("Retry") }
+        if (onSendFeedback != null) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onSendFeedback) {
+                Icon(Icons.Default.BugReport, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Send Feedback")
+            }
+        }
+        if (onOpenInExternal != null) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOpenInExternal) {
+                Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open in (other app)")
+            }
+        }
     }
 }

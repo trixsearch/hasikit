@@ -50,6 +50,11 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Subtitle Customization (background, radius, border, shadow, color, size) | ✅ Done |
 | Play Device/Gallery Videos in Player | ✅ Done |
 | Sequential Download Queue with Auto-Advance | ✅ Done |
+| Download-state self-healing (DB ↔ disk reconciliation) | ✅ Done |
+| Local device video import (VLC-style references) | ✅ Done |
+| Per-video random dynamic theming (Metrolist-style) | ✅ Done |
+| In-app feedback with debug report via maintainer chat | ✅ Done |
+| Updates section with changelog | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 | Chromecast | 🔜 Planned |
 
@@ -86,6 +91,9 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Searches video-type messages (caption + text) and document-type messages (MKV/large files)
 - Full channel history scan as fallback for file name and caption matching
 - "Searching Telegram…" spinner during active search
+- Streamable-only click gating: rows without streaming capacity show a hint instead of opening a player that can never start, and the download button stays the way in
+- Search results are SAVED: the SearchViewModel is NavGraph-scoped, and the merged results are cached in the HomeViewModel session catalog — returning from the player (or switching tabs) restores the exact result list
+- Search-only results now actually play: the player resolves videoIds against the session catalog (feed + search overlay), so Telegram-search hits carry their real Telegram file id
 - Clear search restores full feed
 
 ### Media Player
@@ -106,7 +114,11 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Immersive full screen: when player controls hide, the status bar and navigation bar hide with them (time/battery disappear); swiping reveals them transiently
 - Progress bar: simple (non-wavy) slider, tap anywhere to jump straight to that position, controls stay visible while held, and scrubbing shows BOTH timestamps (current ➜ target)
 - End of video: plays the next video automatically; with no queue left, playback stops with a Play Again button (no silent auto-restart)
-- Gallery playback: pick any video from the device (Home → folder icon) and play it in the Hasikit player (also handles ACTION_VIEW intents from other apps)
+- Gallery/device playback: any video on the phone plays in the Hasikit player — imported from Library → Local (files, a folder, or the whole phone via MediaStore; also handles ACTION_VIEW intents from other apps)
+- "Open in (other app)": the last action of the long-press video menu hands the file to an external player (VLC, MX Player…) via FileProvider / the Telegram link
+- Playback errors: Retry + Send Feedback + Open in — Send Feedback composes a full debug report (app version, device, Android, error code/HTTP, video context) and routes it pre-filled into the maintainer chat
+- Matroska/MKV streaming hardened: tail-clamped TDLib download windows (the Cues index at the file end is readable), read-ahead at the prefix edge (no window resets that discarded buffered bytes), and 40–45 s byte patience — fixes the error-code-2000 (IO_UNSPECIFIED) failures on MKV seeks
+- यादृच्छिक (Random) theme mode: every video that opens rolls a hash-stable random accent — Metrolist-style per-video dynamic theming
 - Screen orientation stays locked across auto-advance — no portrait flash between videos
 - Auto-download streamable videos in background when playback begins
 
@@ -156,13 +168,18 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Exponential backoff retry (30s base)
 - Download path always read at enqueue time (not cached)
 - Configurable download location via SAF folder picker
+- Download-state self-healing (v1.1.7): COMPLETED rows whose file no longer exists on disk (deleted externally, cleared by Storage Management, TDLib cache eviction) are automatically reset to not-downloaded — the DB is reconciled against the real filesystem on every table change, on startup and on demand after cache clears, so re-download always works
+- Stable queue order: rows carry a `queuedAt` timestamp and the Library download list sorts by it — items keep their place while downloading and the app knows which file was selected first (jarvis2f/telegram-files + Metrolist queue patterns)
+- State-aware notification buttons: a notification that outlived its worker (ghost "downloading" card) just dismisses instead of pretending to pause/stop a dead transfer; the completed card posts on its own notification id so the FGS teardown can never resurrect the progress card
 
 ### Library
-- **Downloads tab:** active downloads (Downloading / Paused) + downloaded videos with search, sort, bulk select
-  - Sort by: Name, Date, Size, Duration, Channel, Status
+- **Downloads tab:** active downloads (stable selection order — rows never reshuffle while progressing) + downloaded videos with search, sort, bulk select
+  - Sort chips row under the tab row (Series / Name / Newest / Size / Duration / Channel — Metrolist-style sorting tabs) + the full sort menu on the toolbar
+  - List ↔ gallery view toggle with a smooth fade+scale AnimatedContent transition
   - Bulk select: long-press, select all, delete selected, pause/resume selected
 - **Saved tab (रक्षणम् / Save For Later):** ONE merged list — the old "Favorites" and "Watch Later" sections were merged into a single रक्षणम् (Save For Later) action everywhere (long-press sheet on Home and Library); legacy rows from both tables appear and dedupe
-- **History tab:** full viewing history from Room
+- **History tab:** context-aware rows joined with the full video record — Play only when the file is on the device, otherwise a Download (re-fetch) action; Share offers the actual FILE (only when present) or the Telegram link, plus Copy link; long-press multi-select for bulk sharing (files via ACTION_SEND_MULTIPLE + links in text); sorting (newest/oldest/name)
+- **Local tab (v1.1.7):** VLC-style device video import — Import files (SAF multi-picker), Import folder (walked tree), or Import all device videos (MediaStore, permission-gated). Reference URIs only, nothing is copied; every imported video plays through the same player via the external_ route
 - Empty state shown per tab
 
 ### Settings
@@ -170,17 +187,20 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Account: Telegram profile, phone number, username, profile photo
 - Telegram Sources management
 - Player: auto-play, resume after calls, pause on headphone removal, screen-off behavior, video end action
-- Downloads: Wi-Fi only toggle, download location, gallery visibility
-- Appearance: System / Light / Dark theme
-- Language screen (full localization planned)
-- Advanced Settings: clear cache, clear thumbnails, clear player cache, clear all storage, force Telegram reset, custom aspect ratios, subtitle appearance editor (live preview)
+- Downloads: Wi-Fi only toggle, download location, delete behaviour
+- Appearance: System / Light / Dark theme, Expressive/Glass style, 9 accent tints + यादृच्छिक (Random) per-video dynamic theming
+- Language screen (10 languages, Hindi default)
+- Storage (first-level, Metrolist structure): stats, save-to-gallery toggle (moved here from Downloads), one entry to Storage Management
+- Updates (Metrolist-style): current version, Check for Updates (explicit tap), What's new (changelog from the latest release notes) — no nightly-builds row (Hasikit has none)
+- Advanced Settings: parallel downloads, custom aspect ratios, player control layout, subtitle appearance editor (live preview)
 - About: version, developer, GitHub, website, Telegram links
 - Sign Out with confirmation
+- Simplified structure: no two similar settings anywhere (gallery toggle lives only in Storage; Storage Management only in Storage; the update check only in Updates)
 
 ### In-App Updates
 - Checks the GitHub `releases/latest` feed — the updater ALWAYS offers the newest release directly: a user on 1.1.6 when 1.2.0 is out jumps straight to 1.2.0, never forced through intermediate versions
 - Soft prompt for minor bumps (dismissible), forced dialog for major version changes
-- Throttled checks: cold start, day change, or explicit user tap only
+- Throttled checks: every 2 hours while the app is alive (≈12 checks a day), on day change, on cold start, and on every explicit tap
 - Stable upload keystore — every release is signed with the SAME key so updates install directly over the previous version
 
 ### Thumbnail System
@@ -208,18 +228,21 @@ Key architectural decisions:
 - **TDLib Integration Layer** — auth, channel loading, media fetch, and file download are isolated in `telegram/`
 - **Media3 Singleton Player** — `HasikitPlayer` is a Hilt singleton that survives screen navigation
 - **DataStore Preferences** — settings stored in `hasikit_settings` DataStore, shared across ViewModels
-- **Room Database** — 6 tables covering all persistent state (see below)
+- **Room Database** — 7 tables covering all persistent state (see below)
+- **Self-healing download manager** — the manager owns a continuous DB ↔ disk reconciliation loop (phantom "already downloaded" rows heal automatically)
+- **RandomThemeBus** — a StateFlow the whole app theme follows in Random accent mode; every video start rolls a hash-stable accent
 
 ### Room Database
 
 | Table | Purpose |
 |---|---|
 | `videos` | All video metadata (title, fileId, localPath, isDownloaded, etc.) |
-| `downloads` | Download tasks (state, progress, localPath) |
+| `downloads` | Download tasks (state, progress, localPath, `queuedAt` selection order — v1.1.7) |
 | `watch_progress` | Last position + duration per video |
 | `favorites` | Legacy save rows (v1.1.6: read into the merged रक्षणम् list) |
 | `watch_later` | रक्षणम् (Save For Later) rows — the single save action writes here |
 | `watch_history` | Full viewing history |
+| `local_videos` | v1.1.7: imported device videos — reference URIs (VLC model), never copied |
 
 ---
 

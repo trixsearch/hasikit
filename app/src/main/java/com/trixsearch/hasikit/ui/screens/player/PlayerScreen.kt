@@ -139,6 +139,11 @@ fun PlayerScreen(
     sourceLabel: String = "",
     queue: List<com.trixsearch.hasikit.domain.model.Video> = emptyList(),
     onPlayVideo: (com.trixsearch.hasikit.domain.model.Video) -> Unit = {},
+    // v1.1.7 (issue #15 pt.9): navigate to the maintainer chat with a pre-filled
+    // debug report after a playback error. Null keeps the overlay minimal.
+    onOpenFeedback: (() -> Unit)? = null,
+    // v1.1.7 (issue #15 pt.7): hand the video to an external player app.
+    onOpenInExternal: (() -> Unit)? = null,
     onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
@@ -416,6 +421,11 @@ fun PlayerScreen(
             player.initialize()
             Log.d(TAG, "[RENDERER] player initialized — signalling surface refresh via playerInitialized flag")
             playerInitialized = true
+            // v1.1.7 (issue #15 pt.18): Metrolist-style dynamic theme — every video
+            // that starts rolls the RandomThemeBus (hash-stable: same video → same
+            // palette). No-op while a fixed accent is selected; with RANDOM the
+            // whole app re-themes live as the user moves between videos.
+            com.trixsearch.hasikit.ui.theme.RandomThemeBus.roll(videoId)
             // v1.1.6: external videos never had a saved position — always start at 0.
             val startPos = if (isExternalVideo) 0L else viewModel.getInitialPosition(videoId)
             // W1 fix: streaming resolves to a tdlib-stream:// URI via PlayerViewModel —
@@ -711,6 +721,27 @@ fun PlayerScreen(
                         }
                     }
                 },
+                // v1.1.7 (issue #15 pt.9): Send Feedback — build the whole debug report
+                // (version, device, error, video context) and route it to the
+                // maintainer chat screen pre-filled.
+                onSendFeedback = onOpenFeedback?.let { nav ->
+                    {
+                        val report = com.trixsearch.hasikit.util.buildPlayerFeedbackReport(
+                            stage = "player-error-overlay",
+                            videoId = videoId,
+                            title = title,
+                            fileName = fileName,
+                            playUrl = playUrl,
+                            errorMessage = error!!.message,
+                            httpStatusCode = error!!.httpStatusCode,
+                            errorCode = null
+                        )
+                        com.trixsearch.hasikit.util.PendingFeedback.offer(report)
+                        nav()
+                    }
+                },
+                // v1.1.7 (issue #15 pt.7): Open in — external player fallback
+                onOpenInExternal = onOpenInExternal,
                 modifier = Modifier.align(Alignment.Center)
             )
         }

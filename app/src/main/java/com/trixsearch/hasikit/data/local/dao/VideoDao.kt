@@ -159,7 +159,10 @@ interface VideoDao {
 
     // ── Downloads ─────────────────────────────────────────────────────────────
 
-    @Query("SELECT * FROM downloads")
+    // v1.1.7 (issue #15 pt.2): ordered by queuedAt — SELECTION order. Rows keep
+    // their position in the Library list while they download; ties fall back to
+    // videoId so the order is fully deterministic across recompositions.
+    @Query("SELECT * FROM downloads ORDER BY queuedAt ASC, videoId ASC")
     fun getAllDownloads(): Flow<List<DownloadEntity>>
 
     // Active downloads only (DOWNLOADING or QUEUED) — used for active section in Library
@@ -251,4 +254,22 @@ interface VideoDao {
 
     @Query("DELETE FROM watch_history")
     suspend fun deleteAllWatchHistory()
+
+    // ── Local videos (v1.1.7, issue #15 pt.26) ──────────────────────────────────
+
+    // Imported device videos — reference URIs only, never copied (VLC model).
+    @Query("SELECT * FROM local_videos ORDER BY addedAt DESC")
+    fun getLocalVideos(): Flow<List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLocalVideos(videos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>)
+
+    @Query("SELECT uri FROM local_videos")
+    suspend fun localVideoUris(): List<String>
+
+    @Query("DELETE FROM local_videos WHERE id = :id")
+    suspend fun deleteLocalVideo(id: Long)
+
+    @Query("DELETE FROM local_videos")
+    suspend fun clearLocalVideos()
 }

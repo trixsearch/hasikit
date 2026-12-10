@@ -290,6 +290,16 @@ fun MaintainerChatScreen(
     val messages by viewModel.messages.collectAsState()
     var input by rememberSaveable { mutableStateOf("") }
 
+    // v1.1.7 (issue #15 pt.9): a debug report offered by the player's Send-Feedback
+    // button arrives here and pre-fills the input — the user reviews it and taps
+    // send, and the report lands in the maintainer chat as a normal message
+    // (request: "this report is sent through the chat screen of chat with maintainer").
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.trixsearch.hasikit.util.PendingFeedback.consume()?.let { report ->
+            input = report
+        }
+    }
+
     // v1.1.4: attach-files picker — ANY file type goes to the bot as a document
     val attachLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()

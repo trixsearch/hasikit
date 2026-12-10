@@ -68,6 +68,18 @@ private const val DOWNLOAD_NOTIFICATION_BASE = 1_100_000
 internal fun downloadNotificationId(videoId: String): Int =
     DOWNLOAD_NOTIFICATION_BASE + (kotlin.math.abs(videoId.hashCode()) % 90_000)
 
+// v1.1.7 (issue #15 pt.27): the COMPLETED notification posts on its OWN id. Posting
+// "Downloaded" on the progress id raced the WorkManager foreground-service teardown:
+// the FGS stop re-published the last foreground ("Downloading…") notification AFTER
+// our delayed post, so a finished download sometimes showed "downloading" again —
+// and its Pause/Stop buttons were dead (no worker behind them). A separate id is
+// invisible to the FGS lifecycle; both slots are cancelled by the action receiver.
+internal const val COMPLETED_NOTIFICATION_OFFSET = 500_000
+
+/** Stable per-video notification id for the completed card. */
+internal fun downloadCompletedNotificationId(videoId: String): Int =
+    downloadNotificationId(videoId) + COMPLETED_NOTIFICATION_OFFSET
+
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
     @Assisted private val context: Context,
@@ -365,7 +377,8 @@ class DownloadWorker @AssistedInject constructor(
         ensureChannel()
         val lang = notificationLanguage()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notifId = downloadNotificationId(videoId)
+        // v1.1.7 (issue #15 pt.27): own id — FGS teardown can't touch this slot.
+        val notifId = downloadCompletedNotificationId(videoId)
         val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
             .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
             .setContentTitle(tStatic(lang, "notif_download_complete"))
@@ -375,7 +388,7 @@ class DownloadWorker @AssistedInject constructor(
             .setOngoing(false)
             .build()
         runCatching {
-            // Post on the worker's own id → the shade shows ONE notification per video
+            // Post on the worker's own completed id → the shade shows ONE notification per video
             // whose state flips from progress → completed (request: same notification).
             // A tiny repost delay keeps the FGS teardown from swallowing the final state.
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({

@@ -30,10 +30,28 @@ object WindowMath {
     /**
      * The window to request so that reading at [position] is covered with read-ahead.
      * Always requests [position, position + windowBytes).
+     *
+     * v1.1.7 (issue #15 pt.28): tail clamping — Matroska/MKV keeps its Cues seek
+     * index near the END of the file, and the extractor jumps there on the first
+     * seek (which includes restoring watch position). A window anchored at a
+     * near-end position must still cover the LAST bytes of the file, so when
+     * [position] sits inside the final window the request is re-anchored to
+     * [fileSize - window] and the tail (Cues + EOF) becomes readable. Without
+     * this, tail reads starved and ExoPlayer failed with error code 2000
+     * (IO_UNSPECIFIED from the byte-wait timeouts) on every MKV seek.
      */
     @JvmStatic
-    fun requestFor(position: Long, windowBytes: Long = WINDOW_BYTES): Request =
-        Request(offset = position.coerceAtLeast(0L), limit = windowBytes)
+    fun requestFor(
+        position: Long,
+        windowBytes: Long = WINDOW_BYTES,
+        fileSize: Long = -1L
+    ): Request {
+        val offset = position.coerceAtLeast(0L)
+        val clamped = if (fileSize > 0 && offset + windowBytes > fileSize) {
+            (fileSize - windowBytes).coerceAtLeast(0L)
+        } else offset
+        return Request(offset = clamped, limit = windowBytes)
+    }
 
     /**
      * Bytes servable right now for a read starting at [position] wanting [wanted] bytes.

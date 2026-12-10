@@ -27,11 +27,13 @@ object DatabaseModule {
             // Migration 2→3: adds sourceLabel, isStreamable, uploadDate to videos table
             // Migration 3→4: adds fileName/caption + FTS4 videos_fts (local search index)
             // Migration 4→5: adds nullable infoText/infoUrl (channel info-above-file)
+            // Migration 5→6: downloads.queuedAt + local_videos table (v1.1.7)
             .addMigrations(
                 HasikitDatabase.MIGRATION_1_2,
                 HasikitDatabase.MIGRATION_2_3,
                 HasikitDatabase.MIGRATION_3_4,
-                HasikitDatabase.MIGRATION_4_5
+                HasikitDatabase.MIGRATION_4_5,
+                HasikitDatabase.MIGRATION_5_6
             )
             .build()
     }

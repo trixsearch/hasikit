@@ -12,7 +12,9 @@ data class DownloadEntity(
     val progress: Float,
     val localPath: String?,
     val errorCode: Int?,
-    val downloadId: Long?
+    val downloadId: Long?,
+    // v1.1.7 (issue #15 pt.2): queue position — selection order (see DownloadTask)
+    val queuedAt: Long = 0L
 )
 
 fun DownloadEntity.toDomain() = DownloadTask(
@@ -21,7 +23,8 @@ fun DownloadEntity.toDomain() = DownloadTask(
     progress = progress,
     localPath = localPath,
     errorCode = errorCode,
-    downloadId = downloadId
+    downloadId = downloadId,
+    queuedAt = queuedAt
 )
 
 fun DownloadTask.toEntity() = DownloadEntity(
@@ -30,5 +33,6 @@ fun DownloadTask.toEntity() = DownloadEntity(
     progress = progress,
     localPath = localPath,
     errorCode = errorCode,
-    downloadId = downloadId
+    downloadId = downloadId,
+    queuedAt = queuedAt
 )

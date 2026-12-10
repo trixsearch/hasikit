@@ -37,17 +37,20 @@ class AppUpdateChecker(private val context: Context) {
         context.getSharedPreferences("hasikit_update", Context.MODE_PRIVATE)
     }
 
-    // ── v1.1.5: update-check THROTTLING ──────────────────────────────────────────
-    // Request: "everytime when I see the settings it starts checking update, see what
-    // we need to do is when I close app from recents and again open it, it should
-    // check update, or either the day is changed, it should check updates, not
-    // everytime … also when someone explicitly clicks in update it should check".
-    // The day stamp marks when the last check ran; the Settings screen stopped
-    // auto-checking and the HomeViewModel re-checks only on day change.
+    // ── v1.1.7: update-check THROTTLING (issue #15 pt.10) ───────────────────────
+    // Request: "Updates should be checked about 12 times a day, and when clicked to
+    // check for update" — the check runs every 2 hours (12/day) while the app is
+    // open, immediately on a new calendar day, and ALWAYS on an explicit tap of
+    // the Updates row in Settings. The LATEST-release feed is what is compared
+    // against, so a user on 1.1.7 jumps straight to 1.1.9 when it exists — never
+    // forced through intermediate versions (the update logic itself is unchanged).
 
-    /** Marks that a check just ran (epoch day). */
+    /** Marks that a check just ran (epoch millis + epoch day). */
     fun markCheckedNow() {
-        prefs.edit().putLong(KEY_LAST_CHECK_DAY, todayEpochDay()).apply()
+        prefs.edit()
+            .putLong(KEY_LAST_CHECK_AT, System.currentTimeMillis())
+            .putLong(KEY_LAST_CHECK_DAY, todayEpochDay())
+            .apply()
     }
 
     /** The epoch day the last check ran on, or null if never. */
@@ -57,6 +60,17 @@ class AppUpdateChecker(private val context: Context) {
     fun isDayChanged(): Boolean {
         val last = lastCheckDay()
         return last == -1L || last != todayEpochDay()
+    }
+
+    /**
+     * v1.1.7: due when the 2-hour interval elapsed OR the calendar day changed
+     * (whichever comes first) — ≈12 checks a day as requested.
+     */
+    fun isCheckDue(): Boolean {
+        val lastAt = prefs.getLong(KEY_LAST_CHECK_AT, -1L)
+        if (lastAt <= 0L) return true
+        val intervalElapsed = System.currentTimeMillis() - lastAt >= CHECK_INTERVAL_MS
+        return intervalElapsed || isDayChanged()
     }
 
     private fun todayEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
@@ -129,6 +143,35 @@ class AppUpdateChecker(private val context: Context) {
         }
     }
 
+    /**
+     * v1.1.7 (issue #15 pt.20): latest-release info for the Settings → Updates
+     * changelog row (Metrolist-style "What's new"). Returns (version, notes) of the
+     * CURRENT latest release regardless of whether the app is up to date.
+     */
+    suspend fun fetchLatestReleaseInfo(): Pair<String, String>? = withContext(Dispatchers.IO) {
+        try {
+            val conn = URL(BuildConfig.UPDATE_FEED_URL).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.instanceFollowRedirects = true
+            if (conn.responseCode != 200) return@withContext null
+            val body = conn.inputStream.use { input ->
+                val buffer = ByteArrayOutputStream()
+                input.copyTo(buffer)
+                buffer.toString("UTF-8")
+            }
+            conn.disconnect()
+            val json = JSONObject(body)
+            val version = json.optString("tag_name", "").removePrefix("v")
+            val notes = json.optString("body", "")
+            if (version.isBlank()) null else version to notes
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchLatestReleaseInfo failed: ${e.message}")
+            null
+        }
+    }
+
     fun markSkipped(version: String) {
         prefs.edit().putString(KEY_SKIPPED, version).apply()
     }
@@ -139,6 +182,9 @@ class AppUpdateChecker(private val context: Context) {
     companion object {
         private const val KEY_SKIPPED = "skipped_version"
         private const val KEY_LAST_CHECK_DAY = "last_check_day"
+        // v1.1.7 (issue #15 pt.10): 2-hour interval → ~12 automatic checks a day
+        private const val KEY_LAST_CHECK_AT = "last_check_at"
+        private const val CHECK_INTERVAL_MS = 2L * 60 * 60 * 1000L
 
         /** "v1.1.0" / "1.1" / "1.1-beta" → [1, 1, 0]. */
         fun normalizeVersion(raw: String): IntArray {

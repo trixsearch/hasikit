@@ -25,18 +25,36 @@ class DownloadActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val videoId = intent.getStringExtra(KEY_VIDEO_ID) ?: return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        // v1.1.7 (issue #15 pt.27): STATE-AWARE actions. A notification that outlived its
+        // worker (the "ghost downloading" card) must not pretend to pause/stop a dead
+        // transfer — if no active task exists behind the videoId, the buttons just
+        // dismiss the notification. Fixes "stop and pause don't work" after completion.
+        val active = downloadManager.isDownloadActive(videoId)
         when (intent.action) {
             ACTION_PAUSE -> {
-                Log.d(TAG, "notification PAUSE videoId=$videoId")
-                downloadManager.pauseDownload(videoId)
+                if (active) {
+                    Log.d(TAG, "notification PAUSE videoId=$videoId")
+                    downloadManager.pauseDownload(videoId)
+                } else {
+                    Log.d(TAG, "notification PAUSE ignored — no active task videoId=$videoId")
+                }
             }
             ACTION_RESUME -> {
-                Log.d(TAG, "notification RESUME videoId=$videoId")
-                downloadManager.resumeDownloadById(videoId)
+                if (active) {
+                    Log.d(TAG, "notification RESUME videoId=$videoId")
+                    downloadManager.resumeDownloadById(videoId)
+                } else {
+                    Log.d(TAG, "notification RESUME ignored — no active task videoId=$videoId")
+                }
             }
             ACTION_STOP -> {
-                Log.d(TAG, "notification STOP videoId=$videoId")
-                downloadManager.stopDownload(videoId)
+                if (active) {
+                    Log.d(TAG, "notification STOP videoId=$videoId")
+                    downloadManager.stopDownload(videoId)
+                } else {
+                    Log.d(TAG, "notification STOP ignored — no active task videoId=$videoId")
+                }
             }
             else -> Log.w(TAG, "unknown action ${intent.action}")
         }
@@ -44,8 +62,9 @@ class DownloadActionReceiver : BroadcastReceiver() {
         // the single SHARED progress id (1001), which — while another video's worker
         // still ran as a foreground service — tore down that service and killed the
         // queued worker with it (issue #13: "it doesn't start the next one").
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        // v1.1.7: BOTH slots (progress + completed) go — whatever is on screen leaves.
         runCatching { nm.cancel(com.trixsearch.hasikit.download.downloadNotificationId(videoId)) }
+        runCatching { nm.cancel(com.trixsearch.hasikit.download.downloadCompletedNotificationId(videoId)) }
     }
 
     companion object {

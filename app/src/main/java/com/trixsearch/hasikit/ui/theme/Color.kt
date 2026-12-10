@@ -50,7 +50,11 @@ enum class AccentTint(val key: String, val label: String) {
     GREEN("green", "Emerald Green"),
     RED("red", "Crimson Red"),
     INDIGO("indigo", "Midnight Indigo"),
-    AMBER("amber", "Golden Amber");
+    AMBER("amber", "Golden Amber"),
+    // v1.1.7 (issue #15 pt.18): Metrolist-style dynamic theming — when selected,
+    // MainActivity subscribes to RandomThemeBus and EVERY VIDEO that opens rolls a
+    // stable random accent (same video → same theme, new video → new palette).
+    RANDOM("random", "यादृच्छिक (Random)");
 
     companion object {
         fun fromKey(key: String?): AccentTint =
@@ -60,6 +64,10 @@ enum class AccentTint(val key: String, val label: String) {
 
 object AccentPalette {
     fun primary(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelPurplePrimary
         AccentTint.PINK -> Color(0xFFEC407A)
         AccentTint.ORANGE -> Color(0xFFFF7043)
@@ -72,6 +80,10 @@ object AccentPalette {
     }
 
     fun secondary(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelPink
         AccentTint.PINK -> Color(0xFFF48FB1)
         AccentTint.ORANGE -> PixelOrange
@@ -84,6 +96,10 @@ object AccentPalette {
     }
 
     fun tertiary(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelOrange
         AccentTint.PINK -> Color(0xFFFFAB91)
         AccentTint.ORANGE -> Color(0xFFFFD54F)
@@ -97,6 +113,10 @@ object AccentPalette {
 
     /** Dark glass background base — a deep tint of the accent. */
     fun darkBackground(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelPurpleDark
         AccentTint.PINK -> Color(0xFF2B1522)
         AccentTint.ORANGE -> Color(0xFF27180F)
@@ -110,6 +130,10 @@ object AccentPalette {
 
     /** Dark glass surface — slightly lighter than the background. */
     fun darkSurface(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelSurface
         AccentTint.PINK -> Color(0xFF3A1E2E)
         AccentTint.ORANGE -> Color(0xFF362418)
@@ -123,6 +147,10 @@ object AccentPalette {
 
     /** Dark glass surface-variant — one step lighter than surface. */
     fun darkSurfaceVariant(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelSurfaceVariant
         AccentTint.PINK -> Color(0xFF472A3B)
         AccentTint.ORANGE -> Color(0xFF42301F)
@@ -136,6 +164,10 @@ object AccentPalette {
 
     /** On-surface text tone blended with the accent. */
     fun darkOnSurface(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelLightPurple
         AccentTint.PINK -> Color(0xFFF8BBD0)
         AccentTint.ORANGE -> Color(0xFFFFCCBC)
@@ -148,6 +180,10 @@ object AccentPalette {
     }
 
     fun darkOutline(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> PixelDarkOutline
         AccentTint.PINK -> Color(0xFF7A5265)
         AccentTint.ORANGE -> Color(0xFF77543A)
@@ -160,6 +196,10 @@ object AccentPalette {
     }
 
     fun lightPrimary(accent: AccentTint): Color = when (accent) {
+        // v1.1.7: RANDOM resolves to the rolled accent BEFORE the palette is
+        // consulted (RandomThemeBus + MainActivity), so this branch is a safe
+        // fallback — the app never renders the purple default while random is on.
+        AccentTint.RANDOM -> PixelPurplePrimary
         AccentTint.PURPLE -> LightPrimary
         AccentTint.PINK -> Color(0xFFD81B60)
         AccentTint.ORANGE -> Color(0xFFF4511E)

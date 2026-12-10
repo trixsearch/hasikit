@@ -211,6 +211,36 @@ class HomeViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // ── v1.1.7 (issue #15 pt.3 + pt.4): SEARCH RESULTS CATALOG ──────────────────
+    // Telegram search hits that are NOT yet in the feed stay resolvable by the
+    // Player through this overlay: the old NavGraph fallback parsed the MESSAGE id
+    // out of the videoId and handed it to ExoPlayer as a FILE id, so clicking a
+    // search-only result opened a dead player ("mistakenly click on that file it
+    // opens to watch whether downloaded or not"). The Search screen pushes its
+    // merged results here; sessionCatalog = feed + search-only items, and it
+    // ALSO preserves the results across back navigation / tab switches because
+    // the overlay lives in this NavGraph-scoped ViewModel ("the search results
+    // are not gone … save those results").
+    private val _searchOverlay = MutableStateFlow<List<Video>>(emptyList())
+
+    /** Feed + cached search results — the catalog the Player resolves videoIds against. */
+    val sessionCatalog: StateFlow<List<Video>> = combine(videos, _searchOverlay) { feed, overlay ->
+        val feedIds = feed.map { it.id }.toSet()
+        feed + overlay.filter { it.id !in feedIds }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Called by the Search screen with its merged local+Telegram results. */
+    fun cacheSearchResults(results: List<Video>) {
+        // Keep the last ~120 unique-by-id results — enough for any realistic
+        // search session, bounded so a huge result set can't bloat the catalog.
+        _searchOverlay.value = results.distinctBy { it.id }.take(120)
+    }
+
+    /** v1.1.7: clear the search overlay when the user resets the search flow. */
+    fun clearSearchCatalog() {
+        _searchOverlay.value = emptyList()
+    }
+
     // Guard against concurrent loadAllSources calls — auth collect and userSources collect
     // can both fire simultaneously on startup causing duplicate getChannelMedia requests
     @Volatile private var isLoadingAllSources = false
@@ -1101,7 +1131,13 @@ class HomeViewModel @Inject constructor(
      * or the day changed, or someone explicitly clicks"): this path still fires on
      * every cold start (fresh process → fresh ViewModel), marks the check day, and
      * [watchForDayChange] re-checks only when the calendar day rolls over. The
-     * Settings screen no longer auto-checks at all. */
+     * Settings screen no longer auto-checks at all.
+     *
+     * v1.1.7 (issue #15 pt.10): "Updates should be checked about 12 times a day" —
+     * the periodic watcher below now re-checks every 2 hours (12/day) instead of
+     * once per calendar day, plus on day change and on the explicit Settings tap.
+     * The feed is the LATEST release, so updates always jump straight to the newest
+     * version (1.1.7 → 1.1.9 directly, never forced through 1.1.8). */
     private fun checkForUpdate() {
         viewModelScope.launch(Dispatchers.IO) {
             val checker = AppUpdateChecker(appContext)
@@ -1115,17 +1151,18 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * v1.1.5: day-change re-check — the app may stay alive across midnight; every
-     * 30 minutes compare the calendar day to the last check day and re-run the
-     * update check only when the day actually changed.
+     * v1.1.7 (issue #15 pt.10): 12-checks-a-day watcher — every 30 minutes evaluate
+     * [AppUpdateChecker.isCheckDue] (2-hour interval OR day change); when due,
+     * re-run the update check. Net effect ≈ 12 checks per day while the app is
+     * alive, exactly as requested.
      */
     private fun watchForDayChange() {
         viewModelScope.launch(Dispatchers.IO) {
             while (true) {
                 delay(30 * 60 * 1000L)
                 val checker = AppUpdateChecker(appContext)
-                if (checker.isDayChanged()) {
-                    Log.i(TAG, "[UPDATE] day changed — re-checking for updates")
+                if (checker.isCheckDue()) {
+                    Log.i(TAG, "[UPDATE] check due (2h interval / day change) — re-checking for updates")
                     checkForUpdate()
                 }
             }

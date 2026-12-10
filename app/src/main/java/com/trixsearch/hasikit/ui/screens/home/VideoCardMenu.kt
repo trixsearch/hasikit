@@ -33,7 +33,7 @@ import java.io.File
  * bottom sheet instead of the old dialog. Carries the video metadata header
  * (duration + size — the PDF noted duration was missing) and every action:
  * play, info, रक्षणम् (Save For Later), download, share, forward via
- * Telegram, copy link, save to gallery.
+ * Telegram, copy link, save to gallery, open in another app.
  *
  * v1.1.6: "Add to Favorites" and "Add to Watch Later" both did the same thing
  * (put the video into the Library Saved tab) — they are now ONE single option
@@ -42,6 +42,10 @@ import java.io.File
  * as ' रक्षणम् (Save For Later) ' put the exact same title"). The saved state is the
  * UNION of the old favorites + watch_later rows so nothing a user previously
  * saved is lost.
+ *
+ * v1.1.7 (issue #15 pt.7): the menu ends with "Open in" — if a video won't play
+ * in the in-app player it can be handed to any installed video app (VLC, MX
+ * Player…) with one tap instead of being stuck.
  */
 const val SAVE_FOR_LATER_TITLE = "रक्षणम् (Save For Later)"
 @OptIn(ExperimentalMaterial3Api::class)
@@ -134,8 +138,42 @@ fun VideoActionsSheet(
                     Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
                 }
             }
+            // v1.1.7 (issue #15 pt.7): LAST action in the menu — "Open in": hand the
+            // video to an external player app (VLC, MX Player…) when the in-app
+            // player can't handle it. Uses the downloaded file if present, else the
+            // Telegram message link.
+            SheetAction(Icons.Default.OpenInNew, "Open in (other app)") {
+                onDismiss()
+                openInExternalPlayer(context, video)
+            }
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+/**
+ * v1.1.7 (issue #15 pt.7): ACTION_VIEW hand-off to another video app.
+ *  - downloaded file → share-able FileProvider URI (any player can open it)
+ *  - not downloaded  → the Telegram message link (browser / Telegram opens it)
+ *  - neither         → a hint that the file must be downloaded first
+ */
+fun openInExternalPlayer(context: Context, video: Video) {
+    try {
+        val intent = if (video.isDownloaded && !video.localPath.isNullOrBlank()) {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(video.localPath))
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else if (!video.telegramLink.isNullOrBlank()) {
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.telegramLink))
+        } else {
+            Toast.makeText(context, "Download the video first to open it in another app", Toast.LENGTH_SHORT).show()
+            return
+        }
+        context.startActivity(Intent.createChooser(intent, "Open in"))
+    } catch (e: Exception) {
+        Toast.makeText(context, "No app can open this video: ${e.message}", Toast.LENGTH_SHORT).show()
     }
 }
 

@@ -51,6 +51,12 @@ fun NavGraph(
     // Single HomeViewModel instance scoped to the NavGraph so HomeScreen and SearchScreen share it
     val homeViewModel: HomeViewModel = hiltViewModel()
 
+    // v1.1.7 (issue #15 pt.4): SearchViewModel ALSO lives at the NavGraph scope —
+    // the same scoping as HomeViewModel above — so search results SURVIVE back
+    // navigation from the player and tab switches ("the search results are not
+    // gone … save those results"). It was per-destination before, which reset it.
+    val searchViewModel: com.trixsearch.hasikit.ui.screens.search.SearchViewModel = hiltViewModel()
+
     // PDF fix (login flash): start on a dedicated splash destination. While the
     // session restore is in progress (AuthState.Loading) the user sees branded
     // splash — never the phone form — then lands directly on Home.
@@ -104,11 +110,10 @@ fun NavGraph(
             HomeScreen(navController, homeViewModel)
         }
         composable(Screen.Search.route) {
-            val searchViewModel: com.trixsearch.hasikit.ui.screens.search.SearchViewModel = hiltViewModel()
             // Pass local video cache from the shared HomeViewModel so Stage 1 search works immediately
             val videos by homeViewModel.videos.collectAsState()
             LaunchedEffect(videos) { searchViewModel.setLocalVideos(videos) }
-            SearchScreen(navController, searchViewModel)
+            SearchScreen(navController, searchViewModel, homeViewModel)
         }
         composable(Screen.Library.route) {
             LibraryScreen(navController)
@@ -144,6 +149,11 @@ fun NavGraph(
         ) { backStackEntry ->
             val rawId = backStackEntry.arguments?.getString("videoId") ?: ""
             val videoId = Screen.Player.decodeId(rawId)
+            // v1.1.7 (issue #15 pt.7 + pt.9): context + external-player hand-off wiring
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val openFeedback: () -> Unit = {
+                navController.navigate(Screen.MaintainerChat.route)
+            }
 
             if (videoId.startsWith("external_")) {
                 // v1.1.6 (issue #12): "Allow app Player to play outside videos too, like a
@@ -161,13 +171,28 @@ fun NavGraph(
                     localPath = null,
                     telegramFileId = "",
                     fileName = "",
+                    onOpenFeedback = openFeedback,
+                    onOpenInExternal = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(externalUri)
+                                ).apply { setDataAndType(android.net.Uri.parse(externalUri), "video/*") }
+                            )
+                        }
+                    },
                     onBack = { navController.popBackStack() }
                 )
                 return@composable
             }
 
-            // Read videos from the shared HomeViewModel
-            val videos by homeViewModel.videos.collectAsState()
+            // Read videos from the shared HomeViewModel — v1.1.7 (issue #15 pt.3):
+            // the sessionCatalog (feed + cached search results) is what the player
+            // resolves against, so Telegram-search-only videos now carry a REAL
+            // telegramFileId instead of the old "Loading…" fallback that parsed the
+            // MESSAGE id as a FILE id and never played.
+            val videos by homeViewModel.sessionCatalog.collectAsState()
             val video = videos.find { it.id == videoId }
             if (video != null) {
                 // P1 Queue / Up Next — the rest of the current feed becomes the play queue;
@@ -190,6 +215,12 @@ fun NavGraph(
                             popUpTo(Screen.Player.route) { inclusive = true }
                         }
                     },
+                    // v1.1.7 (issue #15 pt.9): feedback report → maintainer chat
+                    onOpenFeedback = openFeedback,
+                    // v1.1.7 (issue #15 pt.7): "Open in" — external player app
+                    onOpenInExternal = {
+                        com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(context, video)
+                    },
                     onBack = { navController.popBackStack() }
                 )
             } else {
@@ -202,6 +233,7 @@ fun NavGraph(
                     videoUrl = "",
                     localPath = null,
                     telegramFileId = telegramFileId,
+                    onOpenFeedback = openFeedback,
                     onBack = { navController.popBackStack() }
                 )
             }

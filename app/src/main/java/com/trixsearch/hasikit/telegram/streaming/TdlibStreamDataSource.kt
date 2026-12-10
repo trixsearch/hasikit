@@ -18,8 +18,14 @@ import java.io.RandomAccessFile
 private const val TAG = "TdlibStreamDS"
 
 /** How long open()/read() may wait for TDLib to allocate the file / deliver bytes. */
-private const val OPEN_TIMEOUT_MS = 25_000L
-private const val READ_TIMEOUT_MS = 30_000L
+// v1.1.7 (issue #15 pt.28): raised 25 s / 30 s → 40 s / 45 s. The MKV (Matroska)
+// extractor jumps to the file TAIL on the first seek (Cues index — includes the
+// watch-position restore), and that tail window takes longer to land than an
+// 8 MB head window. The old timeouts surfaced as ExoPlayer error code 2000
+// (ERROR_CODE_IO_UNSPECIFIED): "timed out waiting for bytes". Longer patience
+// plus the tail-clamped window below makes MKV seeks land instead of failing.
+private const val OPEN_TIMEOUT_MS = 40_000L
+private const val READ_TIMEOUT_MS = 45_000L
 
 /**
  * Media3 DataSource over TDLib offset downloads (Sprint item 1 — W1/W7 fix).
@@ -142,9 +148,22 @@ class TdlibStreamDataSource(
 
         // Ensure a window covers the read position; re-request when the read head
         // ran into the window edge (or seeked elsewhere / window was replaced).
+        // v1.1.7 (issue #15 pt.8): READ-AHEAD AT THE PREFIX EDGE. When the head is
+        // merely CLOSE to the edge (still inside the window) the new window is
+        // anchored at downloadOffset+downloadedPrefixSize — the download EXTENDS the
+        // existing prefix instead of resetting at the read head, so the ~1 MB of
+        // buffered bytes between head and edge are never thrown away. Only a head
+        // fully OUTSIDE the window (a seek) requests at [position] itself. This
+        // halves re-download stalls and the timeout-driven error-2000 failures.
         if (WindowMath.needsNewWindow(position, local)) {
-            Log.d(TAG, "read — re-requesting window at=$position fileId=$fileId")
-            requestWindow(position)
+            val insideWindow = !local.completed &&
+                position >= local.downloadOffset &&
+                position < local.downloadOffset + local.downloadedPrefixSize
+            val anchor = if (insideWindow) {
+                local.downloadOffset + local.downloadedPrefixSize
+            } else position
+            Log.d(TAG, "read — re-requesting window anchor=$anchor (head=$position) fileId=$fileId")
+            requestWindow(anchor)
             local = runBlocking {
                 clientService.awaitFileState(fileId, READ_TIMEOUT_MS) { f ->
                     WindowMath.servableBytes(
@@ -225,7 +244,10 @@ class TdlibStreamDataSource(
 
     /** Issues a TDLib DownloadFile window request at [at] with PLAYBACK priority. */
     private fun requestWindow(at: Long) {
-        val request = WindowMath.requestFor(at)
+        // v1.1.7 (issue #15 pt.28): fileSize-aware (tail-clamped) window — see
+        // WindowMath.requestFor. Pass the KNOWN size so near-end reads (Matroska
+        // Cues, EOF probes) get a window that covers the file end.
+        val request = WindowMath.requestFor(at, WindowMath.WINDOW_BYTES, fileSize)
         runBlocking {
             clientService.send(TdApi.DownloadFile(
                 fileId, TdlibPriorities.PLAYBACK, request.offset, request.limit, false

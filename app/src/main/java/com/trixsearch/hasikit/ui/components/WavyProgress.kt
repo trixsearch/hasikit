@@ -33,24 +33,31 @@ import androidx.compose.ui.unit.dp
  * actually LinearWavyProgressIndicator … use CircularWavyProgressIndicator with pixel
  * theme with Wavy one", see m3.material.io/components/progress-indicators).
  *
- * v1.1.5 FIX: the wave rendered as a STRAIGHT line on device (request: "I see
- * LinearWavyProgressIndicator bar, but the line that shows it lacks is straight") —
- * the old canvas was only stroke*2.2 ≈ 9dp tall and the amplitude was further
- * damped by progress (0.3+0.7p), so the sine never became visible. Now the canvas
- * is at least 14dp tall, amplitude fills the full half-height and stays constant
- * while animating — the m3.material.io loading-indicator wave is clearly readable.
+ * v1.1.5 FIX: the wave rendered as a STRAIGHT line on device — the old canvas was
+ * only stroke*2.2 ≈ 9dp tall and the amplitude was damped by progress; now the
+ * canvas is ≥14dp tall and the amplitude fills the full half-height.
  *
- *  - LinearWavyProgressIndicator  — use where there is WIDTH/space (download rows,
- *    cards, dialogs). Sine-wave stroke, faint straight track + stop indicator dot
- *    at the track end.
- *  - CircularWavyProgressIndicator — use where space is tight (buttons, inline
- *    rows, search spinners). Wavy circular arc that indeterminately rotates.
- *
- * Both are pure MaterialTheme-colored (primary + surfaceVariant track) so they
- * integrate with the accent tint / theme style automatically.
+ * v1.1.7 (issue #15 pt.12–17) — M3 loading-indicator guidance pass:
+ *  - pt.12: phase speed HALVED (1200 → 2400 ms) — "the speed of circulation is
+ *    currently too much"; the wave now advances one wavelength visibly instead of
+ *    smearing, and the circular variant spins at a calm pace (1600 → 3200 ms).
+ *  - pt.12/16: the wave keeps a SINE shape with enough points per wavelength so
+ *    it curves — not a conical/triangular zigzag; the canvas height is FIXED
+ *    (no layout jump when the indicator appears/disappears).
+ *  - pt.13/14 (ariaLabel equivalents): every indicator exposes [contentDescription]
+ *    → the semantics live in the same node as progressBarRangeInfo, so TalkBack
+ *    announces "Loading articles …"-style labels like the web createLoadingIndicator.
+ *  - pt.15: circular indicators stay the choice for SHORT indeterminate work
+ *    (<5 s, e.g. search stage 2, forward-picker); linear waves carry download
+ *    progress (long-running determinate).
+ *  - pt.17: default color is the theme PRIMARY (with surfaceVariant track) — the
+ *    M3 primary role is contrast-checked ≥3:1 against the surface; callers that
+ *    used tertiary/secondary accents now pass primary so nothing falls under 3:1.
  */
 
-private const val WAVE_PHASE_DURATION_MS = 1200
+// v1.1.7 (pt.12): one wavelength visibly traverses in ~2.4 s — calm, readable
+private const val WAVE_PHASE_DURATION_MS = 2400
+private const val CIRCULAR_ROTATION_DURATION_MS = 3200
 
 /** Determinate wavy linear progress. [progress] in 0..1. */
 @Composable
@@ -62,7 +69,9 @@ fun LinearWavyProgressIndicator(
     stroke: Dp = 4.dp,
     amplitude: Float = 1f,            // 0..1 — fraction of the half-height the wave reaches
     wavelength: Dp = 24.dp,
-    indeterminate: Boolean = false
+    indeterminate: Boolean = false,
+    // v1.1.7 (pt.13/14): accessibility label (web "ariaLabel" equivalent)
+    contentDescription: String? = null
 ) {
     val wavePhase by rememberInfiniteTransition(label = "wavyLinear").animateFloat(
         initialValue = 0f,
@@ -76,13 +85,16 @@ fun LinearWavyProgressIndicator(
 
     val strokePx = with(LocalDensity.current) { stroke.toPx() }
     val wavelengthPx = with(LocalDensity.current) { wavelength.toPx() }
-    // v1.1.5: minimum 14dp canvas so the wave is actually VISIBLE (was stroke*2.2 ≈ 9dp)
+    // v1.1.5: minimum 14dp canvas so the wave is actually VISIBLE; v1.1.7 (pt.16):
+    // the height is FIXED — the container never grows when the indicator shows.
     val height = maxOf(stroke * 3.5f, 14.dp)
 
     Canvas(
         modifier = modifier
             .height(height)
             .clearAndSetSemantics {
+                // v1.1.7 (pt.13/14): ariaLabel equivalent — announced by TalkBack
+                contentDescription?.let { this.contentDescription = it }
                 progressBarRangeInfo = ProgressBarRangeInfo(progress().coerceIn(0f, 1f), 0f..1f)
             }
     ) {
@@ -119,7 +131,9 @@ fun LinearWavyProgressIndicator(
                 val path = Path()
                 var started = false
                 var x = strokePx / 2f
-                val step = wavelengthPx / 16f
+                // v1.1.7 (pt.12): 24 points per wavelength — a smooth CURVE, never the
+                // conical/polygonal look the old 16-point path could produce
+                val step = wavelengthPx / 24f
                 while (x <= span + step) {
                     val cx = x.coerceAtMost(span)
                     val y = mid + ampPx * kotlin.math.sin(
@@ -150,7 +164,8 @@ fun LinearWavyProgressIndicator(
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
     stroke: Dp = 4.dp,
-    wavelength: Dp = 24.dp
+    wavelength: Dp = 24.dp,
+    contentDescription: String? = null
 ) {
     LinearWavyProgressIndicator(
         progress = { 0.42f },
@@ -160,7 +175,8 @@ fun LinearWavyProgressIndicator(
         stroke = stroke,
         amplitude = 1f,
         wavelength = wavelength,
-        indeterminate = true
+        indeterminate = true,
+        contentDescription = contentDescription
     )
 }
 
@@ -178,14 +194,18 @@ fun CircularWavyProgressIndicator(
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
     strokeWidth: Dp = 3.dp,
     diameter: Dp = 32.dp,
-    amplitude: Float = 0.85f,       // 0..1 — wave depth relative to the ring radius
-    wavelengthPoints: Int = 12      // number of wave crests around the circle
+    // v1.1.7 (issue #15 pt.12): amplitude 0.85 → 0.12 — the old value made the
+    // ring spikes read as CONICAL ("the wavy is looking conical shape"); 10 gentle
+    // crests now render a true wave, and the rotation is 3.2 s per turn.
+    amplitude: Float = 0.12f,
+    wavelengthPoints: Int = 10,
+    contentDescription: String? = null
 ) {
     val rotation by rememberInfiniteTransition(label = "wavyCircular").animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            animation = tween(durationMillis = CIRCULAR_ROTATION_DURATION_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "wavyCircularRotation"
@@ -206,6 +226,8 @@ fun CircularWavyProgressIndicator(
         modifier = modifier
             .size(diameter)
             .clearAndSetSemantics {
+                // v1.1.7 (pt.13/14): ariaLabel equivalent — announced by TalkBack
+                contentDescription?.let { this.contentDescription = it }
                 progressBarRangeInfo = ProgressBarRangeInfo(
                     (info?.invoke()?.coerceIn(0f, 1f)) ?: 0f,
                     0f..1f
@@ -215,7 +237,8 @@ fun CircularWavyProgressIndicator(
         val c = minOf(size.width, size.height) / 2f
         val radius = c - strokePx / 2f - 2f
         val centre = Offset(c, c)
-        val ampPx = radius * 0.22f * amplitude * 2f
+        // v1.1.7 (pt.12): single, gentle amplitude factor — a readable wave
+        val ampPx = radius * amplitude
 
         fun wavyRadius(theta: Float): Float {
             val wave = kotlin.math.sin(
@@ -290,3 +313,12 @@ fun WavyProgressStrip(
         stroke = stroke
     )
 }
+
+// ── v1.1.7 (issue #15 pt.15 + pt.17) ─────────────────────────────────────────────
+// USAGE GUIDANCE (m3.material.io/components/progress-indicators):
+//  • Circular (indeterminate) — SHORT activities under ~5 s: search stage 2,
+//    forward picker, dialog loads. NOT on every button in a list.
+//  • Wavy linear — long-running determinate work: download rows, watch progress.
+//  • Contrast: default color = colorScheme.primary (track = surfaceVariant) —
+//    the M3 primary role keeps >= 3:1 contrast against the surface; call sites
+//    that used tertiary/secondary accents now pass primary (issue #15 pt.17).

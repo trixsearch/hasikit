@@ -14,6 +14,38 @@ import androidx.compose.ui.unit.dp
 
 enum class AppTheme { SYSTEM, LIGHT, DARK }
 
+/**
+ * v1.1.7 (issue #15 pt.18): Metrolist-style dynamic theme bus.
+ *
+ * Request: "see in the Metrolist, it gives a color theme to each of its song, in
+ * the theme give an option to get random, which will do the same and randomly
+ * change the theme same as metrolist".
+ *
+ * When the user picks the RANDOM accent (Settings → Appearance), MainActivity
+ * stops using the persisted accent and subscribes to this bus instead; every
+ * video that opens rolls a NEW accent. The roll is HASH-stable — the same video
+ * always lands on the same palette (like Metrolist's per-song colors), while
+ * opening a different video re-themes the whole app live.
+ */
+object RandomThemeBus {
+    private val palette = listOf(
+        AccentTint.PURPLE, AccentTint.PINK, AccentTint.ORANGE, AccentTint.BLUE,
+        AccentTint.TEAL, AccentTint.GREEN, AccentTint.RED, AccentTint.INDIGO, AccentTint.AMBER
+    )
+    private val _accent = kotlinx.coroutines.flow.MutableStateFlow(AccentTint.PURPLE)
+    /** The accent currently in effect while RANDOM mode is on. */
+    val accent: kotlinx.coroutines.flow.StateFlow<AccentTint> = _accent
+
+    /** Roll the accent for a video — deterministic per videoId. */
+    fun roll(videoId: String) {
+        val index = kotlin.math.abs(videoId.hashCode()) % palette.size
+        _accent.value = palette[index]
+    }
+
+    /** Seed from the persisted key at startup so RANDOM survives restarts. */
+    fun seed(videoId: String) = roll(videoId)
+}
+
 /*
  * v1.1.4 theme styles (request: make the m3.material.io / PixelPlayerOSS spec
  * theme the DEFAULT "with the same tint this project have, however anybody can

@@ -156,8 +156,21 @@ class VideoRepositoryImpl @Inject constructor(
     override suspend fun getDownload(videoId: String): DownloadTask? =
         videoDao.getDownload(videoId)?.toDomain()
 
-    override suspend fun saveDownload(download: DownloadTask) =
-        videoDao.saveDownload(download.toEntity())
+    override suspend fun saveDownload(download: DownloadTask) {
+        // v1.1.7 (issue #15 pt.2): merge-preserve queuedAt — the worker REWRITES the
+        // task row on every progress tick with a fresh DownloadTask(queuedAt=0); if
+        // that REPLACE wiped queuedAt the queue would lose its selection order. The
+        // first write stamps "now" only when the row is genuinely new.
+        val existing = videoDao.getDownload(download.videoId)
+        val row = if (existing != null && download.queuedAt == 0L) {
+            download.copy(queuedAt = existing.queuedAt)
+        } else if (download.queuedAt == 0L) {
+            download.copy(queuedAt = System.currentTimeMillis())
+        } else {
+            download
+        }
+        videoDao.saveDownload(row.toEntity())
+    }
 
     override suspend fun deleteDownload(videoId: String) =
         videoDao.deleteDownload(videoId)
@@ -167,6 +180,20 @@ class VideoRepositoryImpl @Inject constructor(
         videoDao.deleteAllVideos()
         videoDao.deleteAllWatchProgress()
     }
+
+    // ── Local videos (v1.1.7, issue #15 pt.26) ────────────────────────────────
+
+    override fun getLocalVideos(): Flow<List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>> =
+        videoDao.getLocalVideos()
+
+    override suspend fun insertLocalVideos(videos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>) {
+        if (videos.isEmpty()) return
+        videoDao.insertLocalVideos(videos)
+    }
+
+    override suspend fun deleteLocalVideo(id: Long) = videoDao.deleteLocalVideo(id)
+
+    override suspend fun clearLocalVideos() = videoDao.clearLocalVideos()
 
     // ── Favorites ─────────────────────────────────────────────────────────────
 

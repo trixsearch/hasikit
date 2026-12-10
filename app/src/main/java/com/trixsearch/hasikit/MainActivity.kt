@@ -119,7 +119,14 @@ class MainActivity : ComponentActivity() {
             val accentString by themeDataStore.data
                 .map { it[ACCENT_KEY] ?: AccentTint.PURPLE.key }
                 .collectAsStateWithLifecycle(initialValue = AccentTint.PURPLE.key)
-            val accentTint = remember(accentString) { AccentTint.fromKey(accentString) }
+            val storedAccent = remember(accentString) { AccentTint.fromKey(accentString) }
+            // v1.1.7 (issue #15 pt.18): RANDOM mode — the accent follows the
+            // RandomThemeBus (rolled by every video that opens, hash-stable per
+            // video, exactly like Metrolist's per-song dynamic theme). Any other
+            // stored accent keeps working unchanged.
+            val rolledAccent by com.trixsearch.hasikit.ui.theme.RandomThemeBus.accent
+                .collectAsStateWithLifecycle()
+            val accentTint = if (storedAccent == AccentTint.RANDOM) rolledAccent else storedAccent
 
             // v1.1.4: theme style — EXPRESSIVE (Material 3 spec look) is the default;
             // GLASS keeps the v1.1.3 glass morphism look available.

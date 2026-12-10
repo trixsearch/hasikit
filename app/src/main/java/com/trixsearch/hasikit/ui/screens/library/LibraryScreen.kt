@@ -5,6 +5,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import com.trixsearch.hasikit.util.Haptics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -53,11 +57,20 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+// v1.1.7: icons for History context actions, share menu and Local imports
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -76,8 +89,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +131,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -138,6 +154,14 @@ enum class LibrarySortOrder(val label: String) {
     DOWNLOADED("Downloaded"),
     DOWNLOADING("Downloading"),
     PAUSED("Paused")
+}
+
+// v1.1.7 (issue #15 pt.24): History sort options (Metrolist-style)
+enum class HistorySortOrder(val label: String) {
+    NEWEST_FIRST("Newest watched first"),
+    OLDEST_FIRST("Oldest watched first"),
+    NAME_AZ("Name A–Z"),
+    NAME_ZA("Name Z–A")
 }
 
 data class LibraryItem(
@@ -180,6 +204,11 @@ class LibraryViewModel @Inject constructor(
             tasks.values
                 // v1.1.2: QUEUED included — sequential mode parks waiting downloads here
                 .filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.PAUSED || it.state == DownloadState.QUEUED }
+                // v1.1.7 (issue #15 pt.2): STABLE QUEUE ORDER — sorted by queuedAt (the
+                // moment the user tapped Download), so "all files are changing positions
+                // again and again" stops: rows keep the exact order they were selected
+                // in and never reshuffle while they download.
+                .sortedWith(compareBy({ it.queuedAt }, { it.videoId }))
                 .mapNotNull { task ->
                     videos.find { it.id == task.videoId }?.let { video ->
                         LibraryItem(video = video, task = task, watchProgress = null)
@@ -251,6 +280,37 @@ class LibraryViewModel @Inject constructor(
     val watchHistory: StateFlow<List<com.trixsearch.hasikit.data.local.entities.WatchHistoryEntity>> =
         repository.getAllWatchHistory()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // ── v1.1.7 (issue #15 pt.6): HISTORY joined with video rows ─────────────────
+    // The History tab needs per-item download state (file on device? → Play else
+    // Download), the Telegram link for share, and the localPath for sharing the
+    // actual file — the old tab only had the history entity (title/thumb/source).
+    // getHistoryVideos() JOINs `videos` so every row carries the full Video.
+    val historyVideos: StateFlow<List<Video>> =
+        repository.getHistoryVideos()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** v1.1.7 (issue #15 pt.6): re-download a History entry whose file is gone. */
+    fun downloadVideo(video: Video) {
+        viewModelScope.launch { downloadManager.startDownload(video) }
+    }
+
+    // ── v1.1.7 (issue #15 pt.26): LOCAL imports (VLC model — references only) ──────
+    val localVideos: StateFlow<List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>> =
+        repository.getLocalVideos()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun addLocalVideos(videos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>) {
+        viewModelScope.launch(Dispatchers.IO) { repository.insertLocalVideos(videos) }
+    }
+
+    fun removeLocalVideo(id: Long) {
+        viewModelScope.launch { repository.deleteLocalVideo(id) }
+    }
+
+    fun clearLocalVideos() {
+        viewModelScope.launch { repository.clearLocalVideos() }
+    }
 
     fun removeFavorite(videoId: String) {
         viewModelScope.launch { repository.removeFavorite(videoId) }
@@ -377,6 +437,7 @@ class LibraryViewModel @Inject constructor(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun LibraryScreen(
     navController: NavController,
     viewModel: LibraryViewModel = hiltViewModel()
@@ -389,6 +450,12 @@ fun LibraryScreen(
     // v1.1.6: रक्षणम् (Save For Later) — the ONE merged Saved list
     val savedForLater by viewModel.savedForLater.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
+    // v1.1.7 (issue #15 pt.6): History rows joined with FULL video metadata
+    // (isDownloaded/localPath/telegramLink) so the tab can show context-aware
+    // actions — Play when the file is on the device, Download when it is not.
+    val historyVideos by viewModel.historyVideos.collectAsState()
+    // v1.1.7 (issue #15 pt.26): imported device videos (VLC-style references)
+    val localVideos by viewModel.localVideos.collectAsState()
     val videoInfo by viewModel.videoInfo
     val videoInfoLoading by viewModel.videoInfoLoading
     val forwardTargets by viewModel.forwardTargets.collectAsState()
@@ -398,9 +465,16 @@ fun LibraryScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     // v1.1.2: Favorites + Watch Later merged into ONE "Saved" tab (request) —
-    // 0=Downloads, 1=Saved (favorites + watch later), 2=History
+    // v1.1.7 (issue #15 pt.26): 0=Downloads, 1=Saved, 2=History, 3=Local
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf(t("tab_downloads"), t("tab_saved"), t("tab_history"))
+    val tabs = listOf(t("tab_downloads"), t("tab_saved"), t("tab_history"), t("tab_local"))
+
+    // v1.1.7 (issue #15 pt.24): History sorting — Metrolist-style dropdown
+    var historySort by remember { mutableStateOf(HistorySortOrder.NEWEST_FIRST) }
+
+    // v1.1.7 (issue #15 pt.6): History MULTI-SELECT for bulk sharing of links/files
+    var historySelectionMode by remember { mutableStateOf(false) }
+    var historySelectedIds by remember { mutableStateOf(setOf<String>()) }
 
     // v1.1.4: list / gallery view toggle for the Downloads tab (request: "I want
     // list and gallery view in library tab too") — remembered across restarts.
@@ -635,6 +709,35 @@ fun LibraryScreen(
                         )
                     }
                 }
+                // v1.1.7 (issue #15 pt.23): Metrolist-style SORTING TABS — quick chips
+                // under the tab row for the Downloads tab (the full sort menu stays on
+                // the toolbar button). "In the metrolist app there library has the
+                // options too list view and gallery view with smooth animation, do the
+                // same to Hasikit also, with there sorting tabs too."
+                if (selectedTab == 0 && downloadedItems.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            LibrarySortOrder.SERIES_ORDER to t("sort_series"),
+                            LibrarySortOrder.NAME_AZ to t("sort_name"),
+                            LibrarySortOrder.NEWEST_FIRST to t("sort_newest"),
+                            LibrarySortOrder.LARGEST_SIZE to t("sort_size"),
+                            LibrarySortOrder.LONGEST_DURATION to t("sort_duration"),
+                            LibrarySortOrder.CHANNEL_NAME to t("sort_channel")
+                        ).forEach { (order, label) ->
+                            FilterChip(
+                                selected = sortOrder == order,
+                                onClick = { Haptics.tap(); sortOrder = order },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
             }
         }
@@ -666,7 +769,24 @@ fun LibraryScreen(
                 // Downloads tab — existing downloads + active downloads list
                 if (downloadedItems.isEmpty() && activeDownloads.isEmpty()) {
                     EmptyLibraryState(modifier = Modifier.padding(padding))
-                } else if (galleryView) {
+                } else {
+                    // v1.1.7 (issue #15 pt.23): the list ↔ gallery swap runs as a
+                    // smooth fade+scale AnimatedContent transition (Metrolist-style
+                    // "list view and gallery view with smooth animation").
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = galleryView,
+                        label = "libraryViewToggle",
+                        transitionSpec = {
+                            (
+                                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)) +
+                                    androidx.compose.animation.scaleIn(initialScale = 0.94f, animationSpec = androidx.compose.animation.core.tween(240))
+                                ).togetherWith(
+                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
+                                    androidx.compose.animation.scaleOut(targetScale = 0.94f, animationSpec = androidx.compose.animation.core.tween(160))
+                            )
+                        }
+                    ) { galleryNow ->
+                    if (galleryNow) {
                     // v1.1.4: GALLERY view — 2-column grid of downloaded videos
                     // (request: "I want list and gallery view in library tab too").
                     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
@@ -710,7 +830,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                } else {
+                    } else {
                     val libraryListState = rememberLazyListState()
                     FastScrollerBox(listState = libraryListState, modifier = Modifier.padding(padding)) {
                         LazyColumn(modifier = Modifier.fillMaxSize(), state = libraryListState, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -757,6 +877,8 @@ fun LibraryScreen(
                             }
                         }
                     }
+                    } // v1.1.7: AnimatedContent (list ↔ gallery toggle) closes
+                    } // v1.1.7: else of the empty-state check closes
                 }
             }
             1 -> {
@@ -820,8 +942,13 @@ fun LibraryScreen(
                 }
             }
             2 -> {
-                // History tab — Resume (Play), Share, Remove actions; newest first
-                if (watchHistory.isEmpty()) {
+                // v1.1.7 (issue #15 pt.6 + pt.24): History tab — CONTEXT-AWARE rows
+                // joined with the full video record: Play ONLY when the file is on the
+                // device, otherwise a Download (re-fetch) action; Share offers the
+                // actual FILE (only when present) or the Telegram link, with Copy-link;
+                // multi-select long-press for bulk sharing; sorting like Metrolist.
+                val historyContext = androidx.compose.ui.platform.LocalContext.current
+                if (historyVideos.isEmpty()) {
                     Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.VideoLibrary, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
@@ -831,43 +958,144 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    // Sort history newest first so most recently watched is always at top
-                    val sortedHistory = remember(watchHistory) { watchHistory.sortedByDescending { it.watchedAt } }
+                    var showHistorySortMenu by remember { mutableStateOf(false) }
+                    var shareSheetVideo by remember { mutableStateOf<Video?>(null) }
+                    val sortedHistory = remember(historyVideos, historySort) {
+                        when (historySort) {
+                            HistorySortOrder.NEWEST_FIRST -> historyVideos
+                            HistorySortOrder.OLDEST_FIRST -> historyVideos.reversed()
+                            HistorySortOrder.NAME_AZ -> historyVideos.sortedBy { it.title.lowercase() }
+                            HistorySortOrder.NAME_ZA -> historyVideos.sortedByDescending { it.title.lowercase() }
+                        }
+                    }
                     LazyColumn(modifier = Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                        item { SectionLabel("History (${sortedHistory.size})", Icons.Default.VideoLibrary) }
-                        items(sortedHistory, key = { it.videoId }) { item ->
-                            // History card with Resume, Share, Remove actions
-                            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
+                        // Header: label + count + sort dropdown (Metrolist-style sorting)
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
+                            ) {
+                                Icon(Icons.Default.VideoLibrary, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("History (${sortedHistory.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.weight(1f))
+                                Box {
+                                    IconButton(onClick = { showHistorySortMenu = true }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Default.Sort, "Sort", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                    }
+                                    DropdownMenu(expanded = showHistorySortMenu, onDismissRequest = { showHistorySortMenu = false }) {
+                                        HistorySortOrder.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(option.label) },
+                                                leadingIcon = { if (option == historySort) Icon(Icons.Default.Check, null, Modifier.size(16.dp)) },
+                                                onClick = { historySort = option; showHistorySortMenu = false }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // v1.1.7 (issue #15 pt.6): multi-select bulk share bar
+                        if (historySelectionMode) {
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            t("selected_count").replace("%1", historySelectedIds.size.toString()),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = {
+                                            shareHistorySelection(historyContext, sortedHistory.filter { it.id in historySelectedIds })
+                                            historySelectionMode = false
+                                            historySelectedIds = emptySet()
+                                        }) {
+                                            Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(t("share_selected").replace("%1", historySelectedIds.size.toString()))
+                                        }
+                                        TextButton(onClick = {
+                                            historySelectionMode = false
+                                            historySelectedIds = emptySet()
+                                        }) { Text(t("deselect_all")) }
+                                    }
+                                }
+                            }
+                        }
+                        items(sortedHistory, key = { it.id }) { video ->
+                            val fileOnDevice = video.isDownloaded && !video.localPath.isNullOrBlank()
+                            val isSelected = video.id in historySelectedIds
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .combinedClickable(
+                                        // v1.1.7 (issue #15 pt.6): tap = play/resume when the file
+                                        // is present; long-press = multi-select for bulk sharing.
+                                        onClick = {
+                                            if (historySelectionMode) {
+                                                historySelectedIds = if (isSelected) historySelectedIds - video.id else historySelectedIds + video.id
+                                            } else if (fileOnDevice) {
+                                                navController.navigate(Screen.Player.createRoute(video.id))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            com.trixsearch.hasikit.util.Haptics.tap()
+                                            historySelectionMode = true
+                                            historySelectedIds = historySelectedIds + video.id
+                                        }
+                                    ),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                                )
+                            ) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(model = item.thumbnail, contentDescription = null, modifier = Modifier.size(width = 80.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                                    AsyncImage(
+                                        model = video.thumbnail,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(width = 80.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(item.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (fileOnDevice) video.sourceLabel
+                                            else "${video.sourceLabel}  \u2022  ${t("history_file_missing")}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
-                                    // ▶ Resume (navigates to player which restores last position)
-                                    IconButton(onClick = {
-                                        Log.d(TAG, "[HISTORY] resume videoId=${item.videoId}")
-                                        navController.navigate(Screen.Player.createRoute(item.videoId))
-                                    }) {
-                                        Icon(Icons.Default.PlayArrow, "Resume", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                    }
-                                    // 📤 Share
-                                    val histContext = androidx.compose.ui.platform.LocalContext.current
-                                    IconButton(onClick = {
-                                        Log.d(TAG, "[HISTORY] share videoId=${item.videoId}")
-                                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(android.content.Intent.EXTRA_TEXT, "${item.title} \u2014 ${item.source} \u2014 shared from Hasikit")
+                                    // v1.1.7 (issue #15 pt.6): PLAY only when the file is
+                                    // on the device; otherwise a DOWNLOAD action to fetch it again.
+                                    if (fileOnDevice) {
+                                        IconButton(onClick = { navController.navigate(Screen.Player.createRoute(video.id)) }) {
+                                            Icon(Icons.Default.PlayArrow, "Resume", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                                         }
-                                        histContext.startActivity(android.content.Intent.createChooser(shareIntent, "Share via"))
-                                    }) {
+                                    } else {
+                                        IconButton(onClick = {
+                                            Log.d(TAG, "[HISTORY] re-download videoId=${video.id}")
+                                            viewModel.downloadVideo(video)
+                                        }) {
+                                            Icon(Icons.Default.Download, t("history_download"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    // 📤 Share — file (if present) or the Telegram link
+                                    IconButton(onClick = { shareSheetVideo = video }) {
                                         Icon(Icons.Default.Share, "Share", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                     }
                                     // 🗑 Remove from history
                                     IconButton(onClick = {
-                                        Log.d(TAG, "[HISTORY] remove videoId=${item.videoId}")
-                                        viewModel.removeFromHistory(item.videoId)
+                                        Log.d(TAG, "[HISTORY] remove videoId=${video.id}")
+                                        viewModel.removeFromHistory(video.id)
                                     }) {
                                         Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
                                     }
@@ -875,7 +1103,51 @@ fun LibraryScreen(
                             }
                         }
                     }
+
+                    // v1.1.7 (issue #15 pt.6): per-row share menu — file vs Telegram link.
+                    // "the share option should have two things to share only (direct file
+                    // or the file link from telegram) remember if the file is not present
+                    // only show the option to copy or share file link"
+                    shareSheetVideo?.let { video ->
+                        AlertDialog(
+                            onDismissRequest = { shareSheetVideo = null },
+                            icon = { Icon(Icons.Default.Share, null) },
+                            title = { Text("Share") },
+                            text = {
+                                Column {
+                                    DropdownMenuItem(text = { Text(t("share_link")) }, leadingIcon = { Icon(Icons.Default.Link, null, Modifier.size(18.dp)) }, onClick = {
+                                        shareText(historyContext, "${video.title}\n${video.telegramLink ?: video.sourceLabel}")
+                                        shareSheetVideo = null
+                                    })
+                                    DropdownMenuItem(text = { Text(t("copy_link")) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp)) }, onClick = {
+                                        copyLink(historyContext, video.telegramLink)
+                                        shareSheetVideo = null
+                                    })
+                                    if (video.isDownloaded && !video.localPath.isNullOrBlank()) {
+                                        DropdownMenuItem(text = { Text(t("share_file")) }, leadingIcon = { Icon(Icons.Default.VideoFile, null, Modifier.size(18.dp)) }, onClick = {
+                                            shareHistoryFile(historyContext, video)
+                                            shareSheetVideo = null
+                                        })
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = { TextButton(onClick = { shareSheetVideo = null }) { Text("Close") } }
+                        )
+                    }
                 }
+            }
+            3 -> {
+                // v1.1.7 (issue #15 pt.26): LOCAL tab — VLC-style import of device
+                // videos by reference. Import files / a folder / all device videos;
+                // everything shows here and plays via the external_ player route.
+                LocalVideosTab(
+                    padding = padding,
+                    localVideos = localVideos,
+                    onImport = { entities -> viewModel.addLocalVideos(entities) },
+                    onRemove = { id -> viewModel.removeLocalVideo(id) },
+                    onPlay = { uri -> navController.navigate(Screen.Player.createRoute("external_${uri}")) }
+                )
             }
         }
         }
@@ -1002,17 +1274,19 @@ fun ActiveDownloadCard(
                 val progress = item.task?.progress ?: 0f
                 // v1.1.4: LinearWavyProgressIndicator in the downloading rows
                 // (request: "when I see downloading in Library or list view of Home,
-                // I want LinearWavyProgressIndicator there")
+                // I want LinearWavyProgressIndicator there").
+                // v1.1.7 (issue #15 pt.17): the indicator color is ALWAYS primary —
+                // tertiary/secondary accents were not contrast-checked ≥3:1 on the
+                // surface; paused/queued states stay distinguishable via the status
+                // text and track, not via a low-contrast accent.
                 LinearWavyProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
                     stroke = 4.dp,
-                    color = when {
-                        isPaused -> MaterialTheme.colorScheme.tertiary
-                        isQueued -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    // v1.1.7 (pt.13/14): TalkBack label for the progress row
+                    contentDescription = if (isPaused) "Paused" else if (isQueued) "Queued" else "Downloading"
                 )
                 Spacer(Modifier.height(4.dp))
                 val progressPct = (progress * 100).toInt()
@@ -1268,4 +1542,339 @@ private fun formatTime(ms: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "%02d:%02d".format(minutes, seconds)
+}
+// ── v1.1.7 (issue #15 pt.6): History share helpers ──────────────────────────────
+
+private fun shareText(context: android.content.Context, text: String) {
+    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+    }
+    runCatching { context.startActivity(android.content.Intent.createChooser(intent, "Share via")) }
+}
+
+private fun copyLink(context: android.content.Context, link: String?) {
+    if (link.isNullOrBlank()) {
+        android.widget.Toast.makeText(context, "No Telegram link for this video", android.widget.Toast.LENGTH_SHORT).show()
+        return
+    }
+    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Telegram Link", link))
+    android.widget.Toast.makeText(context, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+private fun shareHistoryFile(context: android.content.Context, video: Video) {
+    try {
+        val file = java.io.File(video.localPath!!)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "video/*"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            putExtra(android.content.Intent.EXTRA_SUBJECT, video.title)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(android.content.Intent.createChooser(intent, "Share file via"))
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(context, "Could not share file: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/**
+ * v1.1.7 (issue #15 pt.6): bulk share of the multi-selected History rows —
+ * files (via FileProvider) for entries present on device + a text list of
+ * Telegram links for the rest, in ONE share sheet (ACTION_SEND_MULTIPLE).
+ */
+private fun shareHistorySelection(context: android.content.Context, videos: List<Video>) {
+    if (videos.isEmpty()) return
+    val onDevice = videos.filter { it.isDownloaded && !it.localPath.isNullOrBlank() }
+    val uris = onDevice.mapNotNull { v ->
+        runCatching {
+            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", java.io.File(v.localPath!!))
+        }.getOrNull()
+    }
+    val links = videos.filter { !it.telegramLink.isNullOrBlank() }
+        .map { v -> "${v.title}: ${v.telegramLink}" }
+    val linkText = links.joinToString("\n")
+    try {
+        val intent = if (uris.isNotEmpty()) {
+            android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "video/*"
+                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
+                if (linkText.isNotBlank()) putExtra(android.content.Intent.EXTRA_TEXT, linkText)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else if (linkText.isNotBlank()) {
+            android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_TEXT, linkText)
+            }
+        } else {
+            android.widget.Toast.makeText(context, "Nothing shareable in selection", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        context.startActivity(android.content.Intent.createChooser(intent, "Share via"))
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(context, "Share failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+// ── v1.1.7 (issue #15 pt.26): LOCAL tab — device video imports (VLC model) ──────
+
+@Composable
+private fun LocalVideosTab(
+    padding: PaddingValues,
+    localVideos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>,
+    onImport: (List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>) -> Unit,
+    onRemove: (Long) -> Unit,
+    onPlay: (String) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    var importDone by remember { mutableIntStateOf(0) }
+
+    // 1. Multi-file SAF picker — "select and import the videos"
+    val filesPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val entities = uris.mapNotNull { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val name = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "Video"
+            val (size, duration) = probeVideo(context, uri)
+            com.trixsearch.hasikit.data.local.entities.LocalVideoEntity(
+                uri = uri.toString(), title = name, size = size, durationMs = duration, folderName = "Picked"
+            )
+        }
+        if (entities.isNotEmpty()) { onImport(entities); importDone = entities.size }
+    }
+
+    // 2. Folder tree picker — "option to select folders to import vidoes" (walked, capped)
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            importing = true
+            val entities = walkFolderForVideos(context, uri)
+            if (entities.isNotEmpty()) {
+                onImport(entities)
+                importDone = entities.size
+            }
+            importing = false
+        }
+    }
+
+    // 3. Whole-device import — "or select full phone to import all videos of the
+    // phone": MediaStore query behind the video-files runtime permission.
+    val devicePermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                importing = true
+                val entities = importAllDeviceVideos(context)
+                if (entities.isNotEmpty()) { onImport(entities); importDone = entities.size }
+                importing = false
+            }
+        } else {
+            android.widget.Toast.makeText(context, "Permission needed to read device videos", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    androidx.compose.foundation.lazy.LazyColumn(
+        modifier = Modifier.padding(padding).fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp)
+    ) {
+        item { SectionLabel(t("tab_local"), Icons.Default.Folder) }
+        // Import actions — files / folder / whole phone (VLC-style references only)
+        item {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { runCatching { filesPicker.launch(arrayOf("video/*")) } }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.VideoFile, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("library_local_import_files"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(onClick = { runCatching { folderPicker.launch(null) } }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Folder, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("library_local_import_folder"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_VIDEO
+                        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+                        devicePermission.launch(perm)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.PhoneAndroid, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(t("library_local_import_device"))
+                }
+                if (importing) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Importing device videos…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (importDone > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(t("library_local_imported").replace("%1", importDone.toString()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        if (localVideos.isEmpty()) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Folder, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+                        Spacer(Modifier.height(8.dp))
+                        Text(t("library_local_empty"), style = MaterialTheme.typography.titleMedium)
+                        Text(t("library_local_empty_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp))
+                    }
+                }
+            }
+        } else {
+            items(localVideos, key = { it.id }) { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = CardDefaults.cardElevation(2.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.SmartDisplay, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(width = 80.dp, height = 56.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                buildString {
+                                    append(item.folderName)
+                                    if (item.size > 0) append("  •  ${formatBytes(item.size)}")
+                                    if (item.durationMs > 0) append("  •  ${formatTime(item.durationMs)}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onPlay(item.uri) }) {
+                            Icon(Icons.Default.PlayArrow, "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { onRemove(item.id) }) {
+                            Icon(Icons.Default.Delete, t("library_local_remove"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Display name of a content URI via ContentResolver (null-safe). */
+private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String? = runCatching {
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+    }
+}.getOrNull()
+
+/** (size, durationMs) of a video URI via MediaMetadataRetriever — 0s on failure. */
+private fun probeVideo(context: android.content.Context, uri: android.net.Uri): Pair<Long, Long> = runCatching {
+    val retriever = android.media.MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(context, uri)
+        val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        Pair(0L, duration)
+    } finally {
+        retriever.release()
+    }
+}.getOrDefault(Pair(0L, 0L))
+
+/**
+ * Walks a picked SAF tree for video files (cap: 400 files / 4 levels deep) and
+ * returns reference entities — nothing is copied, exactly like VLC's import.
+ */
+private fun walkFolderForVideos(
+    context: android.content.Context,
+    treeUri: android.net.Uri
+): List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity> {
+    val result = mutableListOf<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>()
+    runCatching {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
+        val stack = ArrayDeque<Pair<androidx.documentfile.provider.DocumentFile, Int>>()
+        stack.addLast(root to 0)
+        while (stack.isNotEmpty() && result.size < 400) {
+            val (dir, depth) = stack.removeLast()
+            if (depth > 4) continue
+            dir.listFiles().forEach { doc ->
+                when {
+                    doc.isDirectory -> stack.addLast(doc to depth + 1)
+                    doc.isFile && doc.name?.substringAfterLast('.', "")?.lowercase() in VIDEO_EXTENSIONS -> {
+                        val uri = doc.uri
+                        val (size, duration) = probeVideo(context, uri)
+                        result.add(
+                            com.trixsearch.hasikit.data.local.entities.LocalVideoEntity(
+                                uri = uri.toString(),
+                                title = doc.name ?: "Video",
+                                size = size.takeIf { it > 0 } ?: doc.length(),
+                                durationMs = duration,
+                                folderName = root.name ?: "Folder"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }.onFailure {
+        android.util.Log.w("LocalImport", "folder walk failed: ${it.message}")
+    }
+    return result
+}
+
+private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "avi", "3gp", "ts", "flv", "wmv", "mpg", "mpeg")
+
+/** MediaStore query for EVERY video on the phone (permission-gated). */
+private fun importAllDeviceVideos(
+    context: android.content.Context
+): List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity> {
+    val result = mutableListOf<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>()
+    runCatching {
+        val collection = if (android.os.Build.VERSION.SDK_INT >= 29)
+            android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL)
+        else android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            android.provider.MediaStore.Video.Media._ID,
+            android.provider.MediaStore.Video.Media.DISPLAY_NAME,
+            android.provider.MediaStore.Video.Media.SIZE,
+            android.provider.MediaStore.Video.Media.DURATION,
+            android.provider.MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+        )
+        context.contentResolver.query(collection, projection, null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media._ID)
+            val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DISPLAY_NAME)
+            val sizeCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.SIZE)
+            val durCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DURATION)
+            val bucketCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val uri = android.content.ContentUris.withAppendedId(collection, id)
+                result.add(
+                    com.trixsearch.hasikit.data.local.entities.LocalVideoEntity(
+                        uri = uri.toString(),
+                        title = cursor.getString(nameCol) ?: "Video",
+                        size = cursor.getLong(sizeCol),
+                        durationMs = cursor.getLong(durCol),
+                        folderName = cursor.getString(bucketCol) ?: "Device"
+                    )
+                )
+            }
+        }
+    }.onFailure {
+        android.util.Log.w("LocalImport", "device import failed: ${it.message}")
+    }
+    return result
 }

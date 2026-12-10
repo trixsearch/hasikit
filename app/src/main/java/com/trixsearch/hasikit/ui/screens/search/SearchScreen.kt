@@ -23,6 +23,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.util.Haptics
+// v1.1.7: localized hint for non-streamable rows + Toast context
+import com.trixsearch.hasikit.util.t
 import com.trixsearch.hasikit.domain.model.Video
 import com.trixsearch.hasikit.telegram.config.TelegramSource
 import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
@@ -170,14 +172,24 @@ private fun TelegramMedia.toVideo(source: TelegramSource) = Video(
 @Composable
 fun SearchScreen(
     navController: NavController,
-    viewModel: SearchViewModel = hiltViewModel()
+    viewModel: SearchViewModel,
+    homeViewModel: com.trixsearch.hasikit.ui.screens.home.HomeViewModel
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val query by viewModel.query.collectAsState()
     // Two-stage search results — local + Telegram merged
     val results by viewModel.results.collectAsState()
     val isTelegramSearching by viewModel.isTelegramSearching.collectAsState()
     val availableSources by viewModel.availableSources.collectAsState()
     val selectedSource by viewModel.selectedSource.collectAsState()
+
+    // v1.1.7 (issue #15 pt.4): push the merged results into the HomeViewModel's
+    // session catalog — the Player resolves videoIds against it, and because both
+    // ViewModels outlive the search destination the results are RESTORED intact
+    // when the user returns from the player ("save those results").
+    androidx.compose.runtime.LaunchedEffect(results) {
+        homeViewModel.cacheSearchResults(results)
+    }
 
     Scaffold(
         topBar = {
@@ -266,8 +278,29 @@ fun SearchScreen(
                     items(results, key = { "search_${it.id}" }) { video ->
                         HorizontalVideoCard(
                             video = video,
-                            onClick = { Haptics.tap(); navController.navigate(Screen.Player.createRoute(video.id)) },
-                            onDownloadClick = {}
+                            // v1.1.7 (issue #15 pt.3): "only open those files only
+                            // which have streaming capacity … then only enable click
+                            // to stream only on those files only" — non-streamable
+                            // rows (or rows with no file id) show a hint instead of
+                            // opening a player that can never start, and the download
+                            // button stays the way in.
+                            onClick = {
+                                Haptics.tap()
+                                val playable = video.isStreamable || video.isDownloaded
+                                if (playable) {
+                                    navController.navigate(Screen.Player.createRoute(video.id))
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        t("search_not_streamable"),
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onDownloadClick = {
+                                Haptics.tap()
+                                homeViewModel.startDownload(video)
+                            }
                         )
                     }
                 }

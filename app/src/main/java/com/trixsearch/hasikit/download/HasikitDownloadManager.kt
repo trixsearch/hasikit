@@ -83,6 +83,15 @@ class HasikitDownloadManager @Inject constructor(
                 // (ExistingWorkPolicy.KEEP — live work is never duplicated) so the next
                 // video in line always starts after the previous one finishes.
                 pumpQueuedDownloads(tasks)
+                // v1.1.7 (issues #15 pt.1 + pt.11): FILE EXISTENCE RECONCILIATION —
+                // every time the table settles, COMPLETED rows whose localPath no
+                // longer exists on disk (file deleted externally, cleared by Storage
+                // Management, or the TDLib cache evicted it) are HEALED back to
+                // not-downloaded so the Download button works again. This is the
+                // "app is maybe thinking the file is already in it while the file is
+                // not there" bug: the Room row said COMPLETED/isDownloaded while the
+                // bytes were gone, so re-download never started.
+                verifyDownloadedFiles(tasks)
             }
         }
         // W8 fix: reconcile stale DOWNLOADING/QUEUED rows after process death. A worker
@@ -90,6 +99,64 @@ class HasikitDownloadManager @Inject constructor(
         // is no live WorkManager job after restart, so mark them PAUSED (resumable).
         scope.launch { reconcileStaleDownloads() }
         Log.d(TAG, "HasikitDownloadManager initialized (WorkManager mode)")
+    }
+
+    /**
+     * v1.1.7 (issues #15 pt.1 + pt.11): heal phantom "already downloaded" rows.
+     *
+     * A COMPLETED task whose localPath no longer exists on disk is reset to
+     * not-downloaded: the downloads row is deleted, the video row's
+     * isDownloaded/localPath cleared, and any lingering TDLib cache copy of the
+     * file is dropped so the next DownloadFile genuinely re-fetches. Runs after
+     * every downloads-table change and on demand from Storage Management after a
+     * cache clear (which deletes physical files without touching the DB).
+     */
+    private suspend fun verifyDownloadedFiles(tasks: List<DownloadTask>) {
+        for (task in tasks) {
+            if (task.state != DownloadState.COMPLETED) continue
+            val path = task.localPath ?: continue
+            if (fileExists(path)) continue
+            val video = repository.getVideoById(task.videoId)
+            Log.w(TAG, "verifyDownloadedFiles — COMPLETED row but file missing " +
+                "videoId=${task.videoId} path=$path — healing to not-downloaded")
+            // Drop the DB row so the queue/Downloading list loses the phantom too
+            repository.deleteDownload(task.videoId)
+            video?.let {
+                repository.updateVideo(it.copy(isDownloaded = false, localPath = null, downloadProgress = 0f))
+            }
+            // Purge any TDLib-side cache copy so a re-download re-fetches bytes
+            video?.telegramFileId?.toLongOrNull()?.let { fileId ->
+                runCatching {
+                    telegramClientService.send(TdApi.DeleteFile(fileId.toInt())) { }
+                }
+            }
+        }
+    }
+
+    /** True when a stored download path is live on disk (plain path or SAF URI). */
+    private fun fileExists(path: String): Boolean = runCatching {
+        if (path.startsWith("content://")) {
+            val doc = androidx.documentfile.provider.DocumentFile.fromSingleUri(
+                context, android.net.Uri.parse(path)
+            )
+            doc?.exists() == true
+        } else {
+            java.io.File(path).exists()
+        }
+    }.getOrDefault(false)
+
+    /**
+     * v1.1.7: on-demand reconciliation hook — Storage Management calls this after
+     * Clear Cache / Clear Player Cache deleted physical files, so the DB heals
+     * immediately instead of only on the next app start (issue #15 pt.11: after a
+     * cache clear the app "recognised" deleted videos as already downloaded).
+     */
+    fun reconcileNow() {
+        scope.launch {
+            val all = repository.getAllDownloadsOnce()
+            verifyDownloadedFiles(all)
+            reconcileStaleDownloads()
+        }
     }
 
     /**
@@ -202,7 +269,15 @@ class HasikitDownloadManager @Inject constructor(
             }
 
             repository.saveDownload(
-                DownloadTask(videoId = video.id, state = DownloadState.QUEUED, progress = 0f)
+                // v1.1.7 (issue #15 pt.2): queuedAt = selection order — the Library
+                // download list sorts by this so rows KEEP their position and the
+                // app "knows which file I selected first to download".
+                DownloadTask(
+                    videoId = video.id,
+                    state = DownloadState.QUEUED,
+                    progress = 0f,
+                    queuedAt = System.currentTimeMillis()
+                )
             )
             repository.insertVideo(video)
 
@@ -439,6 +514,17 @@ class HasikitDownloadManager @Inject constructor(
             Log.d(TAG, "restoreFromTrash restored ${match.name} → ${dest.absolutePath}")
             dest.absolutePath
         } else null
+    }
+
+    /**
+     * v1.1.7 (issue #15 pt.27): true while a transfer could still react to a
+     * notification button. The state-aware DownloadActionReceiver consults this so
+     * pause/stop on a notification that outlived its worker (ghost card after
+     * completion) just dismisses instead of acting on a dead transfer.
+     */
+    fun isDownloadActive(videoId: String): Boolean {
+        val state = _downloadTasks.value[videoId]?.state ?: return false
+        return state == DownloadState.DOWNLOADING || state == DownloadState.QUEUED || state == DownloadState.PAUSED
     }
 
     // Observe WorkManager state for a specific video — used by UI to show live progress
