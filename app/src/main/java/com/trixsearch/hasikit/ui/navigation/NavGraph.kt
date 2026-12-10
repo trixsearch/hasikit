@@ -37,6 +37,8 @@ import com.trixsearch.hasikit.ui.screens.chat.MaintainerChatScreen
 import com.trixsearch.hasikit.ui.screens.settings.AdvancedSettingsScreen
 import com.trixsearch.hasikit.ui.screens.settings.LanguageScreen
 import com.trixsearch.hasikit.ui.screens.settings.SettingsScreen
+import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
+import kotlinx.coroutines.flow.map
 import com.trixsearch.hasikit.ui.screens.settings.StorageManagementScreen
 import com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearanceScreen
 
@@ -143,6 +145,34 @@ fun NavGraph(
         composable(Screen.SubtitleAppearance.route) {
             SubtitleAppearanceScreen(navController)
         }
+        // v1.1.8 (issue #17 — Metrolist structure): per-category settings sub-screens.
+        // The main Settings screen is a clean list of rows; each category opens here.
+        composable(Screen.AccountSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.AccountSettingsScreen(navController)
+        }
+        composable(Screen.SourcesSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.SourcesSettingsScreen(navController)
+        }
+        composable(Screen.PlayerSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.PlayerSettingsScreen(navController)
+        }
+        composable(Screen.HapticsSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.HapticsSettingsScreen(navController)
+        }
+        composable(Screen.DownloadsSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.DownloadsSettingsScreen(navController)
+        }
+        composable(Screen.AppearanceSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.AppearanceSettingsScreen(navController)
+        }
+        composable(Screen.AboutSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.AboutSettingsScreen(navController)
+        }
+        // v1.1.8 (issue #17): the dedicated Updates screen — check-now, the
+        // ALL-VERSIONS scrollable changelog and Share this APK (Metrolist).
+        composable(Screen.UpdatesSettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.UpdatesSettingsScreen(navController)
+        }
         composable(
             route = Screen.Player.route,
             arguments = listOf(navArgument("videoId") { type = NavType.StringType })
@@ -194,6 +224,30 @@ fun NavGraph(
             // MESSAGE id as a FILE id and never played.
             val videos by homeViewModel.sessionCatalog.collectAsState()
             val video = videos.find { it.id == videoId }
+
+            // v1.1.8 (issue #17): "Use External Player" gate — when the setting is
+            // ON, every video opens in the player app the user picked (or the
+            // chooser when "Ask every time"); the internal player stays available
+            // by switching the setting back off.
+            val useExternalPlayer by context.settingsDataStore.data
+                .map { com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.useExternal(it) }
+                .collectAsState(initial = false)
+            val externalPlayerPackage by context.settingsDataStore.data
+                .map { com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.chosenPackage(it) }
+                .collectAsState(initial = com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.ASK_EVERY_TIME)
+
+            if (video != null && useExternalPlayer) {
+                androidx.compose.runtime.LaunchedEffect(video.id) {
+                    com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(
+                        context = context,
+                        video = video,
+                        packageName = externalPlayerPackage.ifBlank { null }
+                    )
+                    navController.popBackStack()
+                }
+                return@composable
+            }
+
             if (video != null) {
                 // P1 Queue / Up Next — the rest of the current feed becomes the play queue;
                 // auto-advance at 95% watched (maybeAdvanceQueue) drives onPlayVideo.

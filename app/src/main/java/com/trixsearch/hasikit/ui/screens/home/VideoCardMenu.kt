@@ -156,14 +156,17 @@ fun VideoActionsSheet(
  *  - downloaded file → share-able FileProvider URI (any player can open it)
  *  - not downloaded  → the Telegram message link (browser / Telegram opens it)
  *  - neither         → a hint that the file must be downloaded first
+ * v1.1.8 (issue #17): [packageName] pins the hand-off to ONE chosen player app
+ * ("Use External Player" setting); null/blank keeps the chooser.
  */
-fun openInExternalPlayer(context: Context, video: Video) {
+fun openInExternalPlayer(context: Context, video: Video, packageName: String? = null) {
     try {
         val intent = if (video.isDownloaded && !video.localPath.isNullOrBlank()) {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(video.localPath))
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "video/*")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (!packageName.isNullOrBlank()) setPackage(packageName)
             }
         } else if (!video.telegramLink.isNullOrBlank()) {
             Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.telegramLink))
@@ -171,7 +174,11 @@ fun openInExternalPlayer(context: Context, video: Video) {
             Toast.makeText(context, "Download the video first to open it in another app", Toast.LENGTH_SHORT).show()
             return
         }
-        context.startActivity(Intent.createChooser(intent, "Open in"))
+        if (!packageName.isNullOrBlank()) {
+            context.startActivity(intent)
+        } else {
+            context.startActivity(Intent.createChooser(intent, "Open in"))
+        }
     } catch (e: Exception) {
         Toast.makeText(context, "No app can open this video: ${e.message}", Toast.LENGTH_SHORT).show()
     }

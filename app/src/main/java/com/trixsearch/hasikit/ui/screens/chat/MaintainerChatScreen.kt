@@ -183,22 +183,45 @@ class MaintainerChatViewModel @Inject constructor(
                 resolver.openInputStream(uri)?.use { input ->
                     cacheFile.outputStream().use { output -> input.copyTo(output) }
                 } ?: throw IllegalStateException("Cannot open the picked file")
-                val document = TdApi.InputMessageDocument(
-                    TdApi.InputDocument(
-                        TdApi.InputFileLocal(cacheFile.absolutePath),
-                        null,
-                        true
-                    ),
-                    null
-                )
-                telegramClientService.send(TdApi.SendMessage(chatId, null, null, null, null, document)) { result ->
-                    Log.d(TAG, "attachment send result: ${result?.javaClass?.simpleName}")
-                    // The outgoing document arrives via UpdateNewMessage → transcript
-                    // updates automatically; the cache copy can go once uploaded.
-                }
+                sendDocumentFile(chatId, cacheFile)
             } catch (e: Exception) {
                 Log.e(TAG, "sendAttachment failed", e)
             }
+        }
+    }
+
+    /**
+     * v1.1.8 (issue #17): send the debug-report TEXT FILE to the maintainer as a
+     * Telegram document ("send it in the form of text file not text msg"). The
+     * file already lives on the filesystem (cacheDir), so no SAF copy is needed.
+     * A short caption message follows the document so the chat shows context.
+     */
+    fun sendDebugReportFile(file: File, caption: String) {
+        val chatId = _ui.value.botChatId ?: return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                sendDocumentFile(chatId, file)
+                if (caption.isNotBlank()) sendRaw(chatId, caption)
+            } catch (e: Exception) {
+                Log.e(TAG, "sendDebugReportFile failed", e)
+            }
+        }
+    }
+
+    /** Shared document-send path (DRY): upload a real filesystem file via InputFileLocal. */
+    private suspend fun sendDocumentFile(chatId: Long, cacheFile: File) {
+        val document = TdApi.InputMessageDocument(
+            TdApi.InputDocument(
+                TdApi.InputFileLocal(cacheFile.absolutePath),
+                null,
+                true
+            ),
+            null
+        )
+        telegramClientService.send(TdApi.SendMessage(chatId, null, null, null, null, document)) { result ->
+            Log.d(TAG, "attachment send result: ${result?.javaClass?.simpleName}")
+            // The outgoing document arrives via UpdateNewMessage → transcript
+            // updates automatically.
         }
     }
 
@@ -292,11 +315,21 @@ fun MaintainerChatScreen(
 
     // v1.1.7 (issue #15 pt.9): a debug report offered by the player's Send-Feedback
     // button arrives here and pre-fills the input — the user reviews it and taps
-    // send, and the report lands in the maintainer chat as a normal message
-    // (request: "this report is sent through the chat screen of chat with maintainer").
+    // send, and the report lands in the maintainer chat as a normal message.
+    // v1.1.8 (issue #17): the report now arrives as a TEXT FILE — it is sent
+    // automatically as a Telegram DOCUMENT (not a chat message) with a short
+    // caption, per "send it in the form of text file not text msg to the
+    // maintainer".
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        com.trixsearch.hasikit.util.PendingFeedback.consume()?.let { report ->
-            input = report
+        val pending = com.trixsearch.hasikit.util.PendingFeedback.consume() ?: return@LaunchedEffect
+        val file = pending.reportFile
+        if (file != null && file.exists()) {
+            viewModel.sendDebugReportFile(
+                file = file,
+                caption = "Hasikit debug report (auto-attached .txt) — v${com.trixsearch.hasikit.BuildConfig.VERSION_NAME}"
+            )
+        } else {
+            pending.text?.takeIf { it.isNotBlank() }?.let { input = it }
         }
     }
 

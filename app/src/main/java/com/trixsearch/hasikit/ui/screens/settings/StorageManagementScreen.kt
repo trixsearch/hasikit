@@ -30,6 +30,9 @@ fun StorageManagementScreen(
     val cacheSize by viewModel.cacheSize.collectAsState()
     val storageUsed by viewModel.storageUsed.collectAsState()
     val downloadCount by viewModel.downloadCount.collectAsState()
+    // v1.1.8 (issue #17): ALL storage things live here now — including the
+    // Save-to-Gallery toggle ("put all storage things in storage management").
+    val galleryVisible by viewModel.galleryVisible.collectAsState()
 
     // Pending action flags — user selects what to clear, then taps Apply
     var clearCache by remember { mutableStateOf(false) }
@@ -95,6 +98,25 @@ fun StorageManagementScreen(
                         headlineContent = { Text("Cache Size", fontWeight = FontWeight.Medium) },
                         supportingContent = { Text(formatStorageBytes(cacheSize)) },
                         leadingContent = { Icon(Icons.Default.Cached, null) }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    // v1.1.8 (issue #17): the Save-to-Gallery toggle moved IN — storage
+                    // semantics + stats + clearing all in ONE screen (Metrolist).
+                    ListItem(
+                        headlineContent = { Text("Show in Gallery", fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(
+                                "Save downloads into the shared media collection",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.PhotoLibrary, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = {
+                            androidx.compose.material3.Switch(
+                                checked = galleryVisible,
+                                onCheckedChange = { viewModel.setGalleryVisible(it) }
+                            )
+                        }
                     )
                 }
             }

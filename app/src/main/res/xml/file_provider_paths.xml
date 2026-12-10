@@ -8,4 +8,8 @@
     <external-path name="external_storage" path="." />
     <!-- Internal files dir for any files stored internally -->
     <files-path name="internal_files" path="." />
+    <!-- v1.1.8 (issue #17): cache dir — Share this APK copies the installed APK
+         here before sharing (Metrolist's Share this APK), and debug-report files
+         are shared from here too -->
+    <cache-path name="cache" path="." />
 </paths>

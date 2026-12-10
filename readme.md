@@ -55,6 +55,13 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Per-video random dynamic theming (Metrolist-style) | ✅ Done |
 | In-app feedback with debug report via maintainer chat | ✅ Done |
 | Updates section with changelog | ✅ Done |
+| VLC-parity player (merged A/V sheet, jump-to-time, equalizer, swipe-to-unlock, file title, time-left clock) | ✅ Done |
+| Metrolist settings structure (category rows → dedicated sub-screens) | ✅ Done |
+| All-versions scrollable changelog + Share this APK | ✅ Done |
+| Use External Player setting (chosen app per video) | ✅ Done |
+| Background auto-subscribe to the default source channel | ✅ Done |
+| Error reports as text FILES (code map + pipeline diagnostics + stack trace) | ✅ Done |
+| Series-download cancel stability (E1/E2 never wiped by E3–E5 stops) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 | Chromecast | 🔜 Planned |
 
@@ -116,11 +123,19 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - End of video: plays the next video automatically; with no queue left, playback stops with a Play Again button (no silent auto-restart)
 - Gallery/device playback: any video on the phone plays in the Hasikit player — imported from Library → Local (files, a folder, or the whole phone via MediaStore; also handles ACTION_VIEW intents from other apps)
 - "Open in (other app)": the last action of the long-press video menu hands the file to an external player (VLC, MX Player…) via FileProvider / the Telegram link
-- Playback errors: Retry + Send Feedback + Open in — Send Feedback composes a full debug report (app version, device, Android, error code/HTTP, video context) and routes it pre-filled into the maintainer chat
+- Playback errors: Retry + Send Feedback + Open in — Send Feedback composes the FULL debug report (app version, device, ABI, error code/HTTP, full STACK TRACE, the playback-pipeline diagnostic ring buffer and the relevant source code map) and delivers it to the maintainer chat as a TEXT FILE (auto-attached .txt document, not a chat message)
 - Matroska/MKV streaming hardened: tail-clamped TDLib download windows (the Cues index at the file end is readable), read-ahead at the prefix edge (no window resets that discarded buffered bytes), and 40–45 s byte patience — fixes the error-code-2000 (IO_UNSPECIFIED) failures on MKV seeks
 - यादृच्छिक (Random) theme mode: every video that opens rolls a hash-stable random accent — Metrolist-style per-video dynamic theming
 - Screen orientation stays locked across auto-advance — no portrait flash between videos
 - Auto-download streamable videos in background when playback begins
+
+### VLC-parity Player (v1.1.8)
+- ONE merged Audio & Subtitles button (VLC merged the two) — a single sheet with an Audio section (tracks, Original, Mute) and a Subtitles section (Off, tracks, Load Local Subtitle)
+- Jump to time: VLC's exact dialog — type mm:ss / hh:mm:ss and seek there
+- Audio Equalizer: VLC-style presets (Flat, Custom, Bass Boost, Treble, Vocal Boost, Deep/Loud) + per-band sliders, attached to ExoPlayer's audio session via android.media.audiofx.Equalizer — never breaks playback on unsupported sessions
+- File title in the player (VLC behavior): the top bar shows the actual FILE NAME when there is one, the video title otherwise, with marquee
+- Seekbar clocks: LEFT = current timestamp, RIGHT = total length; tapping the right clock flips to −remaining time (VLC's exact toggle); buffered % rides along the left clock
+- Swipe to unlock: while locked, one horizontal swipe anywhere unlocks — no need to hit the small unlock button (the button and the 2-second auto-hide behavior remain)
 
 ### Gesture Controls
 - **Horizontal swipe:** seek timeline (120s range per full screen width) with seek preview overlay
@@ -134,9 +149,9 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Axis lock after 20px movement threshold; multi-touch aborts axis lock for clean pinch-zoom
 
 ### Player Controls
-- Top bar: Back, Title (marquee), Aspect Ratio, Speed, Audio Track, Subtitles, Rotate, PiP
+- Top bar: Back, File Title (marquee), Aspect Ratio, Speed, merged Audio & Subtitles button, Rotate, PiP
 - Center: Rewind 10s, Play/Pause/Replay, Forward 10s
-- Bottom: Seek bar with time labels, Repeat, Reset Zoom, Lock
+- Bottom: Seek bar with time labels (left = current, right = total/tap for −time-left), Skip Next (queue), Jump to time, Equalizer, Repeat, A-B repeat, Sleep timer, Reset Zoom, Lock
 - Feedback pills for seek time, volume %, brightness %, speed, aspect ratio
 - Safe area insets — icons clear punch hole and notch
 
@@ -171,6 +186,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Download-state self-healing (v1.1.7): COMPLETED rows whose file no longer exists on disk (deleted externally, cleared by Storage Management, TDLib cache eviction) are automatically reset to not-downloaded — the DB is reconciled against the real filesystem on every table change, on startup and on demand after cache clears, so re-download always works
 - Stable queue order: rows carry a `queuedAt` timestamp and the Library download list sorts by it — items keep their place while downloading and the app knows which file was selected first (jarvis2f/telegram-files + Metrolist queue patterns)
 - State-aware notification buttons: a notification that outlived its worker (ghost "downloading" card) just dismisses instead of pretending to pause/stop a dead transfer; the completed card posts on its own notification id so the FGS teardown can never resurrect the progress card
+- Series-download cancel stability (v1.1.8): stopping/canceling E3–E5 can NEVER wipe E1/E2 — a completed copy is never recorded against TDLib's volatile cache path (the actual root cause: cache eviction during later downloads + the DB↔disk reconciliation loop healing the now-missing files); stopping an already-COMPLETED task is a no-op for the DB; legacy cache-path rows heal instantly
 
 ### Library
 - **Downloads tab:** active downloads (stable selection order — rows never reshuffle while progressing) + downloaded videos with search, sort, bulk select
@@ -182,25 +198,23 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - **Local tab (v1.1.7):** VLC-style device video import — Import files (SAF multi-picker), Import folder (walked tree), or Import all device videos (MediaStore, permission-gated). Reference URIs only, nothing is copied; every imported video plays through the same player via the external_ route
 - Empty state shown per tab
 
-### Settings
-- Searchable settings with keyword filtering
-- Account: Telegram profile, phone number, username, profile photo
-- Telegram Sources management
-- Player: auto-play, resume after calls, pause on headphone removal, screen-off behavior, video end action
-- Downloads: Wi-Fi only toggle, download location, delete behaviour
-- Appearance: System / Light / Dark theme, Expressive/Glass style, 9 accent tints + यादृच्छिक (Random) per-video dynamic theming
+### Settings (v1.1.8 — Metrolist structure)
+- The main Settings screen is a clean SEARCHABLE LIST OF CATEGORY ROWS — every category opens its own dedicated sub-screen ("it will not show directly in settings same as Metrolist … and same with all the settings")
+- Account, Sources, Player, Haptics, Downloads, Storage, Appearance, Language, Updates, Advanced, Request, About + Sign Out — one row each, deep-linked to their screens
+- Player settings now include Use External Player: a toggle + a picker of the video players installed on the device (or Ask every time) — when ON, every video opens in the chosen external player app (FileProvider URI for downloads, Telegram link otherwise); switch it off to return to the built-in player
+- Storage Management (one screen for ALL storage things — Metrolist): stats (downloaded files, downloads used, cache size), the Save-to-Gallery toggle (moved in), granular clearing with Apply (cache / thumbnails / player cache / downloads), Telegram reset hidden under More Options
+- Updates screen: current version, Check for Updates, the ALL-VERSIONS changelog (every release's notes as SCROLLABLE cards — Metrolist's changelog over all versions), and Share this APK (copies the installed APK into cache and offers it via FileProvider)
+- Appearance screen: System / Light / Dark theme, Expressive/Glass style, 9 accent tints + यादृच्छिक (Random) per-video dynamic theming
 - Language screen (10 languages, Hindi default)
-- Storage (first-level, Metrolist structure): stats, save-to-gallery toggle (moved here from Downloads), one entry to Storage Management
-- Updates (Metrolist-style): current version, Check for Updates (explicit tap), What's new (changelog from the latest release notes) — no nightly-builds row (Hasikit has none)
 - Advanced Settings: parallel downloads, custom aspect ratios, player control layout, subtitle appearance editor (live preview)
-- About: version, developer, GitHub, website, Telegram links
 - Sign Out with confirmation
-- Simplified structure: no two similar settings anywhere (gallery toggle lives only in Storage; Storage Management only in Storage; the update check only in Updates)
+- Background auto-subscribe: if the user is not a member of the default source channel, the app joins it silently via TDLib — no popup (the join popup now only appears as a last-resort fallback if the silent join fails)
 
 ### In-App Updates
 - Checks the GitHub `releases/latest` feed — the updater ALWAYS offers the newest release directly: a user on 1.1.6 when 1.2.0 is out jumps straight to 1.2.0, never forced through intermediate versions
 - Soft prompt for minor bumps (dismissible), forced dialog for major version changes
 - Throttled checks: every 2 hours while the app is alive (≈12 checks a day), on day change, on cold start, and on every explicit tap
+- The Updates screen's changelog reads the whole `releases` feed — every published version's notes, in a scrollable list
 - Stable upload keystore — every release is signed with the SAME key so updates install directly over the previous version
 
 ### Thumbnail System
@@ -229,8 +243,12 @@ Key architectural decisions:
 - **Media3 Singleton Player** — `HasikitPlayer` is a Hilt singleton that survives screen navigation
 - **DataStore Preferences** — settings stored in `hasikit_settings` DataStore, shared across ViewModels
 - **Room Database** — 7 tables covering all persistent state (see below)
-- **Self-healing download manager** — the manager owns a continuous DB ↔ disk reconciliation loop (phantom "already downloaded" rows heal automatically)
+- **Self-healing download manager** — the manager owns a continuous DB ↔ disk reconciliation loop (phantom "already downloaded" rows heal automatically; v1.1.8 hardening: the volatile TDLib cache path is never recorded as a permanent download, and a stop on a COMPLETED task never resets it)
 - **RandomThemeBus** — a StateFlow the whole app theme follows in Random accent mode; every video start rolls a hash-stable accent
+- **Metrolist settings structure (v1.1.8)** — the main settings screen renders category ROWS; each category is a dedicated Navigation Compose destination that reuses the SAME section composables (one implementation, two layouts) — `ui/screens/settings/SettingsSubScreens.kt`
+- **VLC-parity player sheets (v1.1.8)** — the merged Audio+Subtitles sheet, the jump-to-time dialog and the equalizer sheet live in `ui/screens/player/VlcPlayerSheets.kt`; the equalizer DSP wrapper is `player/EqualizerController.kt`
+- **Diagnostic ring buffer + code map (v1.1.8)** — `util/DiagLog.kt` records the playback pipeline's key events in memory and embeds them (plus the relevant source excerpts) into the debug-report TEXT FILE the maintainer chat auto-attaches (`util/FeedbackReporter.kt`)
+- **Background auto-subscribe (v1.1.8)** — the default source channel is joined silently via TDLib when the user is not a member (no popup unless the silent join fails)
 
 ### Room Database
 
@@ -294,7 +312,10 @@ app/src/main/java/com/trixsearch/hasikit/
 │   └── service/          # TelegramClientService — TDLib lifecycle management
 │
 ├── player/
-│   └── HasikitPlayer.kt  # Media3 ExoPlayer singleton with all playback logic
+│   ├── HasikitPlayer.kt    # Media3 ExoPlayer singleton with all playback logic
+│   ├── ControlLayout.kt    # Player control layout model (id-serialised, user-editable)
+│   ├── EqualizerController.kt  # v1.1.8: VLC-style audio equalizer (presets + bands)
+│   └── SeekThumbnailEngine.kt  # scrub preview frames
 │
 ├── download/
 │   ├── DownloadActionReceiver.kt   # Notification pause/resume/stop actions (per-video ids)
@@ -307,16 +328,16 @@ app/src/main/java/com/trixsearch/hasikit/
 │   ├── navigation/       # NavGraph, Screen sealed class
 │   ├── screens/
 │   │   ├── auth/         # AuthScreen, AuthViewModel
-│   │   ├── chat/         # MaintainerChatScreen
+│   │   ├── chat/         # MaintainerChatScreen (debug-report .txt auto-send)
 │   │   ├── home/         # HomeScreen, HomeViewModel, VideoCardMenu (रक्षणम् sheet)
 │   │   ├── library/      # LibraryScreen (Downloads / रक्षणम् Saved / History)
-│   │   ├── player/       # PlayerScreen, GestureLayer, PlayerControls, SeekOverlay, SubtitleOverlay
+│   │   ├── player/       # PlayerScreen, GestureLayer, PlayerControls, SeekOverlay, SubtitleOverlay, VlcPlayerSheets (merged A/V sheet, jump-to-time, equalizer)
 │   │   ├── request/      # RequestContentScreen
 │   │   ├── search/       # SearchScreen
-│   │   └── settings/     # SettingsScreen, AdvancedSettingsScreen, SubtitleAppearanceScreen, LanguageScreen
+│   │   └── settings/     # SettingsScreen (category rows), SettingsSubScreens (per-category screens), UpdatesSettingsScreen (all-version changelog + Share APK), StorageManagementScreen, AdvancedSettingsScreen, SubtitleAppearanceScreen, LanguageScreen
 │   └── theme/            # Color, Theme, Type
 │
-├── update/               # AppUpdateChecker (releases/latest), UpdateApkManager, UpdateDialog
+├── update/               # AppUpdateChecker (releases/latest + releases history), UpdateApkManager, UpdateDialog
 │
 ├── di/
 │   ├── telegram/         # TelegramModule
@@ -324,6 +345,8 @@ app/src/main/java/com/trixsearch/hasikit/
 │   └── RepositoryModule.kt
 │
 ├── util/
+│   ├── DiagLog.kt        # v1.1.8: playback diagnostic ring buffer + PlaybackCodeMap
+│   ├── FeedbackReporter.kt # v1.1.8: debug report → text FILE (code map + diagnostics + stack)
 │   ├── LanguageManager.kt
 │   └── SampleData.kt
 │

@@ -57,6 +57,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.shadow
@@ -64,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.media3.common.util.UnstableApi
@@ -193,6 +196,14 @@ fun PlayerScreen(
     val durationState = remember { mutableLongStateOf(0L) }
     // P1 Seek UX: local file path backing playback (for seek thumbnail extraction)
     var resolvedFilePath by remember { mutableStateOf<String?>(localPath) }
+    // v1.1.8 (issue #17 — VLC parity): the equalizer, attached to the player's audio
+    // session. ONE instance per player entry; released when the screen goes away.
+    val equalizerController = remember {
+        com.trixsearch.hasikit.player.EqualizerController(player)
+    }
+    DisposableEffect(Unit) {
+        onDispose { equalizerController.release() }
+    }
 
     // W9 fix: controls auto-hide after CONTROLS_HIDE_DELAY, reset by any interaction
     // (any tap toggles/re-shows controls, which restarts this effect).
@@ -607,6 +618,9 @@ fun PlayerScreen(
             // seconds else if in locked screen I single touch elsewhere other than
             // unlock button it should disappear or appear on click") — the 2 s
             // auto-hide timer restarts each time it is re-shown.
+            // v1.1.8 (issue #17 — VLC parity): SWIPE TO UNLOCK — VLC's locked screen
+            // unlocks with a swipe; a horizontal drag of >110 dp on the locked layer
+            // unlocks straight away (no need to hit the small unlock button first).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -615,7 +629,42 @@ fun PlayerScreen(
                             showUnlockButton = !showUnlockButton
                         })
                     }
-            )
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startX = down.position.x
+                            var unlocked = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                if (!change.pressed) break
+                                if (!unlocked && kotlin.math.abs(change.position.x - startX) > SWIPE_UNLOCK_THRESHOLD_PX) {
+                                    unlocked = true
+                                    com.trixsearch.hasikit.util.Haptics.tap()
+                                    isLocked = false
+                                    showControls = true
+                                    showUnlockButton = false
+                                }
+                                if (unlocked) break
+                            }
+                        }
+                    }
+            ) {
+                // v1.1.8: a subtle VLC-style hint while the unlock button is visible
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showUnlockButton,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    Text(
+                        "swipe anywhere to unlock",
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(bottom = 108.dp)
+                    )
+                }
+            }
         }
 
         // Feedback overlays
@@ -721,12 +770,15 @@ fun PlayerScreen(
                         }
                     }
                 },
-                // v1.1.7 (issue #15 pt.9): Send Feedback — build the whole debug report
-                // (version, device, error, video context) and route it to the
-                // maintainer chat screen pre-filled.
+                // v1.1.8 (issue #17): Send Feedback — build the WHOLE debug report
+                // (version, device, error, STACK TRACE, the playback-pipeline
+                // diagnostic tail and the relevant code map), write it to a real
+                // .txt file in cacheDir and route it to the maintainer chat, which
+                // sends it as a TEXT FILE (Telegram document) — not a chat message.
                 onSendFeedback = onOpenFeedback?.let { nav ->
                     {
                         val report = com.trixsearch.hasikit.util.buildPlayerFeedbackReport(
+                            context = context,
                             stage = "player-error-overlay",
                             videoId = videoId,
                             title = title,
@@ -734,9 +786,15 @@ fun PlayerScreen(
                             playUrl = playUrl,
                             errorMessage = error!!.message,
                             httpStatusCode = error!!.httpStatusCode,
-                            errorCode = null
+                            errorCode = null,
+                            stackTrace = error!!.stackTrace
                         )
-                        com.trixsearch.hasikit.util.PendingFeedback.offer(report)
+                        val reportFile = com.trixsearch.hasikit.util.writeDebugReportFile(context, report)
+                        if (reportFile != null) {
+                            com.trixsearch.hasikit.util.PendingFeedback.offerFile(reportFile)
+                        } else {
+                            com.trixsearch.hasikit.util.PendingFeedback.offer(report)
+                        }
                         nav()
                     }
                 },
@@ -760,6 +818,9 @@ fun PlayerScreen(
                         subtitleTracks = subtitleTracks,
                         fitMode = fitMode,
                         videoScale = videoScale,
+                        // v1.1.8 (issue #17 — VLC parity): the FILE title the top bar shows
+                        fileName = fileName,
+                        equalizerController = equalizerController,
                         onBack = onBack,
                         onTogglePlay = {
                             when {

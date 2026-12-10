@@ -202,7 +202,14 @@ class DownloadWorker @AssistedInject constructor(
             when {
                 local.isDownloadingCompleted -> {
                     // Copy file to permanent destination
+                    // v1.1.8 (issue #17): a null destPath means the copy failed —
+                    // RETRY honestly instead of recording the volatile TDLib cache
+                    // path (the root cause of "canceling E3-E5 deleted E1/E2").
                     val destPath = copyToDestination(local.path, title, videoId, destDir)
+                    if (destPath == null) {
+                        Log.w(TAG, "downloadLoop copy failed videoId=$videoId — retrying")
+                        return retryOrFail("copy to destination failed")
+                    }
                     Log.d(TAG, "downloadLoop COMPLETE videoId=$videoId path=$destPath")
 
                     // W8 fix: stop 2x disk usage — delete the TDLib cache copy now that the
@@ -420,11 +427,22 @@ class DownloadWorker @AssistedInject constructor(
     // If destDir is a content:// SAF URI, write via DocumentFile so the file lands in the
     // user-selected folder. If it is a plain file path, write directly. Falls back to
     // app-private Movies dir when destDir is null or blank.
-    private fun copyToDestination(sourcePath: String, title: String, videoId: String, destDir: String?): String {
+    //
+    // v1.1.8 (issue #17): THE SERIES-DELETE ROOT CAUSE — this function used to
+    // return the TDLib CACHE path (local.path) whenever the copy failed or the
+    // source went missing, and a COMPLETED row was recorded against that cache
+    // path. TDLib's file cache is volatile: once E3/E4/E5 start downloading, the
+    // new cached files evict the OLD ones (E1/E2's), so fileExists() on E1/E2's
+    // "permanent" path later fails and the downloads-table observer's
+    // verifyDownloadedFiles() heals them to not-downloaded — the exact
+    // "canceling E3-E5 also deleted E1 and E2" phenomenon. A cache path is now
+    // NEVER recorded as the permanent download: a failed copy retries honestly
+    // instead of silently lying in the DB.
+    private fun copyToDestination(sourcePath: String, title: String, videoId: String, destDir: String?): String? {
         val src = java.io.File(sourcePath)
         if (!src.exists()) {
-            Log.w(TAG, "copyToDestination source missing: $sourcePath")
-            return sourcePath
+            Log.w(TAG, "copyToDestination source missing: $sourcePath — retrying (never record the volatile cache path)")
+            return null
         }
 
         val ext = sourcePath.substringAfterLast('.', "mp4")
@@ -478,8 +496,9 @@ class DownloadWorker @AssistedInject constructor(
         return copyToAppPrivate(src, fileName)
     }
 
-    // Fallback: copy to app-private Movies directory (always writable, no permissions needed)
-    private fun copyToAppPrivate(src: java.io.File, fileName: String): String {
+    // Fallback: copy to app-private Movies directory (always writable, no permissions needed).
+    // v1.1.8 (issue #17): returns null on failure — NEVER the TDLib cache source path.
+    private fun copyToAppPrivate(src: java.io.File, fileName: String): String? {
         val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)
             ?: context.filesDir
         dir.mkdirs()
@@ -489,8 +508,8 @@ class DownloadWorker @AssistedInject constructor(
             Log.d(TAG, "[DOWNLOAD_PATH] app-private fallback path=${dest.absolutePath}")
             dest.absolutePath
         } catch (e: Exception) {
-            Log.e(TAG, "copyToAppPrivate failed", e)
-            src.absolutePath
+            Log.e(TAG, "copyToAppPrivate failed — worker will retry (cache path never recorded)", e)
+            null
         }
     }
 

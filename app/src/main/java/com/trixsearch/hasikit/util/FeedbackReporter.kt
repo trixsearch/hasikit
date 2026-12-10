@@ -1,48 +1,68 @@
 package com.trixsearch.hasikit.util
 
+import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.trixsearch.hasikit.BuildConfig
+import java.io.File
 
 private const val TAG = "FeedbackReporter"
 
 /**
  * v1.1.7 (issue #15 pt.9): crash/playback-error feedback with a full debug report.
+ * v1.1.8 (issue #17): the report is now richer AND ships as a TEXT FILE, not a
+ * chat message — request: "the feedback is ok, but I want more things like which
+ * code affect that functionality or what actually break it, so it will help in
+ * the debug, it must include that code and send it in the form of text file not
+ * text msg to the maintainer".
  *
- * Request: "There are too many crashes or sometimes the app doesn't work, the
- * player doesn't work and player just give retry option, each of these time give
- * a send feedback option, with whole debug report in text, so the developer can
- * check it later, this report is sent through the chat screen of chat with
- * maintainer."
- *
- * The player's ErrorOverlay composes the report via [build] and hands it to
- * [PendingFeedback]; navigating to the MaintainerChat screen picks it up and
- * pre-fills the input box, so the user reviews it and hits send — the message
- * goes to @hasikit_m_bot as a normal chat message.
+ * The player's ErrorOverlay composes the report via [buildPlayerFeedbackReport]
+ * (device + error + stack trace + the tail of the [DiagLog] ring buffer + the
+ * [PlaybackCodeMap] source excerpts), writes it to cacheDir as a .txt file via
+ * [writeDebugReportFile] and hands the FILE to [PendingFeedback]. The Maintainer
+ * Chat screen picks the pending file up and sends it as a Telegram document
+ * (TdApi.InputMessageDocument) — a real text-file attachment.
  */
 object PendingFeedback {
-    @Volatile var report: String? = null
 
-    /** Stash a report and return whether it was accepted. */
+    /** The debug report to deliver. Exactly one of text / file is set. */
+    data class Pending(
+        val reportFile: File?,
+        val text: String?
+    )
+
+    @Volatile private var pending: Pending? = null
+
+    /** Stash a plain-text report (legacy v1.1.7 path — pre-fills the input box). */
     fun offer(text: String): Boolean {
         if (text.isBlank()) return false
-        report = text
+        pending = Pending(reportFile = null, text = text)
+        return true
+    }
+
+    /** Stash a debug-report text FILE (v1.1.8 path — auto-sent as a document). */
+    fun offerFile(file: File): Boolean {
+        if (!file.exists() || file.length() == 0L) return false
+        pending = Pending(reportFile = file, text = null)
         return true
     }
 
     /** Take (and clear) the pending report — called once by the chat screen. */
-    fun consume(): String? {
-        val r = report
-        report = null
-        return r
+    fun consume(): Pending? {
+        val p = pending
+        pending = null
+        return p
     }
 }
 
 /**
  * The debug report body — everything a developer needs, in plain text:
- * app version, device, Android release, error specifics and the video context.
+ * app version, device, Android release, error specifics with the STACK TRACE,
+ * the tail of the in-app diagnostic ring buffer (what ACTUALLY happened in the
+ * playback pipeline, in order), and the relevant source excerpts.
  */
 fun buildPlayerFeedbackReport(
+    context: Context,
     stage: String,
     videoId: String,
     title: String,
@@ -50,7 +70,8 @@ fun buildPlayerFeedbackReport(
     playUrl: String,
     errorMessage: String,
     httpStatusCode: Int?,
-    errorCode: Int?
+    errorCode: Int?,
+    stackTrace: String? = null
 ): String {
     val redactedUrl = playUrl.take(48) // long file paths stay readable but compact
     val report = buildString {
@@ -58,6 +79,7 @@ fun buildPlayerFeedbackReport(
         appendLine("App version : ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("Device      : ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("Android     : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        appendLine("ABI         : ${Build.SUPPORTED_ABIS?.joinToString(", ")}")
         appendLine("Stage       : $stage")
         appendLine("Video id    : $videoId")
         appendLine("Title       : $title")
@@ -69,8 +91,38 @@ fun buildPlayerFeedbackReport(
         appendLine("Reported at : ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
         appendLine("└───────────────────────────────────────────")
         appendLine()
-        appendLine("(Describe what happened here before sending)")
+        if (!stackTrace.isNullOrBlank()) {
+            appendLine("─── Stack trace ───")
+            appendLine(stackTrace.take(4000))
+            appendLine()
+        }
+        val diag = DiagLog.tail()
+        if (diag.isNotEmpty()) {
+            appendLine("─── Playback pipeline diagnostics (last events first) ───")
+            diag.asReversed().forEach { appendLine(it) }
+            appendLine()
+        } else {
+            appendLine("─── Playback pipeline diagnostics: no events captured this session ───")
+            appendLine()
+        }
+        appendLine(PlaybackCodeMap.reportSection())
+        appendLine()
+        appendLine("(Auto-generated by Hasikit v${BuildConfig.VERSION_NAME} — attached as a text file per the maintainer's debug workflow.)")
     }
     Log.d(TAG, "feedback report built for videoId=$videoId stage=$stage errorCode=$errorCode")
     return report
 }
+
+/**
+ * v1.1.8 (issue #17): write the debug report to a real .txt file in cacheDir —
+ * the file is what goes to the maintainer chat as a document attachment.
+ */
+fun writeDebugReportFile(context: Context, report: String): File? = runCatching {
+    val dir = File(context.cacheDir, "debug_reports").apply { mkdirs() }
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+        .format(java.util.Date())
+    val file = File(dir, "hasikit_debug_$stamp.txt")
+    file.writeText(report)
+    Log.d(TAG, "debug report written: ${file.absolutePath} (${file.length()} bytes)")
+    file
+}.getOrNull()

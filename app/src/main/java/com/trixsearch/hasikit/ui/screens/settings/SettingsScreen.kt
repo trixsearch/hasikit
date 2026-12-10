@@ -708,7 +708,6 @@ fun SettingsScreen(
     val deleteFilesOnDelete by viewModel.deleteFilesOnDelete.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.refreshStorageStats() }
@@ -780,172 +779,42 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // v1.1.8 (issue #17 — Metrolist structure): the main settings screen
+                // is a clean list of CATEGORY ROWS; every category opens its own
+                // dedicated sub-screen ("it will not show directly in settings same
+                // as Metrolist … same goes for storage … and same with all the
+                // settings"). The sections themselves render inside those screens.
                 items(visibleSections, key = { it.id }) { section ->
-                    when (section.id) {
-                        "account" -> AccountSection(currentUser)
-                        // Sources section — only shows user-added sources; official sources work internally
-                        "sources" -> TelegramSourcesSection(
-                            officialSources = officialSources,
-                            userSources = userSources,
-                            onAddSource = viewModel::addUserSource,
-                            onRemoveSource = viewModel::removeUserSource,
-                            joinedChats = joinedChats,
-                            isLoadingChats = isLoadingChats,
-                            onFetchChats = viewModel::fetchJoinedChats,
-                            onAddFromChats = viewModel::addUserSourcesFromChats
-                        )
-                        "player" -> PlayerSection(
-                            autoPlay = autoPlay,
-                            quality = streamingQuality,
-                            onAutoPlay = viewModel::setAutoPlay,
-                            // Reserved for future adaptive quality support
-                            onQualityClick = {},
-                            resumeAfterCall = resumeAfterCall,
-                            onResumeAfterCall = viewModel::setResumeAfterCall,
-                            pauseOnHeadphoneRemoval = pauseOnHeadphoneRemoval,
-                            onPauseOnHeadphoneRemoval = viewModel::setPauseOnHeadphoneRemoval,
-                            backgroundAudio = backgroundAudio,
-                            onBackgroundAudio = viewModel::setBackgroundAudio,
-                            // Autoplay next video after completion setting
-                            autoplayNext = autoplayNext,
-                            onAutoplayNext = viewModel::setAutoplayNext
-                        )
-                        // v1.1.5: touch-vibration section — enable/disable + Sanskrit levels
-                        "haptics" -> HapticsSection()
-                        // v1.1.7 (issue #15 pt.22): gallery toggle moved to Storage —
-                        // Downloads keeps ONLY download semantics (wifi / location /
-                        // delete behaviour); no two similar settings remain.
-                        "downloads" -> DownloadsSection(
-                            wifiOnly = wifiOnly,
-                            onWifiOnly = viewModel::setWifiOnly,
-                            downloadPath = downloadPath,
-                            onPickFolder = viewModel::setDownloadPath,
-                            deleteFilesOnDelete = deleteFilesOnDelete,
-                            onDeleteFilesOnDelete = viewModel::setDeleteFilesOnDelete,
-                            galleryVisible = galleryVisible
-                        )
-                        // v1.1.7 (issue #15 pt.22): first-level Storage section — stats,
-                        // save-to-gallery toggle, and the Storage Management entry
-                        "storage" -> StorageSection(
-                            downloadCount = downloadCount,
-                            storageUsed = storageUsed,
-                            cacheSize = cacheSize,
-                            galleryVisible = galleryVisible,
-                            onGalleryVisible = viewModel::setGalleryVisible,
-                            onManageStorage = { navController.navigate(Screen.StorageManagement.route) }
-                        )
-                        // v1.1.7 (issue #15 pt.20): Updates — check-now + changelog
-                        "updates" -> UpdatesSection()
-                        "appearance" -> AppearanceSection(appTheme, onThemeClick = { showThemeDialog = true })
-                        "language" -> LanguageSection(onClick = { navController.navigate(Screen.Language.route) })
-                        // Advanced settings navigates to dedicated sub-screen
-                        "advanced" -> AdvancedSection(onClick = { navController.navigate(Screen.AdvancedSettings.route) })
-                        "request" -> RequestSection(onClick = { navController.navigate(Screen.RequestContent.route) })
-                        "about" -> AboutSection(onOpenChat = { navController.navigate(Screen.MaintainerChat.route) })
-                        // Sign Out section — placed at bottom so users don’t tap it accidentally
-                        "signout" -> SignOutSection(onLogout = { showLogoutDialog = true })
+                    val route = when (section.id) {
+                        "account" -> Screen.AccountSettings.route
+                        "sources" -> Screen.SourcesSettings.route
+                        "player" -> Screen.PlayerSettings.route
+                        "haptics" -> Screen.HapticsSettings.route
+                        "downloads" -> Screen.DownloadsSettings.route
+                        // storage things ALL live in Storage Management now
+                        "storage" -> Screen.StorageManagement.route
+                        "appearance" -> Screen.AppearanceSettings.route
+                        "language" -> Screen.Language.route
+                        // all Update settings live in the Updates screen now
+                        "updates" -> Screen.UpdatesSettings.route
+                        "advanced" -> Screen.AdvancedSettings.route
+                        "request" -> Screen.RequestContent.route
+                        "about" -> Screen.AboutSettings.route
+                        else -> null
                     }
+                    SettingsCategoryRow(
+                        icon = section.icon,
+                        title = section.title,
+                        destructive = section.id == "signout",
+                        onClick = {
+                            if (section.id == "signout") showLogoutDialog = true
+                            else route?.let { r -> Haptics.tap(); navController.navigate(r) }
+                        }
+                    )
                 }
                 item { Spacer(Modifier.height(8.dp)) }
             }
         }
-    }
-
-    // Theme dialog — v1.1.3: mode (dark/light/system) + ACCENT COLOR swatches
-    // (MovieDex ThemeProvider.setAccentColor pattern: the selected tint re-derives
-    // the whole Material color scheme live).
-    if (showThemeDialog) {
-        val accentTint by viewModel.accentTint.collectAsState()
-        val themeStyle by viewModel.themeStyle.collectAsState()
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            icon = { Icon(Icons.Default.Palette, null) },
-            title = { Text(t("app_theme")) },
-            text = {
-                Column {
-                    listOf(AppTheme.SYSTEM to t("theme_system"), AppTheme.LIGHT to t("theme_light"), AppTheme.DARK to t("theme_dark")).forEach { (theme, label) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { viewModel.setTheme(theme) }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = appTheme == theme, onClick = { viewModel.setTheme(theme) })
-                            Text(label, modifier = Modifier.padding(start = 8.dp))
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                    // v1.1.4: theme style — Expressive (M3 spec default) / Glass (v1.1.3 look)
-                    Text(
-                        t("theme_style"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    listOf(ThemeStyle.EXPRESSIVE to t("theme_style_expressive"), ThemeStyle.GLASS to t("theme_style_glass")).forEach { (style, label) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { viewModel.setThemeStyle(style) }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = themeStyle == style, onClick = { viewModel.setThemeStyle(style) })
-                            Text(label, modifier = Modifier.padding(start = 8.dp))
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                    Text(
-                        t("accent_color"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        t("accent_color_hint"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    // Accent color swatches — pick any of the 9 tints + RANDOM
-                    androidx.compose.foundation.layout.Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
-                    ) {
-                        com.trixsearch.hasikit.ui.theme.AccentTint.entries.take(5).forEach { tint ->
-                            AccentSwatch(
-                                tint = tint,
-                                selected = accentTint == tint,
-                                onClick = { viewModel.setAccentTint(tint) }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.foundation.layout.Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
-                    ) {
-                        com.trixsearch.hasikit.ui.theme.AccentTint.entries.drop(5).filter { it != com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM }.forEach { tint ->
-                            AccentSwatch(
-                                tint = tint,
-                                selected = accentTint == tint,
-                                onClick = { viewModel.setAccentTint(tint) }
-                            )
-                        }
-                        // v1.1.7 (issue #15 pt.18): RANDOM — Metrolist-style per-video
-                        // dynamic theming; the app re-themes on every video open.
-                        AccentSwatch(
-                            tint = com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM,
-                            selected = accentTint == com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM,
-                            onClick = { viewModel.setAccentTint(com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM) }
-                        )
-                    }
-                    if (accentTint == com.trixsearch.hasikit.ui.theme.AccentTint.RANDOM) {
-                        Text(
-                            t("theme_random"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text(t("ok")) } }
-        )
     }
 
     // Logout dialog
@@ -975,7 +844,7 @@ fun SettingsScreen(
 // ─── Section composables ──────────────────────────────────────────────────────
 
 @Composable
-private fun TelegramSourcesSection(
+internal fun TelegramSourcesSection(
     officialSources: List<com.trixsearch.hasikit.telegram.config.TelegramSource>,
     userSources: List<com.trixsearch.hasikit.telegram.config.TelegramSource>,
     onAddSource: (identifier: String, displayName: String) -> Unit,
@@ -1198,7 +1067,7 @@ private fun TelegramSourcesSection(
 }
 
 @Composable
-private fun AccountSection(
+internal fun AccountSection(
     user: com.trixsearch.hasikit.telegram.domain.model.TelegramUser?
 ) {
     SettingsGroup(t("settings_account"), Icons.Default.AccountCircle) {
@@ -1251,7 +1120,7 @@ private fun AccountSection(
 
 // Sign Out section — placed at bottom of settings list so users don’t tap it accidentally
 @Composable
-private fun SignOutSection(onLogout: () -> Unit) {
+internal fun SignOutSection(onLogout: () -> Unit) {
     SettingsGroup(t("sign_out_title"), Icons.AutoMirrored.Filled.ExitToApp) {
         SettingsClickRow(
             icon = Icons.AutoMirrored.Filled.ExitToApp,
@@ -1264,7 +1133,7 @@ private fun SignOutSection(onLogout: () -> Unit) {
 }
 
 @Composable
-private fun LanguageSection(onClick: () -> Unit) {
+internal fun LanguageSection(onClick: () -> Unit) {
     SettingsGroup(t("settings_language"), Icons.Default.Language) {
         SettingsClickRow(
             icon = Icons.Default.Translate,
@@ -1276,7 +1145,7 @@ private fun LanguageSection(onClick: () -> Unit) {
 }
 
 @Composable
-private fun RequestSection(onClick: () -> Unit) {
+internal fun RequestSection(onClick: () -> Unit) {
     SettingsGroup(t("settings_request"), Icons.Default.MovieFilter) {
         SettingsClickRow(
             icon = Icons.Default.Send,
@@ -1288,7 +1157,7 @@ private fun RequestSection(onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppearanceSection(appTheme: AppTheme, onThemeClick: () -> Unit) {
+internal fun AppearanceSection(appTheme: AppTheme, onThemeClick: () -> Unit) {
     SettingsGroup(t("settings_appearance"), Icons.Default.Palette) {
         SettingsClickRow(
             icon = Icons.Default.DarkMode,
@@ -1304,7 +1173,7 @@ private fun AppearanceSection(appTheme: AppTheme, onThemeClick: () -> Unit) {
 }
 
 @Composable
-private fun PlayerSection(
+internal fun PlayerSection(
     autoPlay: Boolean,
     quality: String,
     onAutoPlay: (Boolean) -> Unit,
@@ -1372,7 +1241,7 @@ private fun PlayerSection(
 
 // Added Advanced Settings entry point — dangerous options moved here from main settings
 @Composable
-private fun AdvancedSection(onClick: () -> Unit) {
+internal fun AdvancedSection(onClick: () -> Unit) {
     SettingsGroup(t("settings_advanced"), Icons.Default.Tune) {
         SettingsClickRow(
             icon = Icons.Default.Tune,
@@ -1384,7 +1253,7 @@ private fun AdvancedSection(onClick: () -> Unit) {
 }
 
 @Composable
-private fun DownloadsSection(
+internal fun DownloadsSection(
     wifiOnly: Boolean,
     onWifiOnly: (Boolean) -> Unit,
     downloadPath: String,
@@ -1459,48 +1328,6 @@ private fun DownloadsSection(
     }
 }
 
-// v1.1.7 (issue #15 pt.21 + pt.22): Storage is a Metrolist-style section — stats,
-// the Save-to-Gallery toggle (moved here from Downloads) and the ONE entry to
-// Storage Management (the old duplicate entry in Advanced Settings is removed).
-@Composable
-private fun StorageSection(
-    downloadCount: Int,
-    storageUsed: Long,
-    cacheSize: Long,
-    galleryVisible: Boolean,
-    onGalleryVisible: (Boolean) -> Unit,
-    onManageStorage: () -> Unit
-) {
-    SettingsGroup(t("settings_storage"), Icons.Default.Storage) {
-        SettingsInfoRow(Icons.Default.VideoFile, "Downloaded Videos", "$downloadCount file" + if (downloadCount != 1) "s" else "")
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingsInfoRow(Icons.Default.Download, "Downloads Used", formatBytes(storageUsed))
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingsInfoRow(Icons.Default.Cached, "Cache Size", formatBytes(cacheSize))
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // v1.1.7 (issue #15 pt.22): Save-to-Gallery toggle — lives HERE now
-        // ("maybe save to gallery option is not inside Storage option same as
-        // Metrolist"), not in Downloads. One place, no duplicates.
-        SettingsToggleRow(
-            icon = Icons.Default.PhotoLibrary,
-            title = t("show_in_gallery"),
-            subtitle = t("show_in_gallery_hint"),
-            checked = galleryVisible,
-            onCheckedChange = onGalleryVisible
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // ONE entry to Storage Management (cache thumbnails / player cache /
-        // downloads clearing with sizes — the Metrolist-style storage manager)
-        ListItem(
-            headlineContent = { Text(t("manage_storage"), fontWeight = FontWeight.Medium) },
-            supportingContent = { Text(t("storage_management_hint"), style = MaterialTheme.typography.bodySmall) },
-            leadingContent = { Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.primary) },
-            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-            modifier = Modifier.clickable { Haptics.tap(); onManageStorage() }
-        )
-    }
-}
-
 /**
  * v1.1.5: whole-app TOUCH VIBRATION section (request: "add vibration in the whole
  * app, and the vibration is by default set on low, but there sould be an option to
@@ -1515,7 +1342,7 @@ private fun StorageSection(
  *    answers with exactly that much vibration.
  */
 @Composable
-private fun HapticsSection() {
+internal fun HapticsSection() {
     val context = LocalContext.current
     var enabled by remember { mutableStateOf<Boolean?>(null) }
     var level by remember { mutableStateOf<HapticLevel?>(null) }
@@ -1599,105 +1426,7 @@ private fun HapticsSection() {
  *  - NO nightly-builds row (Hasikit has none)
  */
 @Composable
-private fun UpdatesSection() {
-    val context = LocalContext.current
-    var update by remember { mutableStateOf<com.trixsearch.hasikit.update.AppUpdate?>(null) }
-    var checking by remember { mutableStateOf(false) }
-    var upToDate by remember { mutableStateOf(false) }
-    var changelogVersion by remember { mutableStateOf<String?>(null) }
-    var changelogNotes by remember { mutableStateOf<String?>(null) }
-    var showChangelog by remember { mutableStateOf(false) }
-    var loadingChangelog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    val runCheck: () -> Unit = {
-        if (!checking) {
-            scope.launch {
-                checking = true
-                val checker = com.trixsearch.hasikit.update.AppUpdateChecker(context)
-                checker.markCheckedNow()
-                update = checker.checkForUpdate()
-                checking = false
-                if (update == null) upToDate = true
-            }
-        }
-    }
-
-    update?.let { u ->
-        com.trixsearch.hasikit.update.UpdateDialog(update = u, onDismiss = { update = null })
-    }
-    if (upToDate) {
-        com.trixsearch.hasikit.update.UpToDateDialog(onDismiss = { upToDate = false })
-    }
-    if (showChangelog) {
-        AlertDialog(
-            onDismissRequest = { showChangelog = false },
-            icon = { Icon(Icons.Default.NewReleases, null) },
-            title = { Text("${t("whats_new")} — v${changelogVersion ?: BuildConfig.VERSION_NAME}") },
-            text = {
-                if (loadingChangelog) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) { com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(28.dp), strokeWidth = 2.dp) }
-                } else {
-                    Text(changelogNotes ?: t("changelog_empty"), style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = { TextButton(onClick = { showChangelog = false }) { Text(t("ok")) } }
-        )
-    }
-
-    SettingsGroup(t("settings_updates"), Icons.Default.Update) {
-        // Current version
-        SettingsInfoRow(Icons.Default.Info, t("current_version"), "v${BuildConfig.VERSION_NAME}")
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // Check now — the explicit tap the request keeps ("when clicked to check")
-        ListItem(
-            headlineContent = {
-                Text(
-                    if (checking) t("checking_updates")
-                    else if (update == null) t("update_check_now")
-                    else t("update_available_short").replace("%1", update!!.versionName),
-                    fontWeight = FontWeight.Medium,
-                    color = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                )
-            },
-            supportingContent = { Text(t("updates_hint"), style = MaterialTheme.typography.bodySmall) },
-            leadingContent = {
-                if (checking) com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Update, null, tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            },
-            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-            modifier = Modifier.clickable { Haptics.tap(); runCheck() }
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // Changelog row — fetches the latest release notes (Metrolist's "What's new")
-        ListItem(
-            headlineContent = { Text(t("update_changelog_row"), fontWeight = FontWeight.Medium) },
-            supportingContent = { Text(t("changelog_hint"), style = MaterialTheme.typography.bodySmall) },
-            leadingContent = { Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary) },
-            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-            modifier = Modifier.clickable {
-                Haptics.tap()
-                showChangelog = true
-                if (changelogNotes == null) {
-                    scope.launch {
-                        loadingChangelog = true
-                        val info = com.trixsearch.hasikit.update.AppUpdateChecker(context).fetchLatestReleaseInfo()
-                        changelogVersion = info?.first
-                        changelogNotes = info?.second
-                        loadingChangelog = false
-                    }
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun AboutSection(onOpenChat: () -> Unit) {
+internal fun AboutSection(onOpenChat: () -> Unit) {
     val context = LocalContext.current
     // v1.1.7 (issue #15 pt.20): the update-check row moved to the dedicated
     // UPDATES section (Metrolist-style); About keeps the app info + links + chat.
@@ -1776,7 +1505,7 @@ internal fun SettingsGroup(title: String, icon: ImageVector, content: @Composabl
 }
 
 @Composable
-private fun SettingsToggleRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun SettingsToggleRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
@@ -1788,7 +1517,7 @@ private fun SettingsToggleRow(icon: ImageVector, title: String, subtitle: String
 }
 
 @Composable
-private fun SettingsClickRow(
+internal fun SettingsClickRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -1804,8 +1533,47 @@ private fun SettingsClickRow(
     )
 }
 
+/**
+ * v1.1.8 (issue #17 — Metrolist structure): ONE row per settings category on the
+ * main settings screen; the icon + title + chevron navigates to that category's
+ * dedicated sub-screen. Sign Out renders red and opens the logout dialog instead.
+ */
 @Composable
-private fun SettingsInfoRow(icon: ImageVector, title: String, subtitle: String) {
+internal fun SettingsCategoryRow(
+    icon: ImageVector,
+    title: String,
+    destructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        ListItem(
+            headlineContent = {
+                Text(
+                    title,
+                    fontWeight = FontWeight.Medium,
+                    color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+            },
+            leadingContent = {
+                Icon(
+                    icon, null,
+                    tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { Haptics.tap(); onClick() }
+        )
+    }
+}
+
+@Composable
+internal fun SettingsInfoRow(icon: ImageVector, title: String, subtitle: String) {
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
@@ -1814,7 +1582,7 @@ private fun SettingsInfoRow(icon: ImageVector, title: String, subtitle: String) 
 }
 
 @Composable
-private fun SettingsLinkRow(icon: ImageVector, title: String, subtitle: String, url: String) {
+internal fun SettingsLinkRow(icon: ImageVector, title: String, subtitle: String, url: String) {
     val context = LocalContext.current
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
@@ -1828,7 +1596,7 @@ private fun SettingsLinkRow(icon: ImageVector, title: String, subtitle: String, 
 }
 
 @Composable
-private fun AccentSwatch(
+internal fun AccentSwatch(
     tint: AccentTint,
     selected: Boolean,
     onClick: () -> Unit
@@ -1875,7 +1643,7 @@ private fun AccentSwatch(
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
+internal fun formatBytes(bytes: Long): String = when {
     bytes >= 1_073_741_824L -> "%.1f GB".format(bytes / 1_073_741_824.0)
     bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
     bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)

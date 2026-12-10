@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPicture
@@ -54,6 +57,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.DropdownMenu
@@ -62,8 +66,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -121,6 +123,9 @@ fun BoxScope.PlayerControls(
     subtitleTracks: List<TrackInfo>,
     fitMode: VideoFitMode,
     videoScale: Float,
+    // v1.1.8 (issue #17 — VLC parity): the FILE title the top bar shows
+    fileName: String = "",
+    equalizerController: com.trixsearch.hasikit.player.EqualizerController? = null,
     onBack: () -> Unit,
     onTogglePlay: () -> Unit,
     onCycleFitMode: () -> Unit,
@@ -140,9 +145,11 @@ fun BoxScope.PlayerControls(
 ) {
     val context = LocalContext.current
 
-    var showAudioMenu by remember { mutableStateOf(false) }
-    var showSubtitleMenu by remember { mutableStateOf(false) }
+    var showAvSheet by remember { mutableStateOf(false) }
     var showSleepMenu by remember { mutableStateOf(false) }
+    // v1.1.8 (issue #17 — VLC parity): jump-to-time dialog + equalizer sheet
+    var showJumpToTime by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
     // A-B repeat tap state: null → "A-" → "A-B" → cleared
     var abRepeatA by remember { mutableStateOf<Boolean?>(null) }
     var localSubtitleUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -174,8 +181,10 @@ fun BoxScope.PlayerControls(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+        // v1.1.8 (issue #17 — VLC parity): VLC shows the FILE title in the player —
+        // the actual file name when there is one, the video title otherwise.
         Text(
-            text = title,
+            text = fileName.takeIf { it.isNotBlank() } ?: title,
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier
@@ -191,69 +200,13 @@ fun BoxScope.PlayerControls(
                 Text("${playbackSpeed}x", color = Color.White, fontSize = 13.sp)
             }
         }
-        // Audio track selector — includes Original Audio and Mute options
-        if (PlayerControl.AUDIO_TRACKS in enabledControls) Box {
-            IconButton(onClick = { showAudioMenu = true }) { Icon(Icons.Default.Audiotrack, "Audio", tint = Color.White) }
-            DropdownMenu(expanded = showAudioMenu, onDismissRequest = { showAudioMenu = false }) {
-                if (audioTracks.isEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text("Original Audio", fontWeight = FontWeight.Bold) },
-                        onClick = { player.setVolume(100); showAudioMenu = false }
-                    )
-                } else {
-                    audioTracks.forEach { track ->
-                        DropdownMenuItem(
-                            text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
-                            onClick = { player.selectAudioTrack(track.groupIndex, track.trackIndex); showAudioMenu = false }
-                        )
-                    }
-                }
-                DropdownMenuItem(
-                    text = { Text("Mute Audio") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeOff, null, modifier = Modifier.size(18.dp)) },
-                    onClick = { player.muteAudio(); showAudioMenu = false }
-                )
-            }
-        }
-        if (PlayerControl.SUBTITLES in enabledControls) Box {
-            IconButton(onClick = { showSubtitleMenu = true }) { Icon(Icons.Default.ClosedCaption, "Subtitles", tint = Color.White) }
-            // v1.1.6 (issue #12): "When there are too many Subtitles, the drop-down is
-            // stuck and doesn't scroll" — the menu content is now a scrollable column
-            // with a bounded height, so long track lists actually scroll.
-            DropdownMenu(expanded = showSubtitleMenu, onDismissRequest = { showSubtitleMenu = false }) {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    DropdownMenuItem(text = { Text("Off") }, onClick = { player.selectSubtitleTrack(null); showSubtitleMenu = false })
-                    subtitleTracks.forEach { track ->
-                        DropdownMenuItem(
-                            text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
-                            onClick = { player.selectSubtitleTrack(track.groupIndex); showSubtitleMenu = false }
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Load Local Subtitle") },
-                        leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            showSubtitleMenu = false
-                            subtitlePickerLauncher.launch(arrayOf(
-                                "application/x-subrip",
-                                "text/x-ssa",
-                                "text/vtt",
-                                "application/octet-stream",
-                                "text/plain"
-                            ))
-                        }
-                    )
-                    if (localSubtitleUri != null) {
-                        DropdownMenuItem(
-                            text = { Text("✓ ${localSubtitleUri?.lastPathSegment ?: "subtitle"}", fontWeight = FontWeight.Bold, maxLines = 1) },
-                            onClick = { showSubtitleMenu = false }
-                        )
-                    }
-                }
+        // v1.1.8 (issue #17 — VLC parity): ONE merged Audio+Subtitles button, exactly
+        // like VLC ("VLC player has Merged Subtitle and Audio Player button into one,
+        // which makes it perfect to work and simple to look") — the two separate
+        // dropdowns are replaced by a single sheet with both sections.
+        if (PlayerControl.AUDIO_TRACKS in enabledControls || PlayerControl.SUBTITLES in enabledControls) {
+            IconButton(onClick = { Haptics.tap(); showAvSheet = true }) {
+                Icon(Icons.Default.Audiotrack, "Audio & Subtitles", tint = Color.White)
             }
         }
         if (PlayerControl.ROTATE in enabledControls) {
@@ -389,6 +342,14 @@ fun BoxScope.PlayerControls(
                     )
                 }
             }
+            // v1.1.8 (issue #17 — VLC parity): jump-to-time (VLC's exact dialog)
+            IconButton(onClick = { Haptics.tap(); showJumpToTime = true }) {
+                Icon(Icons.Default.Schedule, "Jump to time", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            // v1.1.8 (issue #17 — VLC parity): the equalizer
+            IconButton(onClick = { Haptics.tap(); showEqualizer = true }) {
+                Icon(Icons.Default.GraphicEq, "Equalizer", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
             if (kotlin.math.abs(videoScale - 1f) > 0.05f) {
                 TextButton(onClick = onResetZoom) { Text("Reset Zoom", color = Color.White, fontSize = 11.sp) }
             }
@@ -397,6 +358,44 @@ fun BoxScope.PlayerControls(
                 Icon(Icons.Default.LockOpen, "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
+    }
+
+    // v1.1.8 (issue #17 — VLC parity): the merged Audio+Subtitles sheet
+    if (showAvSheet) {
+        AudioSubtitlesSheet(
+            player = player,
+            audioTracks = audioTracks,
+            subtitleTracks = subtitleTracks,
+            onPickLocalSubtitle = {
+                subtitlePickerLauncher.launch(arrayOf(
+                    "application/x-subrip",
+                    "text/x-ssa",
+                    "text/vtt",
+                    "application/octet-stream",
+                    "text/plain"
+                ))
+            },
+            onDismiss = { showAvSheet = false }
+        )
+    }
+
+    // v1.1.8 (issue #17 — VLC parity): jump-to-time dialog
+    if (showJumpToTime) {
+        JumpToTimeDialog(
+            currentMs = player.getCurrentPosition(),
+            durationMs = player.getDuration(),
+            onSeek = { player.seekTo(it) },
+            onDismiss = { showJumpToTime = false }
+        )
+    }
+
+    // v1.1.8 (issue #17 — VLC parity): the equalizer sheet
+    if (showEqualizer) {
+        val controller = equalizerController ?: com.trixsearch.hasikit.player.EqualizerController(player)
+        EqualizerSheet(
+            controller = controller,
+            onDismiss = { showEqualizer = false }
+        )
     }
 }
 
@@ -498,11 +497,18 @@ private fun PositionBar(
         }
         // v1.1.6: the clock shows the LIVE position even while scrubbing, so both
         // timestamps are on screen (left clock = current, pill above = current ➜ target).
-        Text(
-            Formatters.formatTime(if (scrubbing) currentPosition else displayedPosition),
-            color = Color.White,
-            fontSize = 12.sp
-        )
+        // v1.1.8: the buffered percentage rides along with the left clock (the right
+        // side is VLC's clean total/time-left clock).
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                Formatters.formatTime(if (scrubbing) currentPosition else displayedPosition),
+                color = Color.White,
+                fontSize = 12.sp
+            )
+            if (bufferedPct > 0) {
+                Text(" · ${bufferedPct}%", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp, maxLines = 1)
+            }
+        }
         // v1.1.6: plain (non-wavy) slider per the issue + TAP-TO-SEEK on the whole
         // area — wherever the user taps, playback jumps there.
         Box(
@@ -537,11 +543,23 @@ private fun PositionBar(
                 )
             )
         }
+        // v1.1.8 (issue #17 — VLC parity): VLC shows the current timestamp on the
+        // LEFT and the total length OR the time left on the RIGHT — tapping the
+        // right clock flips between the two, exactly like VLC's seekbar row.
+        var showRemaining by remember { mutableStateOf(false) }
+        val remainingMs = (videoDuration - currentPosition).coerceAtLeast(0L)
         Text(
-            "${Formatters.formatTime(videoDuration)}  (${bufferedPct}%)",
+            text = if (showRemaining) "-${Formatters.formatTime(remainingMs)}" else Formatters.formatTime(videoDuration),
             color = Color.White,
             fontSize = 12.sp,
-            maxLines = 1
+            maxLines = 1,
+            modifier = Modifier.clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null
+            ) {
+                Haptics.tap()
+                showRemaining = !showRemaining
+            }
         )
         }
     }

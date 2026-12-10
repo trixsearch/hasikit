@@ -1198,6 +1198,19 @@ class HomeViewModel @Inject constructor(
                 val joined = channelRepository.isChatMember(chatId, meId)
                 Log.i(TAG, "[GATE] chatId=$chatId joined=$joined")
                 if (!joined) {
+                    // v1.1.8 (issue #17): AUTO-SUBSCRIBE IN THE BACKGROUND — "If a
+                    // person is not subscribed to the default source channel,
+                    // automatically subscribe them in background, don't raise the
+                    // Pop up". The app joins the channel itself via TDLib and only
+                    // shows the popup as a LAST RESORT if the silent join fails (so
+                    // the feed still works and the user can join by hand).
+                    val silentJoin = channelRepository.joinChatByInviteLink(inviteLink)
+                    if (silentJoin.isSuccess) {
+                        Log.i(TAG, "[GATE] auto-subscribed in background chatId=${silentJoin.getOrNull()} — no popup, feed reloads")
+                        refresh()
+                        return@launch
+                    }
+                    Log.w(TAG, "[GATE] background join failed (${silentJoin.exceptionOrNull()?.message}) — falling back to the popup")
                     val title = channelRepository.getChatTitle(chatId).getOrNull() ?: "Hasikit"
                     _mainChannelGate.value = MainChannelGate(inviteLink = inviteLink, channelTitle = title)
                 }

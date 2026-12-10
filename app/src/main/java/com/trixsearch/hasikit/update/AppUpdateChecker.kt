@@ -172,6 +172,42 @@ class AppUpdateChecker(private val context: Context) {
         }
     }
 
+    /**
+     * v1.1.8 (issue #17): the WHOLE release history for the Updates screen —
+     * Metrolist's changelog "show changes over all the versions". Returns
+     * (version, notes) for each published release, newest first. Public endpoint,
+     * no auth, no rate-limit drama for a public repo.
+     */
+    suspend fun fetchAllReleases(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        try {
+            val conn = URL(RELEASES_FEED_URL).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.instanceFollowRedirects = true
+            if (conn.responseCode != 200) return@withContext emptyList()
+            val body = conn.inputStream.use { input ->
+                val buffer = ByteArrayOutputStream()
+                input.copyTo(buffer)
+                buffer.toString("UTF-8")
+            }
+            conn.disconnect()
+            val arr = org.json.JSONArray(body)
+            val out = ArrayList<Pair<String, String>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val rel = arr.optJSONObject(i) ?: continue
+                if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
+                val version = rel.optString("tag_name", "").removePrefix("v")
+                if (version.isBlank()) continue
+                out.add(version to rel.optString("body", ""))
+            }
+            out
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchAllReleases failed: ${e.message}")
+            emptyList()
+        }
+    }
+
     fun markSkipped(version: String) {
         prefs.edit().putString(KEY_SKIPPED, version).apply()
     }
@@ -185,6 +221,10 @@ class AppUpdateChecker(private val context: Context) {
         // v1.1.7 (issue #15 pt.10): 2-hour interval → ~12 automatic checks a day
         private const val KEY_LAST_CHECK_AT = "last_check_at"
         private const val CHECK_INTERVAL_MS = 2L * 60 * 60 * 1000L
+        // v1.1.8 (issue #17): the whole-release-history feed for the all-versions
+        // changelog (Metrolist-style) in the dedicated Updates screen
+        private const val RELEASES_FEED_URL =
+            "https://api.github.com/repos/trixsearch/hasikit/releases?per_page=30"
 
         /** "v1.1.0" / "1.1" / "1.1-beta" → [1, 1, 0]. */
         fun normalizeVersion(raw: String): IntArray {

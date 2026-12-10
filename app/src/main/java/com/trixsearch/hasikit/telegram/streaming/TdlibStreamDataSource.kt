@@ -89,6 +89,8 @@ class TdlibStreamDataSource(
         position = dataSpec.position
         opened = true
         Log.d(TAG, "open fileId=$fileId position=$position")
+        // v1.1.8 (issue #17): playback diagnostics for the debug-report text file
+        com.trixsearch.hasikit.util.DiagLog.log(TAG, "open fileId=$fileId position=$position")
 
         // Current state — GetFile also seeds the service's fileStates cache.
         val file = runBlocking { clientService.getFile(fileId) }
@@ -113,6 +115,7 @@ class TdlibStreamDataSource(
                 }
             } ?: run {
                 Log.w(TAG, "open timeout fileId=$fileId position=$position")
+                com.trixsearch.hasikit.util.DiagLog.log(TAG, "open TIMEOUT fileId=$fileId position=$position — bytes never arrived")
                 throw IOException("TdlibStreamDataSource: timed out waiting for bytes at offset=$position fileId=$fileId")
             }
             local = WindowMath.LocalFileState.fromTdApi(ready.local)

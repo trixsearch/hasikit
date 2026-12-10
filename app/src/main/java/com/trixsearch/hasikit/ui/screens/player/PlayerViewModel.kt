@@ -41,6 +41,10 @@ const val DOUBLE_TAP_RIGHT_ZONE = 0.60f
 const val WATCHED_FRACTION_AUTO_ADVANCE = 0.95f
 const val PREBUFFER_FRACTION = 0.90f
 
+// v1.1.8 (issue #17 — VLC parity): a horizontal swipe of at least this many px on
+// the LOCKED player screen unlocks it (VLC's swipe-to-unlock gesture)
+const val SWIPE_UNLOCK_THRESHOLD_PX = 220f
+
 val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 
 @HiltViewModel
@@ -103,6 +107,9 @@ class PlayerViewModel @Inject constructor(
 
         val ext = fileName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
         Log.d(TAG, "resolvePlayUrl → tdlib-stream URI fileId=$fileId ext=$ext")
+        // v1.1.8 (issue #17): playback diagnostics — the debug-report file shows the
+        // exact resolution the pipeline took for THIS video.
+        com.trixsearch.hasikit.util.DiagLog.log(TAG, "resolvePlayUrl fileId=$fileId → tdlib-stream ext=$ext")
         TdlibStreamDataSource.uriFor(fileId.toLong(), ext)
     }
 

@@ -197,7 +197,9 @@ class HasikitPlayer @Inject constructor(
     data class PlaybackError(
         val message: String,
         val httpStatusCode: Int? = null,
-        val userMessage: String
+        val userMessage: String,
+        // v1.1.8 (issue #17): full stack trace for the debug-report text file
+        val stackTrace: String? = null
     )
 
     fun initialize() {
@@ -292,10 +294,14 @@ class HasikitPlayer @Inject constructor(
                     override fun onPlayerError(e: PlaybackException) {
                         val httpCode = extractHttpCode(e)
                         Log.e(TAG, "[ERROR] errorCode=${e.errorCode} http=$httpCode msg=${e.message}", e)
+                        // v1.1.8 (issue #17): the diagnostic ring buffer — the debug
+                        // report text file embeds this trace + the stack for the maintainer.
+                        com.trixsearch.hasikit.util.DiagLog.log(TAG, "[ERROR] errorCode=${e.errorCode} http=$httpCode msg=${e.message} cause=${e.cause?.javaClass?.simpleName}")
                         _error.value = PlaybackError(
                             message = buildTechnicalMessage(e, httpCode),
                             httpStatusCode = httpCode,
-                            userMessage = buildUserMessage(e, httpCode)
+                            userMessage = buildUserMessage(e, httpCode),
+                            stackTrace = android.util.Log.getStackTraceString(e)
                         )
                     }
 
@@ -381,6 +387,8 @@ class HasikitPlayer @Inject constructor(
         val mime = mimeTypeForUrl(url)
         val isLocal = url.startsWith("file://")
         Log.d(TAG, "[PLAY] VIDEO_ID=$videoId TITLE=$title SOURCE=${if (isLocal) "LOCAL" else "REMOTE"} URL=$url MIME=${mime ?: "auto"} START=${startPosition}ms")
+        // v1.1.8 (issue #17): playback diagnostics for the debug report file
+        com.trixsearch.hasikit.util.DiagLog.log(TAG, "[PLAY] VIDEO_ID=$videoId SOURCE=${if (isLocal) "LOCAL" else "REMOTE"} URL=${url.take(48)} START=${startPosition}ms")
 
         // MediaSession — build metadata with app name, title, and thumbnail for lock screen/notification
         val metadataBuilder = MediaMetadata.Builder()
@@ -621,4 +629,11 @@ class HasikitPlayer @Inject constructor(
     }
 
     fun getPlayerInstance(): Player? = exoPlayer
+
+    /**
+     * v1.1.8 (issue #17 — VLC parity): the audio session ExoPlayer renders into —
+     * the EqualizerController attaches its android.media.audiofx.Equalizer here.
+     * 0 when the player is not initialized (the equalizer sheet stays inert).
+     */
+    fun audioSessionId(): Int = runCatching { exoPlayer?.audioSessionId ?: 0 }.getOrDefault(0)
 }

@@ -21,6 +21,18 @@ sealed class Screen(val route: String) {
     object StorageManagement : Screen("storage_management")
     // v1.1.6: subtitle appearance customization (background/radius/border/shadow/color/size)
     object SubtitleAppearance : Screen("subtitle_appearance")
+    // v1.1.8 (issue #17 — Metrolist structure): dedicated per-category settings
+    // sub-screens — the main Settings screen is a clean list of category rows.
+    object AccountSettings : Screen("account_settings")
+    object SourcesSettings : Screen("sources_settings")
+    object PlayerSettings : Screen("player_settings")
+    object HapticsSettings : Screen("haptics_settings")
+    object DownloadsSettings : Screen("downloads_settings")
+    object AppearanceSettings : Screen("appearance_settings")
+    object AboutSettings : Screen("about_settings")
+    // v1.1.8 (issue #17): all Update settings live in a dedicated Updates screen
+    // (check-now + ALL-VERSIONS changelog + Share this APK — Metrolist structure)
+    object UpdatesSettings : Screen("updates_settings")
     object Player : Screen("player/{videoId}") {
         fun createRoute(videoId: String): String {
             val encoded = URLEncoder.encode(videoId, "UTF-8")

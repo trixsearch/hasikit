@@ -115,6 +115,19 @@ class HasikitDownloadManager @Inject constructor(
         for (task in tasks) {
             if (task.state != DownloadState.COMPLETED) continue
             val path = task.localPath ?: continue
+            // v1.1.8 (issue #17): a localPath inside TDLib's own files cache is NEVER a
+            // valid permanent download (that cache is volatile and gets evicted as soon
+            // as later episodes download — the "canceling E3-E5 deleted E1/E2" bug).
+            // Such rows heal immediately so the Download button offers a clean re-download.
+            if (path.startsWith(tdlibCacheDir())) {
+                Log.w(TAG, "verifyDownloadedFiles — COMPLETED row points into the volatile " +
+                    "TDLib cache videoId=${task.videoId} — healing to not-downloaded")
+                repository.deleteDownload(task.videoId)
+                repository.getVideoById(task.videoId)?.let {
+                    repository.updateVideo(it.copy(isDownloaded = false, localPath = null, downloadProgress = 0f))
+                }
+                continue
+            }
             if (fileExists(path)) continue
             val video = repository.getVideoById(task.videoId)
             Log.w(TAG, "verifyDownloadedFiles — COMPLETED row but file missing " +
@@ -132,6 +145,11 @@ class HasikitDownloadManager @Inject constructor(
             }
         }
     }
+
+    /** v1.1.8 (issue #17): the directory TDLib caches its downloads in — a localPath
+     *  under here was never a permanent download. Matches SetTdlibParameters' files dir. */
+    private fun tdlibCacheDir(): String =
+        File(context.filesDir, "tdlib").absolutePath
 
     /** True when a stored download path is live on disk (plain path or SAF URI). */
     private fun fileExists(path: String): Boolean = runCatching {
@@ -396,11 +414,18 @@ class HasikitDownloadManager @Inject constructor(
     // TDLib transfer, clears the task row and resets the video to not-downloaded.
     // Unlike deleteDownload there is no completed file to remove; partial TDLib
     // cache is dropped via CancelDownloadFile.
+    // v1.1.8 (issue #17): a stop on an already-COMPLETED task is a NO-OP for the DB —
+    // stopping E3-E5 can never reset E1/E2's (or any finished) downloads.
     fun stopDownload(videoId: String) {
         scope.launch {
             val task = repository.getDownload(videoId)
             val video = repository.getVideoById(videoId)
             Log.d(TAG, "stopDownload videoId=$videoId state=${task?.state}")
+
+            if (task?.state == DownloadState.COMPLETED) {
+                Log.w(TAG, "stopDownload — task already COMPLETED videoId=$videoId — no DB reset")
+                return@launch
+            }
 
             workManager.cancelUniqueWork(DownloadWorker.workName(videoId))
 
