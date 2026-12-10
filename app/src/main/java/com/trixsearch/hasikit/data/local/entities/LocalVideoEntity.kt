@@ -15,7 +15,7 @@ import androidx.room.PrimaryKey
  * LOCAL tab that imports REFERENCES (content:// or file:// URIs) — no copying,
  * exactly the VLC import model — from:
  *   - a multi-file SAF picker,
- *   - a SAF folder tree (walked for video/*),
+ *   - a SAF folder tree (walked for video files),
  *   - the whole device (MediaStore query, permission-gated).
  *
  * Playback reuses the v1.1.6 external_ player route, so any resolver-visible
