@@ -51,6 +51,8 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -104,6 +106,7 @@ import com.trixsearch.hasikit.ui.components.LinearWavyProgressIndicator
 import com.trixsearch.hasikit.ui.navigation.Screen
 import com.trixsearch.hasikit.ui.screens.home.HomeViewModel
 import com.trixsearch.hasikit.ui.screens.home.VideoActionsSheet
+import com.trixsearch.hasikit.ui.screens.home.SAVE_FOR_LATER_TITLE
 import com.trixsearch.hasikit.ui.screens.home.ForwardPickerDialog
 import com.trixsearch.hasikit.ui.screens.home.VideoInfoDialog
 import com.trixsearch.hasikit.ui.screens.home.saveVideoToGallery
@@ -193,6 +196,56 @@ class LibraryViewModel @Inject constructor(
     val watchLater: StateFlow<List<com.trixsearch.hasikit.data.local.entities.WatchLaterEntity>> =
         repository.getAllWatchLater()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * v1.1.6: रक्षणम् (Save For Later) — the Library "Saved" tab shows ONE merged list
+     * (favorites ∪ watch_later, deduped by videoId, newest first) instead of the old
+     * two duplicate "Favorites" + "Watch Later" sections that both did the same thing.
+     */
+    val savedForLater: StateFlow<List<SavedForLaterItem>> =
+        kotlinx.coroutines.flow.combine(favorites, watchLater) { favs, wl ->
+            (favs.map { SavedForLaterItem(it.videoId, it.title, it.thumbnail, it.source, it.addedAt) } +
+                    wl.map { SavedForLaterItem(it.videoId, it.title, it.thumbnail, it.source, it.addedAt) })
+                .distinctBy { it.videoId }
+                .sortedByDescending { it.addedAt }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** v1.1.6: one row model for the merged रक्षणम् list. */
+    data class SavedForLaterItem(
+        val videoId: String,
+        val title: String,
+        val thumbnail: String?,
+        val source: String,
+        val addedAt: Long
+    )
+
+    /** v1.1.6: removing from the Saved tab clears BOTH legacy tables (full unsave). */
+    fun removeSavedForLater(videoId: String) {
+        viewModelScope.launch {
+            repository.removeFavorite(videoId)
+            repository.removeFromWatchLater(videoId)
+        }
+    }
+
+    /** v1.1.6: रक्षणम् (Save For Later) toggle — parity with HomeViewModel's single action. */
+    fun toggleSaveForLater(video: Video) {
+        viewModelScope.launch {
+            val fav = repository.isFavorite(video.id)
+            val wl = repository.isInWatchLater(video.id)
+            if (fav || wl) {
+                repository.removeFavorite(video.id)
+                repository.removeFromWatchLater(video.id)
+            } else {
+                repository.insertVideo(video)
+                repository.addToWatchLater(
+                    com.trixsearch.hasikit.data.local.entities.WatchLaterEntity(
+                        videoId = video.id, title = video.title, thumbnail = video.thumbnail,
+                        source = video.sourceLabel, addedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
 
     // Bug fix #11: Expose watch history from Room so Library screen can display them
     val watchHistory: StateFlow<List<com.trixsearch.hasikit.data.local.entities.WatchHistoryEntity>> =
@@ -333,6 +386,8 @@ fun LibraryScreen(
     // Bug fix #11: collect favorites, watch later, history from Room
     val favorites by viewModel.favorites.collectAsState()
     val watchLater by viewModel.watchLater.collectAsState()
+    // v1.1.6: रक्षणम् (Save For Later) — the ONE merged Saved list
+    val savedForLater by viewModel.savedForLater.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
     val videoInfo by viewModel.videoInfo
     val videoInfoLoading by viewModel.videoInfoLoading
@@ -359,6 +414,7 @@ fun LibraryScreen(
     var forwardPickerFor by remember { mutableStateOf<Video?>(null) }
     val favoriteIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
     val watchLaterIds = remember(watchLater) { watchLater.map { it.videoId }.toSet() }
+    val savedIds = remember(favoriteIds, watchLaterIds) { favoriteIds + watchLaterIds }
 
     // Apply sort to downloaded items
     val sortedDownloaded = remember(downloadedItems, sortOrder) {
@@ -704,104 +760,61 @@ fun LibraryScreen(
                 }
             }
             1 -> {
-                // v1.1.2: Saved tab — Favorites + Watch Later merged into ONE tab
-                // (request: "favorites and watch later two tabs so make them one").
-                if (favorites.isEmpty() && watchLater.isEmpty()) {
+                // v1.1.6: Saved tab — ONE merged रक्षणम् (Save For Later) list.
+                // The old tab rendered TWO separate sections ("Favorites" +
+                // "Watch Later") that both did the same thing — now a single list
+                // (favorites ∪ watch_later, deduped, newest first) with the exact
+                // रक्षणम् (Save For Later) title (request).
+                if (savedForLater.isEmpty()) {
                     Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.VideoLibrary, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+                            Icon(Icons.Default.BookmarkBorder, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
                             Spacer(Modifier.height(8.dp))
-                            Text(t("nothing_saved"), style = MaterialTheme.typography.titleMedium)
+                            Text(SAVE_FOR_LATER_TITLE, style = MaterialTheme.typography.titleMedium)
                             Text(t("nothing_saved_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } else {
                     LazyColumn(modifier = Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                        if (favorites.isNotEmpty()) {
-                            item { SectionLabel("Favorites (${favorites.size})", Icons.Default.Favorite) }
-                        items(favorites, key = { "fav_${it.videoId}" }) { fav ->
-                            // Favorites card with Play, Share, Remove actions
+                        item { SectionLabel(SAVE_FOR_LATER_TITLE, Icons.Default.Bookmark) }
+                        items(savedForLater, key = { "saved_${it.videoId}" }) { saved ->
+                            // रक्षणम् card — Play, Share, Remove (removes from BOTH legacy tables)
                             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(model = fav.thumbnail, contentDescription = null, modifier = Modifier.size(width = 80.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                                    AsyncImage(model = saved.thumbnail, contentDescription = null, modifier = Modifier.size(width = 80.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(fav.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(fav.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(saved.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(saved.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                     // ▶ Play
                                     IconButton(onClick = {
-                                        Log.d(TAG, "[FAVORITES] play videoId=${fav.videoId}")
-                                        navController.navigate(Screen.Player.createRoute(fav.videoId))
-                                    }) {
-                                        Icon(Icons.Default.PlayArrow, "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                    }
-                                    // 📤 Share Telegram link or title
-                                    val favContext = androidx.compose.ui.platform.LocalContext.current
-                                    IconButton(onClick = {
-                                        Log.d(TAG, "[FAVORITES] share videoId=${fav.videoId}")
-                                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(android.content.Intent.EXTRA_TEXT, "${fav.title} \u2014 ${fav.source} \u2014 shared from Hasikit")
-                                        }
-                                        favContext.startActivity(android.content.Intent.createChooser(shareIntent, "Share via"))
-                                    }) {
-                                        Icon(Icons.Default.Share, "Share", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                                    }
-                                    // ❤ Remove
-                                    IconButton(onClick = {
-                                        Log.d(TAG, "[FAVORITES] remove videoId=${fav.videoId}")
-                                        viewModel.removeFavorite(fav.videoId)
-                                    }) {
-                                        Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        }
-                        if (watchLater.isNotEmpty()) {
-                            item { SectionLabel("Watch Later (${watchLater.size})", Icons.Default.WatchLater) }
-                        items(watchLater, key = { "wl_${it.videoId}" }) { item ->
-                            // Watch Later card with Play, Share, Remove actions
-                            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(model = item.thumbnail, contentDescription = null, modifier = Modifier.size(width = 80.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(item.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                    // ▶ Play
-                                    IconButton(onClick = {
-                                        Log.d(TAG, "[WATCH_LATER] play videoId=${item.videoId}")
-                                        navController.navigate(Screen.Player.createRoute(item.videoId))
+                                        Log.d(TAG, "[SAVED] play videoId=${saved.videoId}")
+                                        navController.navigate(Screen.Player.createRoute(saved.videoId))
                                     }) {
                                         Icon(Icons.Default.PlayArrow, "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                                     }
                                     // 📤 Share
-                                    val wlContext = androidx.compose.ui.platform.LocalContext.current
+                                    val savedContext = androidx.compose.ui.platform.LocalContext.current
                                     IconButton(onClick = {
-                                        Log.d(TAG, "[WATCH_LATER] share videoId=${item.videoId}")
+                                        Log.d(TAG, "[SAVED] share videoId=${saved.videoId}")
                                         val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                             type = "text/plain"
-                                            putExtra(android.content.Intent.EXTRA_TEXT, "${item.title} \u2014 ${item.source} \u2014 shared from Hasikit")
+                                            putExtra(android.content.Intent.EXTRA_TEXT, "${saved.title} \u2014 ${saved.source} \u2014 shared from Hasikit")
                                         }
-                                        wlContext.startActivity(android.content.Intent.createChooser(shareIntent, "Share via"))
+                                        savedContext.startActivity(android.content.Intent.createChooser(shareIntent, "Share via"))
                                     }) {
                                         Icon(Icons.Default.Share, "Share", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                     }
-                                    // 🗑 Remove
+                                    // 🗑 Remove — full unsave (favorites + watch_later)
                                     IconButton(onClick = {
-                                        Log.d(TAG, "[WATCH_LATER] remove videoId=${item.videoId}")
-                                        viewModel.removeFromWatchLater(item.videoId)
+                                        Log.d(TAG, "[SAVED] remove videoId=${saved.videoId}")
+                                        viewModel.removeSavedForLater(saved.videoId)
                                     }) {
                                         Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
-                        }
-
                         }
                     }
                 }
@@ -873,20 +886,13 @@ fun LibraryScreen(
     menuVideo?.let { video ->
         VideoActionsSheet(
             video = video,
-            isFavorite = video.id in favoriteIds,
-            isWatchLater = video.id in watchLaterIds,
+            isSaved = video.id in savedIds,
             downloadState = downloadedItems.find { it.video.id == video.id }?.task?.state,
             onDismiss = { menuVideo = null },
             onPlay = { navController.navigate(Screen.Player.createRoute(video.id)) },
             onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
-            onToggleFavorite = {
-                if (video.id in favoriteIds) viewModel.removeFavorite(video.id)
-                else viewModel.addFavorite(video)
-            },
-            onToggleWatchLater = {
-                if (video.id in watchLaterIds) viewModel.removeFromWatchLater(video.id)
-                else viewModel.addWatchLater(video)
-            },
+            // v1.1.6: रक्षणम् (Save For Later) — one toggle (unsave clears both legacy tables)
+            onToggleSaved = { viewModel.toggleSaveForLater(video) },
             onDownload = { viewModel.retryDownload(video) },
             onPauseDownload = { viewModel.pauseDownload(video.id) },
             onResumeDownload = { viewModel.resumeDownload(video) },

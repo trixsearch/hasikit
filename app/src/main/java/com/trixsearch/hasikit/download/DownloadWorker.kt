@@ -53,9 +53,20 @@ private const val STALL_THRESHOLD = 5
 // config. Now transient failures retry up to this many attempts.
 private const val MAX_RETRY_ATTEMPTS = 3
 private const val DOWNLOAD_CHANNEL_ID = "hasikit_downloads"
-private const val DOWNLOAD_NOTIFICATION_ID = 1001
-// v1.1.4: per-video completion notification id base ("Downloaded: …")
-private const val COMPLETED_NOTIFICATION_BASE = 2000
+// v1.1.6 (issue #13): PER-VIDEO foreground notification ids. The old single shared
+// id (1001) meant every active worker fought over ONE notification: completing
+// worker A cancelled the shared notification, which killed the WorkManager
+// foreground service and took the STILL-QUEUED worker B down with it — the exact
+// "one video downloads and the next one never starts" bug. Now each transfer owns
+// its own notification slot, and the completion update REUSES the same id so the
+// user sees "Downloading…" flip to "Downloaded" in the SAME notification
+// (request: "when a video is downloaded its notification should also been
+// updated as completed in the same notification", Metrolist-style).
+private const val DOWNLOAD_NOTIFICATION_BASE = 1_100_000
+
+/** Stable per-video notification id (progress AND completion share it). */
+internal fun downloadNotificationId(videoId: String): Int =
+    DOWNLOAD_NOTIFICATION_BASE + (kotlin.math.abs(videoId.hashCode()) % 90_000)
 
 @HiltWorker
 class DownloadWorker @AssistedInject constructor(
@@ -334,25 +345,27 @@ class DownloadWorker @AssistedInject constructor(
             // (addAction per action — NotificationCompat.Builder has no List variant)
             .apply { actionButtons().forEach { addAction(it) } }
             .build()
+        val notifId = downloadNotificationId(videoId)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             androidx.work.ForegroundInfo(
-                DOWNLOAD_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
         } else {
-            androidx.work.ForegroundInfo(DOWNLOAD_NOTIFICATION_ID, notification)
+            androidx.work.ForegroundInfo(notifId, notification)
         }
     }
 
     /**
-     * v1.1.4: "Downloaded" final notification (request: "after completing the
-     * download of any file the notification still shows it is downloading, after
-     * completing please show downloaded") — posted when the transfer finishes;
-     * silent, auto-cancel on tap, per-video id so multiple completions coexist.
+     * v1.1.6 (issue #13): the SAME per-video notification the progress bar lived in
+     * flips to "Downloaded: <title>" — updated in place (Metrolist-style completed
+     * handling), never cancelled while the transfer owns it. Non-ongoing, silent,
+     * auto-cancel on tap; progress bar removed by posting without setProgress.
      */
     private fun showCompletedNotification(title: String) {
         ensureChannel()
         val lang = notificationLanguage()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notifId = downloadNotificationId(videoId)
         val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
             .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
             .setContentTitle(tStatic(lang, "notif_download_complete"))
@@ -362,9 +375,12 @@ class DownloadWorker @AssistedInject constructor(
             .setOngoing(false)
             .build()
         runCatching {
-            nm.notify(COMPLETED_NOTIFICATION_BASE + videoId.hashCode() % 100_000, notification)
-            // Remove the ongoing "Downloading…" post now that it is finished
-            nm.cancel(DOWNLOAD_NOTIFICATION_ID)
+            // Post on the worker's own id → the shade shows ONE notification per video
+            // whose state flips from progress → completed (request: same notification).
+            // A tiny repost delay keeps the FGS teardown from swallowing the final state.
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching { nm.notify(notifId, notification) }
+            }, 400L)
         }
     }
 

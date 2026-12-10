@@ -32,21 +32,28 @@ import java.io.File
  * Long-press video menu (PDF request: "make it better") — a smooth draggable
  * bottom sheet instead of the old dialog. Carries the video metadata header
  * (duration + size — the PDF noted duration was missing) and every action:
- * play, info, TMDB info, favorite, watch later, download, share, forward via
+ * play, info, रक्षणम् (Save For Later), download, share, forward via
  * Telegram, copy link, save to gallery.
+ *
+ * v1.1.6: "Add to Favorites" and "Add to Watch Later" both did the same thing
+ * (put the video into the Library Saved tab) — they are now ONE single option
+ * with the EXACT title "रक्षणम् (Save For Later)" (request: "they both are doing
+ * same thing just putting the video into saved in library to just do one option
+ * as ' रक्षणम् (Save For Later) ' put the exact same title"). The saved state is the
+ * UNION of the old favorites + watch_later rows so nothing a user previously
+ * saved is lost.
  */
+const val SAVE_FOR_LATER_TITLE = "रक्षणम् (Save For Later)"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoActionsSheet(
     video: Video,
-    isFavorite: Boolean,
-    isWatchLater: Boolean,
+    isSaved: Boolean,
     downloadState: DownloadState?,
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
     onInfo: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onToggleWatchLater: () -> Unit,
+    onToggleSaved: () -> Unit,
     onDownload: () -> Unit,
     onPauseDownload: () -> Unit,
     onResumeDownload: () -> Unit,
@@ -90,14 +97,12 @@ fun VideoActionsSheet(
 
             SheetAction(Icons.Default.PlayCircle, "Play") { onDismiss(); onPlay() }
             SheetAction(Icons.Default.Info, "View Info (channel info above this file)") { onDismiss(); onInfo() }
+            // v1.1.6: ONE action — रक्षणम् (Save For Later). Same title in both states
+            // (request: "put the exact same title"); only the bookmark icon flips filled/outline.
             SheetAction(
-                if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                if (isFavorite) "Remove from Favorites" else "Add to Favorites"
-            ) { onDismiss(); onToggleFavorite() }
-            SheetAction(
-                Icons.Default.WatchLater,
-                if (isWatchLater) "Remove from Watch Later" else "Add to Watch Later"
-            ) { onDismiss(); onToggleWatchLater() }
+                if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                SAVE_FOR_LATER_TITLE
+            ) { onDismiss(); onToggleSaved() }
 
             // Download state actions — v1.1.5: PAUSE/STOP while a transfer runs
             // (request: "the same pause and stop button should show in library too"),

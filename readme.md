@@ -44,12 +44,14 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Downloads (WorkManager) | ✅ Done |
 | Offline Playback | ✅ Done |
 | Continue Watching | ✅ Done |
-| Library (Favorites, History, Watch Later) | ✅ Done |
+| Library (रक्षणम् Saved, History, Downloads) | ✅ Done |
 | Picture-in-Picture | ✅ Done |
 | Theme System (Light / Dark / System) | ✅ Done |
+| Subtitle Customization (background, radius, border, shadow, color, size) | ✅ Done |
+| Play Device/Gallery Videos in Player | ✅ Done |
+| Sequential Download Queue with Auto-Advance | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 | Chromecast | 🔜 Planned |
-| Subtitle Customization | 🔜 Planned |
 
 ---
 
@@ -94,25 +96,30 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Repeat mode: Off / Repeat One
 - Audio track selection (multi-track videos)
 - Subtitle track selection (embedded) + external subtitle loading (.srt, .ass, .vtt, .sub)
+- Subtitle appearance fully customizable (Advanced Settings → Subtitle Appearance): background on/off with color + opacity, corner radius, border + width, drop shadow instead of background, text color, font scale — with a real-time live preview; cues render through a Compose overlay shared with the preview
 - Aspect ratio cycling: Fit, Fill, Stretch, 16:9, 4:3, Zoom
-- Pinch-to-zoom (0.5x–3x) with Reset Zoom button
+- Pinch-to-zoom (0.5x–3x) with Reset Zoom — zoom no longer trips the brightness gesture (multi-touch guard keeps the screen lit while scaling)
 - Portrait / Landscape toggle independent of system setting
 - Picture-in-Picture with correct video aspect ratio
 - Watch progress auto-saved every 5 seconds and on exit
 - Resume from last position on re-open
-- 5-second countdown overlay at video end (Auto Play Next / Repeat Same)
+- Immersive full screen: when player controls hide, the status bar and navigation bar hide with them (time/battery disappear); swiping reveals them transiently
+- Progress bar: simple (non-wavy) slider, tap anywhere to jump straight to that position, controls stay visible while held, and scrubbing shows BOTH timestamps (current ➜ target)
+- End of video: plays the next video automatically; with no queue left, playback stops with a Play Again button (no silent auto-restart)
+- Gallery playback: pick any video from the device (Home → folder icon) and play it in the Hasikit player (also handles ACTION_VIEW intents from other apps)
+- Screen orientation stays locked across auto-advance — no portrait flash between videos
 - Auto-download streamable videos in background when playback begins
 
 ### Gesture Controls
 - **Horizontal swipe:** seek timeline (120s range per full screen width) with seek preview overlay
-- **Left vertical swipe:** screen brightness (1–100%)
+- **Left vertical swipe:** screen brightness (1–100%) — single-finger only; a second finger cancels the axis (pinch-zoom stays visible)
 - **Right vertical swipe:** volume (0–200%; 0–100% system, 101–200% ExoPlayer software amplification)
 - **Double tap left (0–40%):** seek backward 10s (stackable)
 - **Double tap right (60–100%):** seek forward 10s (stackable)
-- **Double tap center (40–60%):** toggle play/pause
-- **Long press right:** activate 2x speed; release restores previous speed
+- **Double tap center (40–60%):** toggle play/pause (works BOTH directions — pause then resume)
+- **Long press (either side):** activate 2x speed; release restores previous speed
 - **Pinch:** zoom video scale
-- Axis lock after 20px movement threshold
+- Axis lock after 20px movement threshold; multi-touch aborts axis lock for clean pinch-zoom
 
 ### Player Controls
 - Top bar: Back, Title (marquee), Aspect Ratio, Speed, Audio Track, Subtitles, Rotate, PiP
@@ -123,8 +130,9 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 
 ### Player Lock
 - Lock button disables all gestures and controls
-- Tap while locked shows "Unlock player first" message
-- Unlock button shown in center
+- Unlock button (white with black border + grey shadow) hides itself automatically 2 s after locking
+- While locked, a single tap anywhere toggles the unlock button's visibility (2 s timer restarts on re-show)
+- Unlock button is always clickable whenever visible
 
 ### Audio
 - System volume (0–100%) via gesture and AudioManager
@@ -138,6 +146,10 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 
 ### Downloads
 - Background downloads via WorkManager — survives app kill and device reboot
+- Sequential queue by default: one file at a time with full bandwidth; when one finishes the next starts automatically
+- Queue pump: a downloads-table observer re-enqueues any QUEUED row whose worker died (process death, service kill) — the "next download never started" bug is fixed
+- Per-video notifications: each transfer owns its notification slot with live progress and Pause/Stop actions; on completion the SAME notification flips to "Downloaded: …" (Metrolist-style)
+- Parallel mode available in Advanced Settings (all queued files at once, shared bandwidth)
 - Progress tracking reported to Room DB every poll cycle
 - Pause, Resume, Retry, Delete per download
 - Stall detection: marks FAILED after 5 consecutive inactive polls
@@ -149,8 +161,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - **Downloads tab:** active downloads (Downloading / Paused) + downloaded videos with search, sort, bulk select
   - Sort by: Name, Date, Size, Duration, Channel, Status
   - Bulk select: long-press, select all, delete selected, pause/resume selected
-- **Favorites tab:** favorited videos from Room
-- **Watch Later tab:** watch-later list from Room
+- **Saved tab (रक्षणम् / Save For Later):** ONE merged list — the old "Favorites" and "Watch Later" sections were merged into a single रक्षणम् (Save For Later) action everywhere (long-press sheet on Home and Library); legacy rows from both tables appear and dedupe
 - **History tab:** full viewing history from Room
 - Empty state shown per tab
 
@@ -162,9 +173,15 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Downloads: Wi-Fi only toggle, download location, gallery visibility
 - Appearance: System / Light / Dark theme
 - Language screen (full localization planned)
-- Advanced Settings: clear cache, clear thumbnails, clear player cache, clear all storage, force Telegram reset, custom aspect ratios
+- Advanced Settings: clear cache, clear thumbnails, clear player cache, clear all storage, force Telegram reset, custom aspect ratios, subtitle appearance editor (live preview)
 - About: version, developer, GitHub, website, Telegram links
 - Sign Out with confirmation
+
+### In-App Updates
+- Checks the GitHub `releases/latest` feed — the updater ALWAYS offers the newest release directly: a user on 1.1.6 when 1.2.0 is out jumps straight to 1.2.0, never forced through intermediate versions
+- Soft prompt for minor bumps (dismissible), forced dialog for major version changes
+- Throttled checks: cold start, day change, or explicit user tap only
+- Stable upload keystore — every release is signed with the SAME key so updates install directly over the previous version
 
 ### Thumbnail System
 - Thumbnails fetched from TDLib in background after feed loads
@@ -200,8 +217,8 @@ Key architectural decisions:
 | `videos` | All video metadata (title, fileId, localPath, isDownloaded, etc.) |
 | `downloads` | Download tasks (state, progress, localPath) |
 | `watch_progress` | Last position + duration per video |
-| `favorites` | User-favorited videos |
-| `watch_later` | User's watch-later list |
+| `favorites` | Legacy save rows (v1.1.6: read into the merged रक्षणम् list) |
+| `watch_later` | रक्षणम् (Save For Later) rows — the single save action writes here |
 | `watch_history` | Full viewing history |
 
 ---
@@ -257,21 +274,26 @@ app/src/main/java/com/trixsearch/hasikit/
 │   └── HasikitPlayer.kt  # Media3 ExoPlayer singleton with all playback logic
 │
 ├── download/
-│   ├── DownloadWorker.kt         # WorkManager worker for background downloads
-│   └── HasikitDownloadManager.kt # Download orchestration, state management
+│   ├── DownloadActionReceiver.kt   # Notification pause/resume/stop actions (per-video ids)
+│   ├── DownloadGate.kt             # Sequential queue mutex (parallel mode via settings)
+│   ├── DownloadWorker.kt           # WorkManager worker, per-video notifications + queue pump friendly
+│   └── HasikitDownloadManager.kt   # Download orchestration, queue pump, state management
 │
 ├── ui/
-│   ├── components/       # FastScroller, ShimmerComponents
+│   ├── components/       # FastScroller, ShimmerComponents, WavySlider, WavyProgress
 │   ├── navigation/       # NavGraph, Screen sealed class
 │   ├── screens/
 │   │   ├── auth/         # AuthScreen, AuthViewModel
-│   │   ├── home/         # HomeScreen, HomeViewModel
-│   │   ├── library/      # LibraryScreen
-│   │   ├── player/       # PlayerScreen
+│   │   ├── chat/         # MaintainerChatScreen
+│   │   ├── home/         # HomeScreen, HomeViewModel, VideoCardMenu (रक्षणम् sheet)
+│   │   ├── library/      # LibraryScreen (Downloads / रक्षणम् Saved / History)
+│   │   ├── player/       # PlayerScreen, GestureLayer, PlayerControls, SeekOverlay, SubtitleOverlay
 │   │   ├── request/      # RequestContentScreen
 │   │   ├── search/       # SearchScreen
-│   │   └── settings/     # SettingsScreen, AdvancedSettingsScreen, LanguageScreen
+│   │   └── settings/     # SettingsScreen, AdvancedSettingsScreen, SubtitleAppearanceScreen, LanguageScreen
 │   └── theme/            # Color, Theme, Type
+│
+├── update/               # AppUpdateChecker (releases/latest), UpdateApkManager, UpdateDialog
 │
 ├── di/
 │   ├── telegram/         # TelegramModule
@@ -365,25 +387,24 @@ To control whether users can add their own sources, set `ALLOW_USER_SOURCES=true
 - ✅ OTT Feed with Infinite Scroll
 - ✅ Telegram-native Search (TDLib)
 - ✅ Advanced Media Player (ExoPlayer Media3)
-- ✅ Full Gesture Controls
-- ✅ Downloads with WorkManager
+- ✅ Full Gesture Controls (both-side 2x speed, tap-to-seek)
+- ✅ Downloads with WorkManager (auto-advancing queue)
 - ✅ Offline Playback
 - ✅ Continue Watching
-- ✅ Library (Favorites, Watch Later, History)
+- ✅ Library (रक्षणम् Save For Later, History)
 - ✅ Picture-in-Picture
 - ✅ Theme System
 - ✅ Settings with DataStore
+- ✅ Subtitle Appearance Customization (live preview)
+- ✅ Gallery / external video playback
 
 ### Planned
 - 🔜 Chromecast support
-- 🔜 Subtitle appearance customization (color, size, position, delay)
 - 🔜 Custom subtitle font import (.ttf)
 - 🔜 Equalizer / bass enhancement / audio presets
 - 🔜 Firebase Remote Config (version checking, force updates)
 - 🔜 Smart recommendations
-- 🔜 Auto-play next video queue
 - 🔜 Adaptive streaming quality selection
-- 🔜 Full multi-language localization (Hindi, English, Marathi, Tamil, Telugu, and more)
 - 🔜 Desktop / Linux / Web support
 
 ---

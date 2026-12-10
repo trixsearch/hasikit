@@ -38,6 +38,7 @@ import com.trixsearch.hasikit.ui.screens.settings.AdvancedSettingsScreen
 import com.trixsearch.hasikit.ui.screens.settings.LanguageScreen
 import com.trixsearch.hasikit.ui.screens.settings.SettingsScreen
 import com.trixsearch.hasikit.ui.screens.settings.StorageManagementScreen
+import com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearanceScreen
 
 @Composable
 fun NavGraph(
@@ -133,6 +134,10 @@ fun NavGraph(
         composable(Screen.StorageManagement.route) {
             StorageManagementScreen(navController)
         }
+        // v1.1.6: subtitle appearance sub-screen (issue #12)
+        composable(Screen.SubtitleAppearance.route) {
+            SubtitleAppearanceScreen(navController)
+        }
         composable(
             route = Screen.Player.route,
             arguments = listOf(navArgument("videoId") { type = NavType.StringType })
@@ -141,13 +146,21 @@ fun NavGraph(
             val videoId = Screen.Player.decodeId(rawId)
 
             if (videoId.startsWith("external_")) {
+                // v1.1.6 (issue #12): "Allow app Player to play outside videos too, like a
+                // video from a gallery can be played". The external path now carries the
+                // FULL uri (content:// or file://) URL-encoded inside the videoId, so the
+                // PlayerScreen gets a real play URL instead of relying on the MainActivity
+                // pre-started playback (which died on any recomposition).
+                val externalUri = videoId.removePrefix("external_")
                 PlayerScreen(
-                    videoId = videoId,
-                    title = "Video",
+                    videoId = "external_${System.currentTimeMillis()}",
+                    title = externalUri.substringAfterLast('/').substringBeforeLast('.')
+                        .ifBlank { "Video" },
                     player = player,
-                    videoUrl = "",
+                    videoUrl = externalUri,
                     localPath = null,
                     telegramFileId = "",
+                    fileName = "",
                     onBack = { navController.popBackStack() }
                 )
                 return@composable

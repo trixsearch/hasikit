@@ -3,14 +3,19 @@ package com.trixsearch.hasikit.ui.screens.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +106,62 @@ fun EndCountdownOverlay(
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = onCancel) {
                 Text("Cancel", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+/**
+ * v1.1.6 (issue #12): end-of-video panel for the no-queue case — "if there is no
+ * video stop the video and put there play again button". Playback STOPS at the end
+ * (no more silent auto-restart) and a big Play Again button invites the user to
+ * replay; when a next video exists it is offered alongside.
+ */
+@Composable
+fun EndedOverlay(
+    hasNext: Boolean,
+    onReplay: () -> Unit,
+    onPlayNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 32.dp, vertical = 24.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "Video ended",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.FilledIconButton(onClick = onReplay) {
+                    Icon(Icons.Default.Replay, "Play again", tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+                if (hasNext) {
+                    Spacer(Modifier.width(16.dp))
+                    androidx.compose.material3.FilledIconButton(onClick = onPlayNext) {
+                        Icon(Icons.Default.SkipNext, "Play next", tint = Color.White, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+            if (hasNext) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Play again  •  next video",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            } else {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Play again",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }
