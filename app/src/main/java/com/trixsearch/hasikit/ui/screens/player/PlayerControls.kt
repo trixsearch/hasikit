@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +62,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -129,7 +132,11 @@ fun BoxScope.PlayerControls(
     onPlayNext: () -> Unit,
     durationState: androidx.compose.runtime.MutableLongState,
     seekThumbnail: (Long) -> android.graphics.Bitmap?,
-    enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet()
+    enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet(),
+    // v1.1.6 (issue #12): scrub state hoisted to PlayerScreen — keeps the controls
+    // on screen while the user holds the progress bar ("it sometimes disappears after
+    // a time so make it appear till the touch response")
+    onScrubbingChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -210,33 +217,42 @@ fun BoxScope.PlayerControls(
         }
         if (PlayerControl.SUBTITLES in enabledControls) Box {
             IconButton(onClick = { showSubtitleMenu = true }) { Icon(Icons.Default.ClosedCaption, "Subtitles", tint = Color.White) }
+            // v1.1.6 (issue #12): "When there are too many Subtitles, the drop-down is
+            // stuck and doesn't scroll" — the menu content is now a scrollable column
+            // with a bounded height, so long track lists actually scroll.
             DropdownMenu(expanded = showSubtitleMenu, onDismissRequest = { showSubtitleMenu = false }) {
-                DropdownMenuItem(text = { Text("Off") }, onClick = { player.selectSubtitleTrack(null); showSubtitleMenu = false })
-                subtitleTracks.forEach { track ->
-                    DropdownMenuItem(
-                        text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
-                        onClick = { player.selectSubtitleTrack(track.groupIndex); showSubtitleMenu = false }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("Load Local Subtitle") },
-                    leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(18.dp)) },
-                    onClick = {
-                        showSubtitleMenu = false
-                        subtitlePickerLauncher.launch(arrayOf(
-                            "application/x-subrip",
-                            "text/x-ssa",
-                            "text/vtt",
-                            "application/octet-stream",
-                            "text/plain"
-                        ))
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    DropdownMenuItem(text = { Text("Off") }, onClick = { player.selectSubtitleTrack(null); showSubtitleMenu = false })
+                    subtitleTracks.forEach { track ->
+                        DropdownMenuItem(
+                            text = { Text(track.label, fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { player.selectSubtitleTrack(track.groupIndex); showSubtitleMenu = false }
+                        )
                     }
-                )
-                if (localSubtitleUri != null) {
                     DropdownMenuItem(
-                        text = { Text("✓ ${localSubtitleUri?.lastPathSegment ?: "subtitle"}", fontWeight = FontWeight.Bold, maxLines = 1) },
-                        onClick = { showSubtitleMenu = false }
+                        text = { Text("Load Local Subtitle") },
+                        leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showSubtitleMenu = false
+                            subtitlePickerLauncher.launch(arrayOf(
+                                "application/x-subrip",
+                                "text/x-ssa",
+                                "text/vtt",
+                                "application/octet-stream",
+                                "text/plain"
+                            ))
+                        }
                     )
+                    if (localSubtitleUri != null) {
+                        DropdownMenuItem(
+                            text = { Text("✓ ${localSubtitleUri?.lastPathSegment ?: "subtitle"}", fontWeight = FontWeight.Bold, maxLines = 1) },
+                            onClick = { showSubtitleMenu = false }
+                        )
+                    }
                 }
             }
         }
@@ -308,7 +324,8 @@ fun BoxScope.PlayerControls(
             hasNextInQueue = hasNextInQueue,
             onPlayNext = onPlayNext,
             durationState = durationState,
-            seekThumbnail = seekThumbnail
+            seekThumbnail = seekThumbnail,
+            onScrubbingChange = onScrubbingChange
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -389,6 +406,17 @@ fun BoxScope.PlayerControls(
  * W9 fix: Slider commits the seek ONLY on release (onValueChangeFinished); while
  * dragging it just previews the target position, and the buffered percentage is
  * shown next to the clock so the user can see how far ahead the stream is.
+ *
+ * v1.1.6 (issue #12):
+ *  - "In the player I dont want wave progress Line, the simple one is good for it"
+ *    → the WavySlider is replaced by the plain Material3 Slider.
+ *  - "wherever I click it will be play from there" → a tap ANYWHERE on the progress
+ *    row (not only on the thumb) seeks straight to the tapped position.
+ *  - "make it appear till the touch response" → scrubbing is hoisted via
+ *    [onScrubbingChange] so PlayerScreen's auto-hide timer pauses while held.
+ *  - "it shows two time stamp one is current play and other is the place where user
+ *    is going to play" → while scrubbing a pill shows "current ➜ target"; the clock
+ *    on the left keeps ticking at the LIVE position, the pill carries the target.
  */
 @Composable
 private fun PositionBar(
@@ -397,13 +425,17 @@ private fun PositionBar(
     onPlayNext: () -> Unit,
     durationState: androidx.compose.runtime.MutableLongState,
     seekThumbnail: (Long) -> android.graphics.Bitmap?,
-    enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet()
+    enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet(),
+    onScrubbingChange: (Boolean) -> Unit = {}
 ) {
     var currentPosition by remember { mutableLongStateOf(0L) }
     var videoDuration by remember { mutableLongStateOf(0L) }
     var bufferedPct by remember { mutableStateOf(0) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableLongStateOf(0L) }
+
+    // v1.1.6: report scrub start/stop to the parent (keeps controls visible while held)
+    LaunchedEffect(scrubbing) { onScrubbingChange(scrubbing) }
 
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -418,6 +450,15 @@ private fun PositionBar(
     val displayedPosition = if (scrubbing) scrubPosition else currentPosition
     // P1 Seek UX: frame preview for the scrub position (null before extraction finishes)
     val previewFrame = if (scrubbing) seekThumbnail(scrubPosition) else null
+
+    fun seekToFraction(fraction: Float) {
+        val dur = videoDuration.coerceAtLeast(1L)
+        val target = (fraction * dur).toLong().coerceIn(0L, dur)
+        Haptics.tap()
+        scrubbing = false
+        scrubPosition = target
+        player.seekTo(target)
+    }
 
     Column {
         if (previewFrame != null) {
@@ -435,6 +476,16 @@ private fun PositionBar(
                 )
             }
         }
+        // v1.1.6: TWO timestamps while scrubbing — current play position ➜ target.
+        if (scrubbing) {
+            Text(
+                "${Formatters.formatTime(currentPosition)}  ➜  ${Formatters.formatTime(scrubPosition)}",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 2.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -445,31 +496,47 @@ private fun PositionBar(
                 Icon(Icons.Default.SkipNext, "Play Next", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
+        // v1.1.6: the clock shows the LIVE position even while scrubbing, so both
+        // timestamps are on screen (left clock = current, pill above = current ➜ target).
         Text(
-            Formatters.formatTime(displayedPosition),
+            Formatters.formatTime(if (scrubbing) currentPosition else displayedPosition),
             color = Color.White,
             fontSize = 12.sp
         )
-        WavySlider(
-            value = displayedPosition.toFloat().coerceIn(0f, videoDuration.toFloat().coerceAtLeast(1f)),
-            onValueChange = { v ->
-                // W9: preview only — no player.seekTo during the drag
-                scrubbing = true
-                scrubPosition = v.toLong()
-            },
-            onValueChangeFinished = {
-                // Commit the seek once, on release
-                Haptics.tap()
-                scrubbing = false
-                player.seekTo(scrubPosition)
-            },
-            valueRange = 0f..videoDuration.toFloat().coerceAtLeast(1f),
+        // v1.1.6: plain (non-wavy) slider per the issue + TAP-TO-SEEK on the whole
+        // area — wherever the user taps, playback jumps there.
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = Color.Gray
-        )
+                .padding(horizontal = 8.dp)
+                .pointerInput(videoDuration) {
+                    detectTapGestures { offset ->
+                        val w = size.width.toFloat()
+                        if (w > 0f) seekToFraction((offset.x / w).coerceIn(0f, 1f))
+                    }
+                }
+        ) {
+            Slider(
+                value = displayedPosition.toFloat().coerceIn(0f, videoDuration.toFloat().coerceAtLeast(1f)),
+                onValueChange = { v ->
+                    // W9: preview only — no player.seekTo during the drag
+                    scrubbing = true
+                    scrubPosition = v.toLong()
+                },
+                onValueChangeFinished = {
+                    // Commit the seek once, on release
+                    Haptics.tap()
+                    scrubbing = false
+                    player.seekTo(scrubPosition)
+                },
+                valueRange = 0f..videoDuration.toFloat().coerceAtLeast(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = Color.Gray
+                )
+            )
+        }
         Text(
             "${Formatters.formatTime(videoDuration)}  (${bufferedPct}%)",
             color = Color.White,

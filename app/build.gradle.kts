@@ -22,10 +22,12 @@ android {
         applicationId = "com.trixsearch.hasikit"
         minSdk = 26
         targetSdk = 35
-        // v1.1.5 — versionCode 7 keeps the strict increase over 1.1.4 (code 6) so
+        // v1.1.6 — versionCode 8 keeps the strict increase over 1.1.5 (code 7) so
         // the in-app updater installs as a real upgrade over any previous build.
-        versionCode = 7
-        versionName = "1.1.5"
+        // The updater reads the /releases/latest feed and ALWAYS offers the newest
+        // release (1.1.5 users skip 1.1.6 and jump straight to whatever is latest).
+        versionCode = 8
+        versionName = "1.1.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

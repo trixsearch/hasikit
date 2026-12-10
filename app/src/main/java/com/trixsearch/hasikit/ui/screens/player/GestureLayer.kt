@@ -9,9 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -26,11 +25,25 @@ import kotlin.math.abs
  *  - axis-locked horizontal drag → seek with live timestamp preview
  *  - left-half vertical drag → brightness; right-half vertical → volume
  *  - double tap zones: -10 s / play-pause / +10 s
- *  - long press right side → 2x speed, release restores
- *  - pinch → zoom
+ *  - long press (BOTH sides — v1.1.6, issue #12 "Hold to 2x speed is only working on
+ *    the right side, I want it work in both sides of screen") → 2x speed, release restores
+ *  - pinch → zoom (content stays visible — see the multi-touch guard below)
  *
  * All feedback pills are surfaced to the parent via callbacks so the parent owns
  * the transient overlay state.
+ *
+ * v1.1.6 (issue #12) STALE-LAMBDA FIX: every callback/value read inside a
+ * pointerInput(Unit) block is captured by the FIRST composition — the block never
+ * re-launches when the key stays Unit, so isPlaying/playbackSpeed and even the
+ * parent callbacks went STALE. "Double tap to pause works but double tap to resume
+ * doesn't" was exactly this: after pausing, the captured isPlaying was still true, so
+ * the next double tap called pause() again. rememberUpdatedState fixes ALL of it.
+ *
+ * v1.1.6 (issue #12) PINCH BLACK-SCREEN FIX: a two-finger zoom used to be seen by the
+ * axis-locked drag handler as ONE long vertical drag → it locked to the brightness
+ * axis and dragged the backlight to 1% — "the video screen turned to Black, which is
+ * not helpful during scaling". Now the drag handler bails out the moment a second
+ * finger lands, leaving the pinch free to scale the video (and the screen lit).
  */
 @Composable
 fun GestureLayer(
@@ -56,11 +69,28 @@ fun GestureLayer(
     var videoScale by remember { mutableFloatStateOf(currentVideoScale) }
     val prevSpeedRef = remember { mutableFloatStateOf(1f) }
 
+    // ── v1.1.6: live references — pointerInput(Unit) lambdas never re-launch, so
+    // anything they read must go through rememberUpdatedState to stay current.
+    val isPlayingNow by rememberUpdatedState(isPlaying)
+    val playbackSpeedNow by rememberUpdatedState(playbackSpeed)
+    val onSingleTapNow by rememberUpdatedState(onSingleTap)
+    val onSeekPreviewNow by rememberUpdatedState(onSeekPreview)
+    val onSeekFeedbackNow by rememberUpdatedState(onSeekFeedback)
+    val onSpeedFeedbackNow by rememberUpdatedState(onSpeedFeedback)
+    val onVolumeFeedbackNow by rememberUpdatedState(onVolumeFeedback)
+    val onBrightnessFeedbackNow by rememberUpdatedState(onBrightnessFeedback)
+    val applyVolumeNow by rememberUpdatedState(applyVolume)
+    val applyBrightnessNow by rememberUpdatedState(applyBrightness)
+    val currentVolumePctNow by rememberUpdatedState(currentVolumePct)
+    val currentBrightnessPctNow by rememberUpdatedState(currentBrightnessPct)
+    val onVideoScaleChangeNow by rememberUpdatedState(onVideoScaleChange)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                // Axis-locked gesture: determine direction on first movement, then commit
+                // Axis-locked gesture: determine direction on first movement, then commit.
+                // SINGLE-TOUCH ONLY — a second finger (pinch-zoom) aborts it entirely.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
@@ -71,9 +101,23 @@ fun GestureLayer(
                     var seekBase = 0L
                     var volumeBase = 0
                     var brightnessBase = 0
+                    var multiTouch = false
 
                     while (true) {
                         val event = awaitPointerEvent()
+                        // v1.1.6: pinch guard — the moment a second pointer joins, stop
+                        // treating this as a drag so zoom owns the gesture and the
+                        // brightness axis never blacks the screen out.
+                        if (event.changes.size > 1) {
+                            multiTouch = true
+                            if (axis != null) onSeekPreviewNow(null)
+                            axis = null
+                        }
+                        if (multiTouch) {
+                            // Consume nothing; let the transform detector handle the pinch.
+                            if (event.changes.all { !it.pressed }) break
+                            continue
+                        }
                         val change = event.changes.firstOrNull() ?: break
                         if (!change.pressed) break
                         val dx = change.position.x - startX
@@ -87,9 +131,9 @@ fun GestureLayer(
                                 // Horizontal dominant → seek
                                 abs(dx) >= abs(dy) -> { seekBase = player.getCurrentPosition(); "h" }
                                 // Left half of screen → brightness
-                                startX < size.width / 2f -> { brightnessBase = currentBrightnessPct(); "vL" }
+                                startX < size.width / 2f -> { brightnessBase = currentBrightnessPctNow(); "vL" }
                                 // Right half of screen → volume
-                                else -> { volumeBase = currentVolumePct(); "vR" }
+                                else -> { volumeBase = currentVolumePctNow(); "vR" }
                             }
                         }
 
@@ -98,17 +142,17 @@ fun GestureLayer(
                                 // Horizontal Seek Sensitivity — SEEK_SWIPE_RANGE_MS controls total range
                                 val delta = (totalX / size.width * SEEK_SWIPE_RANGE_MS).toLong()
                                 val target = (seekBase + delta).coerceIn(0L, duration())
-                                onSeekPreview(target)
-                                onSeekFeedback("${if (delta >= 0) "⏩" else "⏪"} ${com.trixsearch.hasikit.util.Formatters.formatTime(target)}")
+                                onSeekPreviewNow(target)
+                                onSeekFeedbackNow("${if (delta >= 0) "⏩" else "⏪"} ${com.trixsearch.hasikit.util.Formatters.formatTime(target)}")
                             }
                             "vL" -> {
                                 // Delta relative to gesture start — one swipe = 100%
                                 val delta = (-totalY / size.height * BRIGHTNESS_SWIPE_SENSITIVITY).toInt()
-                                applyBrightness(brightnessBase + delta)
+                                applyBrightnessNow(brightnessBase + delta)
                             }
                             "vR" -> {
                                 val delta = (-totalY / size.height * VOLUME_SWIPE_SENSITIVITY).toInt()
-                                applyVolume(volumeBase + delta)
+                                applyVolumeNow(volumeBase + delta)
                             }
                         }
                         change.consume()
@@ -118,44 +162,47 @@ fun GestureLayer(
                     if (axis == "h") {
                         val delta = (totalX / size.width * SEEK_SWIPE_RANGE_MS).toLong()
                         player.seekTo((seekBase + delta).coerceIn(0L, duration()))
-                        onSeekPreview(null)
-                        scope.launchDelayed(800) { onSeekFeedback(null) }
+                        onSeekPreviewNow(null)
+                        scope.launchDelayed(800) { onSeekFeedbackNow(null) }
                     } else if (axis == "vL") {
-                        scope.launchDelayed(1200) { onBrightnessFeedback(null) }
+                        scope.launchDelayed(1200) { onBrightnessFeedbackNow(null) }
                     } else if (axis == "vR") {
-                        scope.launchDelayed(1200) { onVolumeFeedback(null) }
+                        scope.launchDelayed(1200) { onVolumeFeedbackNow(null) }
                     }
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures(
                     // Single tap toggles controls
-                    onTap = { onSingleTap() },
+                    onTap = { onSingleTapNow() },
                     onDoubleTap = { tapPos ->
                         when {
                             tapPos.x < size.width * DOUBLE_TAP_LEFT_ZONE -> {
                                 player.seekTo((player.getCurrentPosition() - SEEK_INCREMENT_MS).coerceAtLeast(0L))
-                                onSeekFeedback("⏪ -10s")
-                                scope.launchDelayed(800) { onSeekFeedback(null) }
+                                onSeekFeedbackNow("⏪ -10s")
+                                scope.launchDelayed(800) { onSeekFeedbackNow(null) }
                             }
                             tapPos.x > size.width * DOUBLE_TAP_RIGHT_ZONE -> {
                                 player.seekTo((player.getCurrentPosition() + SEEK_INCREMENT_MS).coerceAtLeast(0L))
-                                onSeekFeedback("⏩ +10s")
-                                scope.launchDelayed(800) { onSeekFeedback(null) }
+                                onSeekFeedbackNow("⏩ +10s")
+                                scope.launchDelayed(800) { onSeekFeedbackNow(null) }
                             }
                             else -> {
-                                // Center zone — double tap toggles play/pause
-                                if (isPlaying) player.pause() else player.resume()
+                                // Center zone — double tap toggles play/pause.
+                                // v1.1.6 fix: read the LIVE playing state from the player
+                                // itself (the old captured Boolean was stale → after one
+                                // pause, double tap could never resume).
+                                if (player.isPlaying.value) player.pause() else player.resume()
                             }
                         }
                     },
-                    onLongPress = { tapPos ->
-                        // Long press right side — activate 2x speed
-                        if (tapPos.x >= size.width / 2f) {
-                            prevSpeedRef.floatValue = playbackSpeed
-                            player.setSpeed(2f)
-                            onSpeedFeedback("⚡ 2x")
-                        }
+                    onLongPress = { _ ->
+                        // v1.1.6 (issue #12): hold-to-2x now works on BOTH sides of the
+                        // screen (was right half only). The live speed is remembered and
+                        // restored on release by the third pointerInput below.
+                        prevSpeedRef.floatValue = playbackSpeedNow
+                        player.setSpeed(2f)
+                        onSpeedFeedbackNow("⚡ 2x")
                     }
                 )
             }
@@ -174,7 +221,7 @@ fun GestureLayer(
                             if (event.changes.all { !it.pressed }) {
                                 if (longPressed) {
                                     player.setSpeed(prevSpeedRef.floatValue)
-                                    onSpeedFeedback(null)
+                                    onSpeedFeedbackNow(null)
                                 }
                                 break
                             }
@@ -185,7 +232,7 @@ fun GestureLayer(
             .pointerInput(Unit) {
                 detectTransformGestures { _, _, zoom, _ ->
                     videoScale = (videoScale * zoom).coerceIn(0.5f, 3f)
-                    onVideoScaleChange(videoScale)
+                    onVideoScaleChangeNow(videoScale)
                 }
             }
     )

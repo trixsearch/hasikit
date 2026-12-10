@@ -47,6 +47,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.navigation.NavController
 import coil.compose.SubcomposeAsyncImage
 import com.trixsearch.hasikit.ui.components.CurvyLoader
@@ -101,9 +103,11 @@ fun HomeScreen(
     // v1.1.2: list ↔ gallery view toggle for the All Videos section (persisted)
     var galleryView by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    // Collect favorite and watch-later ID sets for long-press menu state
-    val favoriteIds by viewModel.favoriteIds.collectAsState()
-    val watchLaterIds by viewModel.watchLaterIds.collectAsState()
+    // Collect the unified रक्षणम् (Save For Later) set for long-press menu state
+    // (v1.1.6: favorites ∪ watch_later — one toggle for both legacy tables)
+    val savedIds by viewModel.savedIds.collectAsState()
+    val favoriteIds = savedIds
+    val watchLaterIds = savedIds
 
     // ── PDF-requested features ─────────────────────────────────────────────
     val availableUpdate by viewModel.availableUpdate.collectAsState()
@@ -184,6 +188,37 @@ fun HomeScreen(
                     Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(10.dp))
                     Text("Hasikit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.5.sp)
+                    Spacer(Modifier.weight(1f))
+                    // v1.1.6 (issue #12): "Allow app Player to play outside videos too,
+                    // like a video from a gallery can be played" — pick any video from
+                    // the device (SAF picker) and play it in the Hasikit player.
+                    val galleryPicker = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocument()
+                    ) { uri ->
+                        if (uri != null) {
+                            // Persist read permission so the player can re-open it after
+                            // recomposition/process death.
+                            runCatching {
+                                context.contentResolver.takePersistableUriPermission(
+                                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                            navController.navigate(
+                                Screen.Player.createRoute("external_${uri.toString()}")
+                            )
+                        }
+                    }
+                    IconButton(onClick = {
+                        Haptics.tap()
+                        galleryPicker.launch(arrayOf("video/*"))
+                    }) {
+                        Icon(
+                            Icons.Default.FolderOpen,
+                            contentDescription = "Play video from device",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 PixelSearchBar(
@@ -544,13 +579,9 @@ fun HomeScreen(
                                 onDeleteDownload = { viewModel.deleteDownload(video.id) },
                                 onStopDownload = { viewModel.stopDownload(video.id) },
                                 downloadState = dlTask?.state,
-                                // Long-press menu: favorites and watch later
-                                isFavorite = video.id in favoriteIds,
-                                isWatchLater = video.id in watchLaterIds,
-                                onAddFavorite = { viewModel.addFavorite(video) },
-                                onRemoveFavorite = { viewModel.removeFavorite(video.id) },
-                                onAddWatchLater = { viewModel.addWatchLater(video) },
-                                onRemoveWatchLater = { viewModel.removeWatchLater(video.id) },
+                                // v1.1.6: रक्षणम् (Save For Later) — one toggle
+                                isSaved = video.id in savedIds,
+                                onToggleSaved = { viewModel.toggleSaveForLater(video) },
                                 // v1.1.2: info-above-file dialog, forward, save-to-gallery
                                 onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
                                 onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
@@ -623,15 +654,13 @@ fun HomeScreen(
                                 GalleryVideoCard(
                                     video = video,
                                     downloadState = dlTask?.state,
-                                    isFavorite = video.id in favoriteIds,
-                                    isWatchLater = video.id in watchLaterIds,
+                                    isSaved = video.id in savedIds,
                                     onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
                                     onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
                                     onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
                                     onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
                                     onSaveToGallery = { saveVideoToGallery(context, video) },
-                                    onToggleFavorite = { if (video.id in favoriteIds) viewModel.removeFavorite(video.id) else viewModel.addFavorite(video) },
-                                    onToggleWatchLater = { if (video.id in watchLaterIds) viewModel.removeWatchLater(video.id) else viewModel.addWatchLater(video) },
+                                    onToggleSaved = { viewModel.toggleSaveForLater(video) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -652,13 +681,9 @@ fun HomeScreen(
                         onDeleteDownload = { viewModel.deleteDownload(video.id) },
                         onStopDownload = { viewModel.stopDownload(video.id) },
                         downloadState = dlTask?.state,
-                        // Long-press menu: favorites and watch later
-                        isFavorite = video.id in favoriteIds,
-                        isWatchLater = video.id in watchLaterIds,
-                        onAddFavorite = { viewModel.addFavorite(video) },
-                        onRemoveFavorite = { viewModel.removeFavorite(video.id) },
-                        onAddWatchLater = { viewModel.addWatchLater(video) },
-                        onRemoveWatchLater = { viewModel.removeWatchLater(video.id) },
+                        // v1.1.6: रक्षणम् (Save For Later) — one toggle
+                        isSaved = video.id in savedIds,
+                        onToggleSaved = { viewModel.toggleSaveForLater(video) },
                         // v1.1.2: info-above-file dialog, forward, save-to-gallery
                         onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
                         onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
@@ -718,15 +743,13 @@ private fun SectionHeader(title: String, actionText: String? = null, onAction: (
 fun GalleryVideoCard(
     video: Video,
     downloadState: DownloadState? = null,
-    isFavorite: Boolean = false,
-    isWatchLater: Boolean = false,
+    isSaved: Boolean = false,
     onClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onInfo: () -> Unit,
     onForward: () -> Unit,
     onSaveToGallery: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onToggleWatchLater: () -> Unit,
+    onToggleSaved: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
@@ -800,14 +823,12 @@ fun GalleryVideoCard(
     if (showContextMenu) {
         VideoActionsSheet(
             video = video,
-            isFavorite = isFavorite,
-            isWatchLater = isWatchLater,
+            isSaved = isSaved,
             downloadState = downloadState,
             onDismiss = { showContextMenu = false },
             onPlay = onClick,
             onInfo = onInfo,
-            onToggleFavorite = onToggleFavorite,
-            onToggleWatchLater = onToggleWatchLater,
+            onToggleSaved = onToggleSaved,
             onDownload = onDownloadClick,
             onPauseDownload = {},
             onResumeDownload = {},
@@ -1034,13 +1055,9 @@ fun HorizontalVideoCard(
     onStopDownload: (() -> Unit)? = null,
     // Current download state for showing correct label/actions
     downloadState: DownloadState? = null,
-    // Long-press menu callbacks
-    onAddFavorite: (() -> Unit)? = null,
-    onRemoveFavorite: (() -> Unit)? = null,
-    onAddWatchLater: (() -> Unit)? = null,
-    onRemoveWatchLater: (() -> Unit)? = null,
-    isFavorite: Boolean = false,
-    isWatchLater: Boolean = false,
+    // v1.1.6: रक्षणम् (Save For Later) — the single long-press save toggle
+    isSaved: Boolean = false,
+    onToggleSaved: (() -> Unit)? = null,
     // PDF-requested context-menu actions
     // v1.1.2: onTmdbInfo REMOVED (bot feature pulled); onInfo opens the channel
     // info-above-file dialog (handled at HomeScreen level with lazy fetch).
@@ -1216,19 +1233,17 @@ fun HorizontalVideoCard(
     }
 
     // Long-press context menu — PDF upgrade: smooth draggable bottom sheet with
-    // every action (play, info, TMDB, favorite, watch later, download, share,
+    // every action (play, info, रक्षणम् Save For Later, download, share,
     // forward, copy link, save to gallery) and a duration/size header.
     if (showContextMenu) {
         VideoActionsSheet(
             video = video,
-            isFavorite = isFavorite,
-            isWatchLater = isWatchLater,
+            isSaved = isSaved,
             downloadState = downloadState,
             onDismiss = { showContextMenu = false },
             onPlay = onClick,
             onInfo = { onInfo?.invoke() },
-            onToggleFavorite = { if (isFavorite) onRemoveFavorite?.invoke() else onAddFavorite?.invoke() },
-            onToggleWatchLater = { if (isWatchLater) onRemoveWatchLater?.invoke() else onAddWatchLater?.invoke() },
+            onToggleSaved = { onToggleSaved?.invoke() },
             onDownload = onDownloadClick,
             onPauseDownload = { onPauseDownload?.invoke() },
             onResumeDownload = { onResumeDownload?.invoke() },

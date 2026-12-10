@@ -69,6 +69,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
 import com.trixsearch.hasikit.util.Formatters
@@ -155,6 +157,15 @@ fun PlayerScreen(
     // P1/W9: controls auto-hide; showControls/isLocked survive configuration changes
     var showControls by rememberSaveable { mutableStateOf(true) }
     var isLocked by rememberSaveable { mutableStateOf(false) }
+    // v1.1.6 (issue #12): the unlock button auto-hides 2 s after locking ("it should
+    // disappear automatically in 2 seconds") and a single tap ANYWHERE else on the
+    // locked screen toggles it back ("else if in locked screen I single touch
+    // elsewhere other than unlock button it should disappear or appear on click").
+    var showUnlockButton by rememberSaveable { mutableStateOf(true) }
+    // v1.1.6 (issue #12): scrubbing hoisted from PositionBar — the controls auto-hide
+    // timer pauses while the user holds the progress bar ("it sometimes disappears
+    // after a time so make it appear till the touch response").
+    var isScrubbing by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var fitMode by remember { mutableStateOf(VideoFitMode.FIT) }
     var fitOverlayText by remember { mutableStateOf<String?>(null) }
@@ -180,10 +191,36 @@ fun PlayerScreen(
 
     // W9 fix: controls auto-hide after CONTROLS_HIDE_DELAY, reset by any interaction
     // (any tap toggles/re-shows controls, which restarts this effect).
-    LaunchedEffect(showControls, isLocked, isPlaying, isEnded, error) {
-        if (showControls && !isLocked) {
+    // v1.1.6 (issue #12): paused while scrubbing the progress bar (see isScrubbing).
+    LaunchedEffect(showControls, isLocked, isPlaying, isEnded, error, isScrubbing) {
+        if (showControls && !isLocked && !isScrubbing) {
             delay(CONTROLS_HIDE_DELAY)
             showControls = false
+        }
+    }
+
+    // v1.1.6 (issue #12): IMMERSIVE full screen — "when player controls hide on the
+    // same time I should see a full Screen view, right now time and battery shown".
+    // The status bar / navigation bar hide together WITH the controls and come back
+    // when the controls do (swipe-reveal, BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE).
+    LaunchedEffect(showControls, isLocked) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (showControls || isLocked) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // v1.1.6 (issue #12): unlock-button 2 s auto-hide — visible right after locking,
+    // hidden 2 s later; any tap on the locked layer re-reveals (restarts the timer).
+    LaunchedEffect(isLocked, showUnlockButton) {
+        if (isLocked && showUnlockButton) {
+            delay(2_000L)
+            showUnlockButton = false
         }
     }
 
@@ -226,6 +263,16 @@ fun PlayerScreen(
     val playerControlLayout by context.settingsDataStore.data
         .map { prefs -> com.trixsearch.hasikit.player.ControlLayout.parse(prefs[KEY_PLAYER_CONTROL_LAYOUT]) }
         .collectAsState(initial = com.trixsearch.hasikit.player.ControlLayout.DEFAULT_TOP_CONTROLS)
+    // v1.1.6 (issue #12): subtitle appearance (Advanced Settings → Subtitle Appearance)
+    // drives the Compose subtitle overlay + hides Media3's built-in subtitle view.
+    val subtitleAppearance by context.settingsDataStore.data
+        .map { prefs -> com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearance.read(prefs) }
+        .collectAsState(initial = com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearance.DEFAULTS)
+    // v1.1.6 (issue #12): live cues rendered through the customizable overlay.
+    val cues by player.cues.collectAsState()
+    // v1.1.6 (issue #12): external (gallery / ACTION_VIEW) videos skip ALL DB writes —
+    // no watch-history rows, no watch-progress rows for "external_*" ids.
+    val isExternalVideo = videoId.startsWith("external_")
 
     // Track whether playback was interrupted by a phone call so we can resume
     var wasPlayingBeforeCall by remember { mutableStateOf(false) }
@@ -369,7 +416,8 @@ fun PlayerScreen(
             player.initialize()
             Log.d(TAG, "[RENDERER] player initialized — signalling surface refresh via playerInitialized flag")
             playerInitialized = true
-            val startPos = viewModel.getInitialPosition(videoId)
+            // v1.1.6: external videos never had a saved position — always start at 0.
+            val startPos = if (isExternalVideo) 0L else viewModel.getInitialPosition(videoId)
             // W1 fix: streaming resolves to a tdlib-stream:// URI via PlayerViewModel —
             // no more 60×500 ms poll loop, no growing-file FileDataSource playback.
             val resolvedUrl = when {
@@ -384,15 +432,18 @@ fun PlayerScreen(
             }
             player.playVideo(url = resolvedUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null)
             // v1.1.2 History-tab fix: record the video into watch_history the moment
-            // playback actually starts (the row was never written before, so the Library
-            // History tab stayed empty). saveProgress() refreshes watchedAt afterwards.
-            viewModel.recordWatchHistory(videoId, title, thumbnail, sourceLabel)
+            // playback actually starts — SKIPPED for external/gallery videos.
+            if (!isExternalVideo) {
+                viewModel.recordWatchHistory(videoId, title, thumbnail, sourceLabel)
+            }
         }
         scope.launch {
             while (isActive) {
                 delay(5000)
                 if (player.getDuration() > 0) {
-                    viewModel.saveProgress(videoId, player.getCurrentPosition(), player.getDuration())
+                    if (!isExternalVideo) {
+                        viewModel.saveProgress(videoId, player.getCurrentPosition(), player.getDuration())
+                    }
                     // P1 Queue/Up Next: pre-buffer next item at ~90 %, auto-advance at 95 %
                     maybeAdvanceQueue(player, viewModel, videoId, queue, onPlayVideo, autoplayNext)
                 }
@@ -400,13 +451,22 @@ fun PlayerScreen(
         }
         onDispose {
             scope.cancel()
-            viewModel.saveProgress(videoId, player.getCurrentPosition(), player.getDuration())
+            if (!isExternalVideo) {
+                viewModel.saveProgress(videoId, player.getCurrentPosition(), player.getDuration())
+            }
             player.stop()
             playerInitialized = false
         }
     }
 
     DisposableEffect(Unit) {
+        // v1.1.6 (issue #12): orientation guard — "After completing a video, screen
+        // turns to Portrait" — the auto-advance navigation replaces THIS player entry
+        // with the NEXT one; the old unconditional UNSPECIFIED reset on dispose let the
+        // device's portrait sensor kick in between the two entries (the flash). A
+        // process-wide counter keeps the orientation locked while ANY player entry is
+        // alive; the reset only happens when the LAST one goes away.
+        PlayerOrientationGuard.activePlayers++
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         // v1.1.2 notch fix: render into the display cutout so Compose receives REAL cutout
         // insets. With the default cutout mode the window is letterboxed away from the
@@ -420,14 +480,25 @@ fun PlayerScreen(
             }
         }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                activity?.window?.attributes = activity?.window?.attributes?.apply {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            PlayerOrientationGuard.activePlayers--
+            if (PlayerOrientationGuard.activePlayers <= 0) {
+                PlayerOrientationGuard.activePlayers = 0
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    activity?.window?.attributes = activity?.window?.attributes?.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    }
+                }
+                activity?.window?.let { w -> val p = w.attributes; p.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; w.attributes = p }
+                // v1.1.6: leave immersive mode when the player is fully closed
+                activity?.window?.let { w ->
+                    runCatching {
+                        WindowCompat.getInsetsController(w, w.decorView)
+                            .show(WindowInsetsCompat.Type.systemBars())
+                    }
                 }
             }
-            activity?.window?.let { w -> val p = w.attributes; p.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; w.attributes = p }
         }
     }
 
@@ -441,20 +512,21 @@ fun PlayerScreen(
         }
     }
 
-    // End countdown (kept for the no-queue case)
+    // End-of-video handling — v1.1.6 (issue #12): "by default play next video when a
+    // video ends, if there is no video stop the video and put there play again button".
+    // With a queue: advance IMMEDIATELY on the actual end (the 95 % tick may have been
+    // missed on short videos). Without a queue: playback STOPS and the EndedOverlay
+    // offers a Play Again button — the silent 5-second auto-restart is gone.
     LaunchedEffect(isEnded) {
         if (isEnded) {
-            if (queue.isEmpty()) {
-                showEndCountdown = true
-                endCountdown = 5
-                while (endCountdown > 0) {
-                    delay(1000L)
-                    endCountdown--
+            if (queue.isNotEmpty()) {
+                if (autoplayNext) {
+                    Log.d(TAG, "[QUEUE] video ended — advancing to next video")
+                    viewModel.saveProgress(videoId, player.getDuration(), player.getDuration())
+                    onPlayVideo(queue.first())
                 }
-                showEndCountdown = false
-                player.restartFromBeginning()
             }
-            // With a queue, maybeAdvanceQueue already navigated at 95 % — nothing to do.
+            // No queue → STOP here; the EndedOverlay below carries the Play Again button.
         } else {
             showEndCountdown = false
             endCountdown = 0
@@ -472,6 +544,11 @@ fun PlayerScreen(
                     this.player = player.getPlayerInstance()
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    // v1.1.6 (issue #12): the built-in subtitle view is hidden — subtitles
+                    // render through the customizable Compose overlay (SubtitleOverlay)
+                    // which honors the Advanced-Settings appearance (bg/radius/border/
+                    // shadow/color/size) that Media3's SubtitleView cannot express.
+                    subtitleView?.visibility = android.view.View.GONE
                     post { requestLayout(); invalidate() }
                 }
             },
@@ -514,14 +591,19 @@ fun PlayerScreen(
                 scope = controlsScope
             )
         } else {
-            // LOCKED — inert full-screen layer that swallows taps so they never reach
-            // the AndroidView below (v1.1.5: no more temporary unlock chip; the
-            // always-visible unlock button at the bottom of the Box is the affordance).
+            // LOCKED — full-screen layer that swallows taps so they never reach the
+            // AndroidView below. v1.1.6 (issue #12): a single touch ANYWHERE toggles the
+            // unlock button's visibility ("it should disappear automatically in 2
+            // seconds else if in locked screen I single touch elsewhere other than
+            // unlock button it should disappear or appear on click") — the 2 s
+            // auto-hide timer restarts each time it is re-shown.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        detectTapGestures(onTap = { })
+                        detectTapGestures(onTap = {
+                            showUnlockButton = !showUnlockButton
+                        })
                     }
             )
         }
@@ -539,32 +621,39 @@ fun PlayerScreen(
         brightnessFeedback?.let { FeedbackPill(it, Modifier.align(Alignment.CenterEnd).padding(end = 40.dp, bottom = 80.dp)) }
         fitOverlayText?.let { FeedbackPill(it, Modifier.align(Alignment.Center).padding(bottom = 80.dp)) }
 
+        // v1.1.6 (issue #12): subtitles render through the customizable overlay —
+        // same styling widget as the settings' live preview (WYSIWYG); lifted above
+        // the bottom bar while the controls are on screen.
+        SubtitleOverlay(
+            cues = cues,
+            appearance = subtitleAppearance,
+            lifted = showControls
+        )
+
         BufferingIndicator(
             isBuffering = isBuffering,
             errorVisible = error != null,
             modifier = Modifier.align(Alignment.Center)
         )
 
-        if (showEndCountdown) {
-            EndCountdownOverlay(
-                autoplayNext = autoplayNext,
-                endCountdown = endCountdown,
-                onCancel = { showEndCountdown = false; endCountdown = 0 },
+        // v1.1.6 (issue #12): no-queue end state — playback has STOPPED; the Play
+        // Again button (plus next-video, if any) replaces the old auto-restart.
+        if (isEnded && error == null) {
+            EndedOverlay(
+                hasNext = queue.isNotEmpty(),
+                onReplay = { player.restartFromBeginning() },
+                onPlayNext = { queue.firstOrNull()?.let(onPlayVideo) },
                 modifier = Modifier.align(Alignment.Center)
             )
         }
 
-        // v1.1.5: the old temporary center unlock chip is REPLACED by the
-        // always-visible unlock button below (white, black border, grey shadow).
-
-        // v1.1.5: LOCKED-STATE UNLOCK BUTTON — always visible while locked, bottom
-        // centre, rendered LAST so it is the topmost (fully clickable) element.
-        // White fill + black border + grey shadow per the request ("the unlock
-        // button goes all the way Up, which is not clickable, make it clickable and
-        // make it of white color with black border and grey shadow"). Pops in with
-        // the M3 expressive spring scale.
+        // v1.1.5: LOCKED-STATE UNLOCK BUTTON — bottom centre, rendered LAST so it is
+        // the topmost (fully clickable) element. White fill + black border + grey
+        // shadow per the request. v1.1.6 (issue #12): it now AUTO-HIDES 2 s after
+        // locking and re-appears on any tap on the locked layer — no longer a
+        // permanently persistent control.
         androidx.compose.animation.AnimatedVisibility(
-            visible = isLocked,
+            visible = isLocked && showUnlockButton,
             enter = androidx.compose.animation.scaleIn(
                 animationSpec = androidx.compose.animation.core.spring(
                     dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
@@ -665,7 +754,9 @@ fun PlayerScreen(
                         onPlayNext = { queue.firstOrNull()?.let(onPlayVideo) },
                         durationState = durationState,
                         seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) },
-                        enabledControls = playerControlLayout.toSet()
+                        enabledControls = playerControlLayout.toSet(),
+                        // v1.1.6 (issue #12): scrub keeps the controls alive (no auto-hide)
+                        onScrubbingChange = { isScrubbing = it }
                     )
             }
         }
@@ -710,4 +801,14 @@ fun maybeAdvanceQueue(
         Log.d(TAG, "[QUEUE] pre-buffering next video fileId=${next.telegramFileId}")
         viewModel.prebuffer(next.telegramFileId)
     }
+}
+
+/**
+ * v1.1.6 (issue #12): process-wide count of live player entries. While ≥1 player is
+ * on the back stack the orientation stays SENSOR_LANDSCAPE — the auto-advance
+ * navigation (player → player) no longer flashes through portrait ("After completing
+ * a video, screen turns to Portrait so handle it perfectly").
+ */
+object PlayerOrientationGuard {
+    @Volatile var activePlayers: Int = 0
 }

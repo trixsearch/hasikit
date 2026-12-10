@@ -151,10 +151,10 @@ class MainActivity : ComponentActivity() {
                 // Navigate to external video player if launched via ACTION_VIEW
                 LaunchedEffect(externalVideoUri) {
                     if (externalVideoUri != null) {
-                        val videoId = "external_${System.currentTimeMillis()}"
-                        // Store the URI in player directly and navigate
-                        player.initialize()
-                        player.playVideo(url = externalVideoUri.toString(), videoId = videoId, title = externalVideoUri.lastPathSegment ?: "Video")
+                        // v1.1.6: the uri rides INSIDE the route (URL-encoded), so the
+                        // PlayerScreen owns playback — the old pre-started playback died
+                        // on the first recomposition of this effect.
+                        val videoId = "external_${externalVideoUri.toString()}"
                         navController.navigate(Screen.Player.createRoute(videoId)) {
                             popUpTo(Screen.Home.route)
                         }

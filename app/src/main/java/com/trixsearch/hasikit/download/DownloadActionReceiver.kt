@@ -40,17 +40,18 @@ class DownloadActionReceiver : BroadcastReceiver() {
             }
             else -> Log.w(TAG, "unknown action ${intent.action}")
         }
-        // Dismiss the progress notification immediately — the manager state
-        // (Room row) is the source of truth the UI observes.
+        // v1.1.6: cancel ONLY this video's notification slot. The old code cancelled
+        // the single SHARED progress id (1001), which — while another video's worker
+        // still ran as a foreground service — tore down that service and killed the
+        // queued worker with it (issue #13: "it doesn't start the next one").
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        runCatching { nm.cancel(DOWNLOAD_NOTIFICATION_ID) }
+        runCatching { nm.cancel(com.trixsearch.hasikit.download.downloadNotificationId(videoId)) }
     }
 
     companion object {
         const val ACTION_PAUSE = "com.trixsearch.hasikit.download.PAUSE"
         const val ACTION_RESUME = "com.trixsearch.hasikit.download.RESUME"
         const val ACTION_STOP = "com.trixsearch.hasikit.download.STOP"
-        const val DOWNLOAD_NOTIFICATION_ID = 1001
 
         fun pauseIntent(context: Context, videoId: String): Intent =
             Intent(context, DownloadActionReceiver::class.java).apply {

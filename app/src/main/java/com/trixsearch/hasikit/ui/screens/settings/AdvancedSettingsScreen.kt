@@ -275,6 +275,25 @@ fun AdvancedSettingsScreen(
             // top-bar controls the player shows; capped at 5 by ControlLayout.
             item {
                 SettingsGroup("Player Controls (${playerControlLayout.size}/${com.trixsearch.hasikit.player.ControlLayout.MAX_TOP_CONTROLS})", Icons.Default.Tune) {
+                    // v1.1.6 (issue #12): "I want subtitles opacity to be managed from
+                    // advance settings with how I want to customise Subs" — the subtitle
+                    // appearance editor (background/opacity/radius/border/shadow/text
+                    // color/font size) with a REAL-TIME sample preview popup.
+                    ListItem(
+                        headlineContent = { Text("Subtitle Appearance", fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(
+                                "Background, opacity, radius, border, shadow, text color, font size — live preview",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.ClosedCaption, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                        modifier = Modifier.clickable {
+                            navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.SubtitleAppearance.route)
+                        }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     com.trixsearch.hasikit.player.PlayerControl.entries.forEach { control ->
                         val enabled = control in playerControlLayout
                         ListItem(

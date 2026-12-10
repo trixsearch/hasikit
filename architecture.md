@@ -201,7 +201,7 @@ Stores last playback position per video.
 | updatedAt | Long | Timestamp |
 
 #### `favorites`
-User-favorited videos.
+Legacy save rows. v1.1.6: no longer written by the UI — the single रक्षणम् (Save For Later) action writes to `watch_later`; existing rows are read into the merged Library Saved list (favorites ∪ watch_later, deduped by videoId).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -209,7 +209,7 @@ User-favorited videos.
 | addedAt | Long | Timestamp |
 
 #### `watch_later`
-User's watch-later list.
+रक्षणम् (Save For Later) rows — written by the ONE save action (Home + Library sheets).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -235,19 +235,26 @@ User triggers download
         ↓
 HasikitDownloadManager.startDownload()
         ↓
-WorkManager enqueues DownloadWorker
+WorkManager enqueues DownloadWorker (unique name per video, KEEP policy)
         ↓
-DownloadWorker calls TDLib DownloadFile
+DownloadWorker calls TDLib DownloadFile (ACTIVE_DOWNLOAD priority)
         ↓
-Progress polled and written to Room (downloads table)
+Progress event-fed and written to Room (downloads table, throttled ~2/s)
         ↓
-On completion: videos.isDownloaded = true, localPath set
+On completion: videos.isDownloaded = true, localPath set,
+               SAME notification flips to "Downloaded: …"
+        ↓
+Queue pump re-checks QUEUED rows → next download starts
 ```
 
-State model: `DOWNLOADING` → `DOWNLOADED` | `PAUSED` | `FAILED`
+State model: `QUEUED` → `DOWNLOADING` → `COMPLETED` | `PAUSED` | `FAILED`
 
 Rules:
 - Download path always read from `customDownloadPath` at enqueue time (never cached)
+- **Sequential queue by default** (`DownloadGate`, fair mutex): one transfer at a time with the whole bandwidth; the gate releases on completion and the next QUEUED worker starts
+- **v1.1.6 queue pump**: a Room observer in `HasikitDownloadManager.init` re-enqueues every QUEUED row with no live WorkManager job (ExistingWorkPolicy.KEEP — never duplicates) — heals process death, service kills and the "next download never started" bug (issue #13)
+- **Per-video notification slots (v1.1.6)**: every worker's foreground notification uses `downloadNotificationId(videoId)` — one notification per transfer. On completion the SAME id is re-posted as "Downloaded: …" (Metrolist-style in-place update). The old single shared id let a completing worker's cancel tear down the foreground service and kill the queued worker
+- Parallel mode (Advanced Settings): all transfers ungated simultaneously
 - Stall detection: FAILED after 5 consecutive inactive polls
 - Exponential backoff retry: 30s base
 - Pause: cancels WorkManager worker + TDLib CancelDownloadFile
@@ -256,6 +263,7 @@ Rules:
 - `deleteFilesOnDelete` flag (default true): ON = immediate file delete, OFF = move to `.trash/` folder
 - `restoreFromTrash(title)` called by `startDownload` before enqueuing — restores instantly if match found in `.trash/`
 - Trash folder: `<Movies parent>/.trash/` created on demand
+- reconcileStaleDownloads on startup: FAILED-but-downloaded rows heal to COMPLETED; dead DOWNLOADING rows reset to PAUSED; QUEUED rows are left to the queue pump
 
 ---
 
@@ -273,8 +281,9 @@ HasikitPlayer.play(uri)
 If local file exists → play from file
 If streamable → play from Telegram stream URL
 If document-only → download required first
+If gallery/external (content://, file://) → played directly, no DB writes
         ↓
-Watch progress auto-saved every 5s and on exit
+Watch progress auto-saved every 5s and on exit (skipped for external_ ids)
         ↓
 Resume position restored on re-open
 ```
@@ -284,6 +293,16 @@ Surface: TextureView via XML inflation (`player_view_texture.xml`) — eliminate
 Supported formats: MP4, MKV, WebM, MOV, M4V, 3GP
 
 MediaSession active during playback for lock screen, notifications, Bluetooth, Android Auto.
+
+### v1.1.6 player behavior (issue #12)
+- **Immersive mode**: system bars hide together with the controls (`WindowInsetsControllerCompat`, swipe-reveal)
+- **Lock screen**: unlock button (white / black border / grey shadow) auto-hides 2 s after locking; any tap on the locked layer toggles it back
+- **Gestures**: stale-lambda fix via `rememberUpdatedState` (double-tap resume now works), hold-to-2x on BOTH sides, multi-touch guard so pinch-zoom no longer triggers brightness (black screen during scaling)
+- **Progress bar**: plain Material3 slider, tap-anywhere-to-seek, stays visible while held, dual timestamps (current ➜ target) while scrubbing
+- **Subtitles**: Media3's built-in subtitle view is hidden; `HasikitPlayer.cues` (CueGroup listener) feeds a Compose `SubtitleOverlay` styled by the user's SubtitleAppearance config (background/color/opacity/radius/border/shadow/text color/font scale) — the same `SubtitleSurface` widget renders the Advanced Settings live preview, so preview == playback
+- **End of video**: with a queue, auto-advance on the actual end; without, playback stops with an EndedOverlay Play Again button
+- **Orientation**: `PlayerOrientationGuard` keeps SENSOR_LANDSCAPE across player→player navigation — no portrait flash between videos
+- **External videos**: Home's folder button (SAF picker) and ACTION_VIEW intents navigate to `player/external_<uri>`; the uri rides inside the route (URL-encoded)
 
 ---
 
@@ -392,6 +411,17 @@ Settings stored in DataStore (`hasikit_settings`). Shared across `SettingsViewMo
 | customDownloadPath | String | "" | SAF URI for download folder |
 | galleryVisible | Boolean | false | MediaScanner visibility |
 | customAspectRatios | String | "" | JSON list of W:H strings |
+| subtitle_show_background | Boolean | true | v1.1.6 — subtitle background on/off |
+| subtitle_background_color | Long | 0xFF000000 | v1.1.6 — subtitle background color |
+| subtitle_background_opacity | Float | 0.75 | v1.1.6 — background opacity |
+| subtitle_corner_radius | Int | 2 | v1.1.6 — background corner radius (dp) |
+| subtitle_show_border | Boolean | false | v1.1.6 — border on/off |
+| subtitle_border_width | Int | 1 | v1.1.6 — border width (dp) |
+| subtitle_use_shadow | Boolean | false | v1.1.6 — drop shadow instead of background |
+| subtitle_text_color | Long | 0xFFFFFFFF | v1.1.6 — subtitle text color |
+| subtitle_font_scale | Float | 1.0 | v1.1.6 — font size scale (0.75–2.0) |
+| parallel_downloads | Boolean | false | Sequential (default) / parallel transfers |
+| player_control_layout | String | default set | Which player top-bar controls are enabled |
 
 ---
 
@@ -474,6 +504,14 @@ Defender scanning build outputs mid-compile is a secondary cause of daemon crash
 ---
 
 ## Architecture Decisions
+
+### 2026-12-11 — v1.1.6: रक्षणम् consolidation, download queue healing, player pass
+
+- **One save action**: "Add to Favorites" and "Add to Watch Later" were duplicate features — replaced by a single रक्षणम् (Save For Later) sheet action (exact title) everywhere; the Library Saved tab renders favorites ∪ watch_later as one deduped list. Room schema unchanged — old rows keep working
+- **Download queue auto-advance (issue #13)**: per-video foreground notification ids stop the shared-notification teardown that killed the queued worker; a queue pump (Room observer) re-enqueues dead QUEUED rows; completion flips the SAME notification to "Downloaded: …" (Metrolist-style)
+- **Player pass (issue #12)**: rememberUpdatedState in GestureLayer (fixes double-tap resume + stale callbacks), both-side hold-to-2x, multi-touch guard (pinch no longer blacks the screen), immersive system bars tied to controls visibility, unlock button 2 s auto-hide + tap toggle, plain slider with tap-to-seek + dual scrub timestamps, scrollable subtitle dropdown, end-of-video Play Again overlay, orientation guard across auto-advance, external/gallery playback via `external_<uri>` routes
+- **Subtitle appearance system**: SubtitleAppearance config in DataStore → shared SubtitleSurface widget renders BOTH the settings live preview and the in-player overlay (WYSIWYG); Media3's built-in subtitle view hidden; HasikitPlayer exposes a CueGroup-driven cues StateFlow
+- **Update policy re-verified**: the checker reads `releases/latest` — updates always jump straight to the newest release (1.1.6 → any later version, no intermediate hops)
 
 ### 2026-07-24 — Critical Search + Startup + Storage Fixes
 

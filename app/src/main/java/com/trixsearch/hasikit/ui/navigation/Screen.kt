@@ -19,6 +19,8 @@ sealed class Screen(val route: String) {
     object AdvancedSettings : Screen("advanced_settings")
     // Storage Management sub-screen under Advanced Settings
     object StorageManagement : Screen("storage_management")
+    // v1.1.6: subtitle appearance customization (background/radius/border/shadow/color/size)
+    object SubtitleAppearance : Screen("subtitle_appearance")
     object Player : Screen("player/{videoId}") {
         fun createRoute(videoId: String): String {
             val encoded = URLEncoder.encode(videoId, "UTF-8")

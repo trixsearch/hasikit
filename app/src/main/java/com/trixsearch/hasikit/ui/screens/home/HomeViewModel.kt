@@ -990,8 +990,39 @@ class HomeViewModel @Inject constructor(
         synchronized(resultCache) { resultCache.clear() }
     }
 
-    // ── Favorites & Watch Later — called from long-press context menu ──────────
+    // ── v1.1.6: रक्षणम् (Save For Later) — ONE action replacing the two look-alike
+    // "Add to Favorites" / "Add to Watch Later" entries. The saved state is the UNION
+    // of the legacy favorites + watch_later rows (old user data keeps working); a
+    // toggle-on writes a watch_later row, a toggle-off clears BOTH tables so the
+    // video fully leaves the Library Saved tab.
 
+    fun toggleSaveForLater(video: Video) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val fav = repository.isFavorite(video.id)
+            val wl = repository.isInWatchLater(video.id)
+            if (fav || wl) {
+                Log.d(TAG, "toggleSaveForLater REMOVE videoId=${video.id} (fav=$fav wl=$wl)")
+                repository.removeFavorite(video.id)
+                repository.removeFromWatchLater(video.id)
+            } else {
+                Log.d(TAG, "toggleSaveForLater SAVE videoId=${video.id}")
+                repository.insertVideo(video)
+                repository.addToWatchLater(
+                    WatchLaterEntity(
+                        videoId = video.id, title = video.title, thumbnail = video.thumbnail,
+                        source = video.sourceLabel, addedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    /** v1.1.6: unified saved set (favorites ∪ watch_later) driving every sheet's रक्षणम् state. */
+    val savedIds: StateFlow<Set<String>> = combine(repository.getAllFavorites(), repository.getAllWatchLater()) { favs, wl ->
+        favs.map { it.videoId }.toSet() + wl.map { it.videoId }.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    // Legacy single-table helpers kept for the Library Saved tab's per-row remove.
     fun addFavorite(video: Video) {
         viewModelScope.launch(Dispatchers.IO) {
             Log.d(TAG, "addFavorite videoId=${video.id}")

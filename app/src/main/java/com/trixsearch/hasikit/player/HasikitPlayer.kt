@@ -95,6 +95,12 @@ class HasikitPlayer @Inject constructor(
     private val _subtitleTracks = MutableStateFlow<List<TrackInfo>>(emptyList())
     val subtitleTracks: StateFlow<List<TrackInfo>> = _subtitleTracks
 
+    // v1.1.6 (issue #12): current subtitle cues, exposed so PlayerScreen renders them
+    // through the customizable Compose overlay (background on/off, radius, border,
+    // shadow, text color, font size — subtitle appearance is user-configurable now).
+    private val _cues = MutableStateFlow<List<androidx.media3.common.text.Cue>(emptyList())
+    val cues: StateFlow<List<androidx.media3.common.text.Cue>> = _cues
+
     // ── P2 Player extras (VLC-grade): sleep timer + A-B repeat ────────────────────
 
     data class SleepTimerState(val minutesLeft: Int, val totalMinutes: Int) {
@@ -294,6 +300,12 @@ class HasikitPlayer @Inject constructor(
 
                     override fun onPlayerErrorChanged(error: PlaybackException?) {
                         if (error == null) Log.d(TAG, "[ERROR_CLEARED]")
+                    }
+
+                    // v1.1.6 (issue #12): live cue stream for the Compose subtitle
+                    // overlay — CueGroup is the non-deprecated callback (Media3 ≥1.1).
+                    override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                        _cues.value = cueGroup.cues
                     }
                 })
             }

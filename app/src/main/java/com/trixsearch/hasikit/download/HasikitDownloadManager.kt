@@ -74,6 +74,15 @@ class HasikitDownloadManager @Inject constructor(
         scope.launch {
             repository.getAllDownloads().collect { tasks ->
                 _downloadTasks.value = tasks.associateBy { it.videoId }
+                // v1.1.6 (issue #13): QUEUE PUMP — every time the downloads table
+                // changes (a video completes, pauses, stops or is deleted) make sure a
+                // live WorkManager job exists for EVERY row still marked QUEUED. The
+                // old flow relied solely on the DownloadGate mutex releasing; a worker
+                // killed by the shared-notification bug (or by process death) left the
+                // queue stuck — "it doesn't start the next one". The pump re-enqueues
+                // (ExistingWorkPolicy.KEEP — live work is never duplicated) so the next
+                // video in line always starts after the previous one finishes.
+                pumpQueuedDownloads(tasks)
             }
         }
         // W8 fix: reconcile stale DOWNLOADING/QUEUED rows after process death. A worker
@@ -81,6 +90,55 @@ class HasikitDownloadManager @Inject constructor(
         // is no live WorkManager job after restart, so mark them PAUSED (resumable).
         scope.launch { reconcileStaleDownloads() }
         Log.d(TAG, "HasikitDownloadManager initialized (WorkManager mode)")
+    }
+
+    /**
+     * v1.1.6 (issue #13): safety net for the sequential queue. For each download row
+     * still in QUEUED state, checks whether a live (pending or running) WorkManager job
+     * exists for that video; if not, re-enqueues it. KEEP policy means a healthy,
+     * already-waiting worker is never replaced or duplicated — this only rescues the
+     * dead ones (the "next download never started" case).
+     */
+    private suspend fun pumpQueuedDownloads(tasks: List<DownloadTask>) {
+        var rescued = 0
+        for (task in tasks) {
+            if (task.state != DownloadState.QUEUED) continue
+            val video = repository.getVideoById(task.videoId) ?: continue
+            if (video.telegramFileId.toLongOrNull() == null) continue
+            try {
+                val workInfos = workManager.getWorkInfosForUniqueWork(DownloadWorker.workName(task.videoId)).get()
+                val live = workInfos.any { !it.state.isFinished && it.state != WorkInfo.State.CANCELLED }
+                if (!live) {
+                    Log.w(TAG, "pumpQueuedDownloads — rescuing dead QUEUED videoId=${task.videoId}")
+                    enqueueDownloadWork(video)
+                    rescued++
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "pumpQueuedDownloads — check failed for ${task.videoId}: ${e.message}")
+            }
+        }
+        if (rescued > 0) Log.d(TAG, "pumpQueuedDownloads re-enqueued $rescued stalled download(s)")
+    }
+
+    /** v1.1.6: shared enqueue helper used by start/resume AND the queue pump. */
+    private fun enqueueDownloadWork(video: Video) {
+        val destDir = customDownloadPath.value.takeIf { it.isNotBlank() }
+        val inputData = DownloadWorker.buildInputData(
+            videoId = video.id,
+            telegramFileId = video.telegramFileId,
+            title = video.title,
+            destDir = destDir
+        )
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(inputData)
+            .setConstraints(buildConstraints())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniqueWork(
+            DownloadWorker.workName(video.id),
+            ExistingWorkPolicy.KEEP,
+            request
+        )
     }
 
     /**
@@ -102,7 +160,10 @@ class HasikitDownloadManager @Inject constructor(
                     )
                     continue
                 }
-                if (task.state != DownloadState.DOWNLOADING && task.state != DownloadState.QUEUED) continue
+                // v1.1.6: QUEUED rows are left alone — the queue pump (init collector)
+                // re-enqueues them so the NEXT download starts automatically
+                // (issue #13). Only DOWNLOADING rows with no live worker reset to PAUSED.
+                if (task.state != DownloadState.DOWNLOADING) continue
                 val workInfos = workManager.getWorkInfosForUniqueWork(DownloadWorker.workName(task.videoId)).get()
                 val running = workInfos.any { !it.state.isFinished && it.state != WorkInfo.State.CANCELLED }
                 if (!running) {
