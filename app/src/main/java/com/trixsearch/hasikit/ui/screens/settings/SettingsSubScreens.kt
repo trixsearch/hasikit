@@ -453,7 +453,7 @@ private fun ExternalPlayerSection() {
     }
 }
 
-/** Video players installed on this device (ACTION_VIEW video/* resolvers). */
+/** Video players installed on this device (apps that resolve an ACTION_VIEW for video). */
 private fun installedVideoPlayers(context: Context): List<ResolveInfo> =
     runCatching {
         val probe = Intent(Intent.ACTION_VIEW).apply { setDataAndType(Uri.parse("content://media/video.mp4"), "video/*") }
