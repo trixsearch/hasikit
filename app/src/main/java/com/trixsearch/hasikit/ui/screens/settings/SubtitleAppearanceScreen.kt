@@ -2,6 +2,7 @@ package com.trixsearch.hasikit.ui.screens.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -376,8 +377,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
 
 /** Clickable without ripple for the color swatches. */
 private fun Modifier.clickableNoIndication(onClick: () -> Unit): Modifier =
-    androidx.compose.foundation.clickable(
-        this,
+    this.clickable(
         interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
         indication = null,
         onClick = onClick
