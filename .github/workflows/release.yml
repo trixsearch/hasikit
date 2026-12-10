@@ -149,7 +149,7 @@ jobs:
           - The updater always jumps straight to the latest release (1.1.5 users
             get 1.1.6 directly — and every future release works the same way)
 
-          Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere. \
+          Install the APK matching your device (arm64-v8a covers most modern phones); the universal APK runs everywhere." \
             --latest \
             "$APK_DIR"/hasikit-*.apk
           fi
