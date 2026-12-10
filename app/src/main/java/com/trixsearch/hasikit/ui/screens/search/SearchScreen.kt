@@ -191,6 +191,10 @@ fun SearchScreen(
         homeViewModel.cacheSearchResults(results)
     }
 
+    // v1.1.7 (issue #15 pt.3): resolved in the composable body — t() is
+    // @Composable and must NOT be called inside the non-composable onClick lambda.
+    val notStreamableHint = t("search_not_streamable")
+
     Scaffold(
         topBar = {
             Column(
@@ -292,7 +296,7 @@ fun SearchScreen(
                                 } else {
                                     android.widget.Toast.makeText(
                                         context,
-                                        t("search_not_streamable"),
+                                        notStreamableHint,
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
                                 }
