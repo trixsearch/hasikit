@@ -25,6 +25,27 @@
     <!-- In-app updater (PDF request): install APK updates downloaded via DownloadManager -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- v1.1.9: package visibility (Android 11+). Without this <queries> declaration
+         the app can only "see" a couple of system packages — which is why the external
+         player chooser recognised ONLY the Photos app (and VLC). Declaring the
+         ACTION_VIEW + video/* intent makes EVERY installed video-capable app visible
+         to queryIntentActivities(), so the chooser lists them all (VLC, MX Player,
+         KMPlayer, etc.). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/x-matroska" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="video/*" />
+        </intent>
+    </queries>
+
     <application
         android:name=".HasikitApp"
         android:allowBackup="true"

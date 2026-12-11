@@ -67,52 +67,15 @@ fun AdvancedSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // v1.1.7 (issue #15 pt.22): the Storage Management entry moved to the
-            // FIRST-LEVEL Settings → Storage section (Metrolist structure; request:
-            // "make sure there must not be two of similar settings"). This screen keeps
-            // only genuinely advanced options — download scheduling, aspect ratio,
-            // control layout.
-
-            // v1.1.2: download scheduling — sequential by default ("first a file will
-            // download then only second starts"), parallel via this switch; the active
-            // file gets the whole bandwidth so downloads run at maximum speed.
-            item {
-                var parallelDownloads by remember {
-                    androidx.compose.runtime.mutableStateOf<Boolean?>(null)
-                }
-                androidx.compose.runtime.LaunchedEffect(Unit) {
-                    context.settingsDataStore.data.collect { prefs ->
-                        if (parallelDownloads == null) {
-                            parallelDownloads = prefs[DownloadGate.KEY_PARALLEL_DOWNLOADS] ?: false
-                        }
-                    }
-                }
-                val checked = parallelDownloads ?: false
-                SettingsGroup("Downloads", Icons.Default.Downloading) {
-                    ListItem(
-                        headlineContent = { Text("Download Multiple Files at Once", fontWeight = FontWeight.Medium) },
-                        supportingContent = {
-                            Text(
-                                if (checked) "Parallel — all queued files download simultaneously (bandwidth is shared)"
-                                else "One by one (default) — each file gets the full connection speed",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        leadingContent = { Icon(Icons.Default.Downloading, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = {
-                            Switch(
-                                checked = checked,
-                                onCheckedChange = { on ->
-                                    parallelDownloads = on
-                                    editorScope.launch {
-                                        context.settingsDataStore.edit { it[DownloadGate.KEY_PARALLEL_DOWNLOADS] = on }
-                                    }
-                                }
-                            )
-                        }
-                    )
-                }
-            }
+            // v1.1.9: METROLIST STRUCTURE MOVES —
+            //  - "Download Multiple Files at Once" now lives in Downloads settings
+            //    (request: "Download multiple files at once should go from Advance
+            //    settings to Download settings") — see ParallelDownloadsSection.
+            //  - the Player Controls editor + Subtitle Appearance now live in Player
+            //    settings (request: "all player controls settings goes from Advance
+            //    settings to Player settings") — see PlayerControlsSection.
+            // Advanced keeps only the genuinely advanced remainder: search history
+            // size, Global Search (Beta) and custom aspect ratios.
 
             // v1.1.2: search history size — default 3, adjustable up to 25
             item {
@@ -253,59 +216,9 @@ fun AdvancedSettingsScreen(
                 }
             }
 
-            // P2: Player Control editor (vega PlayerControlEditor pattern) — toggle which
-            // top-bar controls the player shows; capped at 5 by ControlLayout.
-            item {
-                SettingsGroup("Player Controls (${playerControlLayout.size}/${com.trixsearch.hasikit.player.ControlLayout.MAX_TOP_CONTROLS})", Icons.Default.Tune) {
-                    // v1.1.6 (issue #12): "I want subtitles opacity to be managed from
-                    // advance settings with how I want to customise Subs" — the subtitle
-                    // appearance editor (background/opacity/radius/border/shadow/text
-                    // color/font size) with a REAL-TIME sample preview popup.
-                    ListItem(
-                        headlineContent = { Text("Subtitle Appearance", fontWeight = FontWeight.Medium) },
-                        supportingContent = {
-                            Text(
-                                "Background, opacity, radius, border, shadow, text color, font size — live preview",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        leadingContent = { Icon(Icons.Default.ClosedCaption, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable {
-                            navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.SubtitleAppearance.route)
-                        }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    com.trixsearch.hasikit.player.PlayerControl.entries.forEach { control ->
-                        val enabled = control in playerControlLayout
-                        ListItem(
-                            headlineContent = { Text(control.label, fontWeight = FontWeight.Medium) },
-                            supportingContent = {
-                                Text(
-                                    if (enabled) "Shown in player top bar" else "Hidden",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            },
-                            leadingContent = { Icon(Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary) },
-                            trailingContent = {
-                                androidx.compose.material3.Switch(
-                                    checked = enabled,
-                                    onCheckedChange = { on ->
-                                        editorScope.launch {
-                                            val raw = context.settingsDataStore
-                                            val updated = com.trixsearch.hasikit.player.ControlLayout.toggle(
-                                                playerControlLayoutRaw, control
-                                            )
-                                            raw.edit { it[playerControlLayoutKey] = updated }
-                                        }
-                                    }
-                                )
-                            }
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
-                }
-            }
+            // v1.1.9: the Player Controls editor MOVED to Player settings
+            // (PlayerControlsSection) — request: "All player controls settings goes
+            // from Advance settings to Player settings".
 
             item { Spacer(Modifier.height(8.dp)) }
         }

@@ -99,7 +99,12 @@ fun HomeScreen(
     val searchIntent by viewModel.searchIntent.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
-    var searchQuery by remember { mutableStateOf("") }
+    // v1.1.9: the search query LIVES IN THE VIEWMODEL now (it used to be a
+    // composable-local `remember` that died on every tab switch — the "search
+    // results are gone when I go to Library/Settings" bug). Because the NavGraph-
+    // scoped ViewModel outlives every tab switch, the query text AND results are
+    // exactly where the user left them when they come back to Home.
+    val searchQuery by viewModel.searchQuery.collectAsState()
     // v1.1.2: list ↔ gallery view toggle for the All Videos section (persisted)
     var galleryView by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -144,12 +149,10 @@ fun HomeScreen(
         if (searchQuery.isBlank()) viewModel.loadMore()
     }
 
-    // Search debounce is handled in HomeViewModel.searchTelegram (300ms + Job cancellation)
-    // LaunchedEffect fires on each query change; ViewModel cancels the previous job automatically
-    LaunchedEffect(searchQuery) {
-        if (searchQuery.isBlank()) viewModel.clearSearch()
-        else viewModel.searchTelegram(searchQuery)
-    }
+    // v1.1.9: typing goes through viewModel.setSearchQuery — the query, the debounce
+    // and the results all live in the (session-scoped) ViewModel now, so switching to
+    // the Library/Settings tab and back KEEPS the search exactly as it was. The old
+    // composable-local LaunchedEffect re-fired (and lost) the search on every return.
 
     // Bug fix #9/#10: use Telegram search results when query is active, else show full feed
     val displayVideos = if (searchQuery.isBlank()) videos else searchResults
@@ -199,7 +202,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(10.dp))
                 PixelSearchBar(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = { viewModel.setSearchQuery(it) },
                     hint = t("search_hint")
                 )
                 // v1.1.2: recent searches — tap to replay, long-press to remove one,
@@ -219,7 +222,7 @@ fun HomeScreen(
                         searchHistory.forEach { recent ->
                             androidx.compose.material3.InputChip(
                                 selected = false,
-                                onClick = { searchQuery = recent },
+                                onClick = { viewModel.setSearchQuery(recent) },
                                 label = { Text(recent, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp)) },
                                 leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(14.dp)) }
                             )
@@ -633,6 +636,10 @@ fun HomeScreen(
                                     isSaved = video.id in savedIds,
                                     onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
                                     onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
+                                    onPauseDownload = { viewModel.pauseDownload(video.id) },
+                                    onResumeDownload = { viewModel.resumeDownload(video.id) },
+                                    onStopDownload = { viewModel.stopDownload(video.id) },
+                                    onDeleteDownload = { viewModel.deleteDownload(video.id) },
                                     onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
                                     onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
                                     onSaveToGallery = { saveVideoToGallery(context, video) },
@@ -726,6 +733,12 @@ fun GalleryVideoCard(
     onForward: () -> Unit,
     onSaveToGallery: () -> Unit,
     onToggleSaved: () -> Unit,
+    // v1.1.9: the gallery view's cards get the SAME live download controls the list
+    // view has — these were missing (no-ops) so pause/stop did nothing here.
+    onPauseDownload: (() -> Unit)? = null,
+    onResumeDownload: (() -> Unit)? = null,
+    onStopDownload: (() -> Unit)? = null,
+    onDeleteDownload: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
@@ -741,29 +754,71 @@ fun GalleryVideoCard(
                 VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(104.dp))
                 Box(modifier = Modifier.fillMaxWidth().height(104.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
                 VideoMetaBadge(duration = video.duration, size = video.size, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp))
-                // Download affordance — one icon, state-aware
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        when {
-                            video.isDownloaded -> Icons.Default.DownloadDone
-                            downloadState == DownloadState.DOWNLOADING -> Icons.Default.Downloading
-                            else -> Icons.Default.Download
-                        },
-                        "Download",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp).clickable {
-                            Haptics.tap()
-                            if (!video.isDownloaded && downloadState == null) onDownloadClick()
-                        }
-                    )
+                // Download affordance — v1.1.9: RUNNING transfers show pause + stop
+                // right on the gallery card (same as the list view); the single icon
+                // remains for idle/completed states.
+                when (downloadState) {
+                    DownloadState.DOWNLOADING, DownloadState.QUEUED -> Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Pause, "Pause",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp).padding(2.dp).clickable { Haptics.tap(); onPauseDownload?.invoke() }
+                        )
+                        Icon(
+                            Icons.Default.Stop, "Stop",
+                            tint = androidx.compose.ui.graphics.Color(0xFFFF6B6B),
+                            modifier = Modifier.size(16.dp).padding(2.dp).clickable { Haptics.tap(); onStopDownload?.invoke() }
+                        )
+                    }
+                    DownloadState.PAUSED -> Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.PlayArrow, "Resume",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp).padding(2.dp).clickable { Haptics.tap(); onResumeDownload?.invoke() }
+                        )
+                        Icon(
+                            Icons.Default.Stop, "Stop",
+                            tint = androidx.compose.ui.graphics.Color(0xFFFF6B6B),
+                            modifier = Modifier.size(16.dp).padding(2.dp).clickable { Haptics.tap(); onStopDownload?.invoke() }
+                        )
+                    }
+                    else -> Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            when {
+                                video.isDownloaded -> Icons.Default.DownloadDone
+                                downloadState == DownloadState.DOWNLOADING -> Icons.Default.Downloading
+                                else -> Icons.Default.Download
+                            },
+                            "Download",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp).clickable {
+                                Haptics.tap()
+                                if (!video.isDownloaded && downloadState == null) onDownloadClick()
+                            }
+                        )
+                    }
                 }
                 if (video.duration <= 0L) {
                     // small progress line while downloading — v1.1.4: LinearWavy
@@ -806,10 +861,10 @@ fun GalleryVideoCard(
             onInfo = onInfo,
             onToggleSaved = onToggleSaved,
             onDownload = onDownloadClick,
-            onPauseDownload = {},
-            onResumeDownload = {},
-            onStopDownload = {},
-            onDeleteDownload = {},
+            onPauseDownload = { onPauseDownload?.invoke() },
+            onResumeDownload = { onResumeDownload?.invoke() },
+            onStopDownload = { onStopDownload?.invoke() },
+            onDeleteDownload = { onDeleteDownload?.invoke() },
             onForward = onForward,
             onSaveToGallery = onSaveToGallery
         )
@@ -1134,32 +1189,70 @@ fun HorizontalVideoCard(
                     }
                 }
             }
-            // Download action button — shows menu when download is active/paused/completed
+            // Download action area — v1.1.9: while a transfer is RUNNING the single
+            // download button is REPLACED by a pause + stop pair right on the card
+            // ("the download button should disappear and instead pause and stop
+            // buttons should come"). PAUSED shows resume + stop. Everything else
+            // keeps the single state-aware icon as before.
             Box(modifier = Modifier.align(Alignment.CenterVertically)) {
-                IconButton(onClick = {
-                    Haptics.tap()
-                    when {
-                        // DB-confirmed downloads win over stale task state
-                        video.isDownloaded -> showDownloadMenu = true
-                        downloadState == DownloadState.DOWNLOADING ||
-                        downloadState == DownloadState.PAUSED ||
-                        downloadState == DownloadState.COMPLETED -> showDownloadMenu = true
-                        else -> onDownloadClick()
-                    }
-                }) {
-                    Icon(
-                        when {
-                            video.isDownloaded || downloadState == DownloadState.COMPLETED -> Icons.Default.DownloadDone
-                            downloadState == DownloadState.DOWNLOADING -> Icons.Default.Downloading
-                            downloadState == DownloadState.PAUSED -> Icons.Default.PauseCircle
-                            else -> Icons.Default.Download
-                        },
-                        "Download",
-                        tint = when {
-                            video.isDownloaded || downloadState == DownloadState.COMPLETED -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurface
+                when (downloadState) {
+                    DownloadState.DOWNLOADING, DownloadState.QUEUED -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { Haptics.tap(); onPauseDownload?.invoke() }) {
+                                Icon(
+                                    Icons.Default.Pause,
+                                    "Pause",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = { Haptics.tap(); onStopDownload?.invoke() }) {
+                                Icon(
+                                    Icons.Default.Stop,
+                                    "Stop",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
-                    )
+                    }
+                    DownloadState.PAUSED -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { Haptics.tap(); onResumeDownload?.invoke() }) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    "Resume",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = { Haptics.tap(); onStopDownload?.invoke() }) {
+                                Icon(
+                                    Icons.Default.Stop,
+                                    "Stop",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                    else -> IconButton(onClick = {
+                        Haptics.tap()
+                        when {
+                            // DB-confirmed downloads win over stale task state
+                            video.isDownloaded -> showDownloadMenu = true
+                            downloadState == DownloadState.COMPLETED -> showDownloadMenu = true
+                            else -> onDownloadClick()
+                        }
+                    }) {
+                        Icon(
+                            when {
+                                video.isDownloaded || downloadState == DownloadState.COMPLETED -> Icons.Default.DownloadDone
+                                else -> Icons.Default.Download
+                            },
+                            "Download",
+                            tint = when {
+                                video.isDownloaded || downloadState == DownloadState.COMPLETED -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
                 }
                 // Download control dropdown menu — v1.1.5: PAUSE + STOP while a transfer
                 // runs (request: "in the home screen if I am downloadin a vide and

@@ -84,6 +84,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var player: HasikitPlayer
     @Inject lateinit var telegramAuthRepository: TelegramAuthRepository
+    // v1.1.9: injected for the startup crash prompt (Module 3) — the TDLib Sender
+    // (Module 4) needs the app-level client service.
+    @Inject lateinit var telegramClientService: com.trixsearch.hasikit.telegram.service.TelegramClientService
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -154,6 +157,15 @@ class MainActivity : ComponentActivity() {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
                 val showBottomBar = currentRoute !in HIDE_BOTTOM_NAV_ROUTES
+
+                // v1.1.9 — MODULE 3: startup crash prompt. The interceptor in
+                // HasikitApp persisted has_pending_crash on the previous run; ask the
+                // user once, at the root of the app, whether to send the error logs
+                // to the developer (consent-first — nothing leaves the device without
+                // this "yes"). The flag is cleared after send success or dismissal.
+                com.trixsearch.hasikit.util.CrashPromptDialog(
+                    telegramClientService = telegramClientService
+                )
 
                 // Navigate to external video player if launched via ACTION_VIEW
                 LaunchedEffect(externalVideoUri) {

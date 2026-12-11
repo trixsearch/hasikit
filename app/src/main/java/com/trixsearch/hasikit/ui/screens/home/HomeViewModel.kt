@@ -241,6 +241,31 @@ class HomeViewModel @Inject constructor(
         _searchOverlay.value = emptyList()
     }
 
+    /**
+     * v1.1.9: DB fallback for the external-player gate — resolves videos the
+     * session catalog does not have (Library rows, search hits from a previous
+     * session) so "Use External Player" works from EVERY screen, not only the
+     * Home feed (the "still opens in its own player" bug).
+     */
+    suspend fun videoById(videoId: String): Video? = repository.getVideoById(videoId)
+
+    // ── v1.1.9: SEARCH STATE HOISTED INTO THE VIEWMODEL ─────────────────────────
+    // The query used to be `remember { mutableStateOf("") }` INSIDE HomeScreen — a
+    // composable-local that DIED on every tab switch (bottom nav saves/restores the
+    // back-stack state, but plain `remember` content does not survive). Moving the
+    // query here means the ViewModel (NavGraph-scoped, alive for the whole session)
+    // keeps it: switch to Library/Settings and back — the search bar text AND the
+    // results are exactly where the user left them.
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery
+
+    /** Restores/sets the search text from the Home screen — survives tab switches. */
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+        // drive the search pipeline through the same debounced path as before
+        if (query.isBlank()) clearSearch() else searchTelegram(query)
+    }
+
     // Guard against concurrent loadAllSources calls — auth collect and userSources collect
     // can both fire simultaneously on startup causing duplicate getChannelMedia requests
     @Volatile private var isLoadingAllSources = false
@@ -639,6 +664,14 @@ class HomeViewModel @Inject constructor(
     fun searchTelegram(query: String) {
         if (query.isBlank()) { clearSearch(); return }
 
+        // v1.1.9: re-entry guard — coming back to the Home tab with the SAME query
+        // and results already on screen replays them instead of re-running the whole
+        // Telegram pipeline (the query survives tab switches now — see setSearchQuery).
+        if (query == lastQuery && _searchResults.value.isNotEmpty()) {
+            Log.d(TAG, "[SEARCH] same query '$query' with live results — replaying, no refetch")
+            return
+        }
+
         // Cancel any in-flight search before starting a new one
         searchJob?.cancel()
         Log.d(TAG, "[SEARCH] cancelled previous job, starting new search query='$query'")
@@ -730,11 +763,7 @@ class HomeViewModel @Inject constructor(
             val emitLock = Any()
             fun mergeAndEmit() {
                 synchronized(emitLock) {
-                    val all = mutableListOf<SearchEngine.SearchResult<Video>>()
-                    val seen = mutableSetOf<String>()
-                    localRanked.forEach { r -> if (seen.add(r.item.id)) all.add(r) }
-                    pendingScores.toList().forEach { r -> if (seen.add(r.item.id)) all.add(r) }
-                    _searchResults.value = SearchEngine.rank(all).map { it.item }
+                    _searchResults.value = mergeStable(localRanked, pendingScores.toList()).map { it.item }
                 }
             }
 
@@ -828,14 +857,12 @@ class HomeViewModel @Inject constructor(
             }
 
             // Merge local + Telegram results, re-rank the combined set, single final emission
-            val allCandidates = mutableListOf<SearchEngine.SearchResult<Video>>()
-            val mergedSeenIds = mutableSetOf<String>()
-            localRanked.forEach { r -> if (mergedSeenIds.add(r.item.id)) allCandidates.add(r) }
-            pendingScores.forEach { r -> if (mergedSeenIds.add(r.item.id)) allCandidates.add(r) }
-
-            val ranked = SearchEngine.rank(allCandidates)
+            // v1.1.9: through mergeStable — same-video local rows enrich download state
+            // WITHOUT changing the ranking (the "downloaded video jumps to the top of
+            // the next search" bug).
+            val ranked = mergeStable(localRanked, pendingScores.toList())
             val elapsed = System.currentTimeMillis() - searchStart
-            Log.d(TAG, "[SEARCH] done: candidates=${allCandidates.size} accepted=${ranked.size} (local=${localRanked.size} telegram=${pendingScores.size}) totalTime=${elapsed}ms")
+            Log.d(TAG, "[SEARCH] done: candidates=${ranked.size} accepted=${ranked.size} (local=${localRanked.size} telegram=${pendingScores.size}) totalTime=${elapsed}ms")
 
             _searchResults.value = ranked.map { it.item }
             _isSearching.value = false
@@ -852,6 +879,37 @@ class HomeViewModel @Inject constructor(
                 .filter { media -> resultIds.contains("${media.channelId}_${media.messageId}") }
             if (newMedia.isNotEmpty()) fetchThumbnails(newMedia)
         }
+    }
+
+    /**
+     * v1.1.9 — STABLE SEARCH ORDER: when the SAME video exists both as a Telegram
+     * hit and as a local DB row (because it was downloaded), the TELEGRAM score
+     * decides the rank and the local copy only ENRICHES the item with its download
+     * state. Before, the local row's own score (often higher — exact filename
+     * match) was used, so downloading a video made it JUMP to the top of the next
+     * search ("when I search it again, it appears at the top — make it in the same
+     * place"). Used by BOTH the incremental and the final emission (DRY).
+     */
+    private fun mergeStable(
+        local: List<SearchEngine.SearchResult<Video>>,
+        telegram: List<SearchEngine.SearchResult<Video>>
+    ): List<SearchEngine.SearchResult<Video>> {
+        val localById = local.associateBy { it.item.id }
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<SearchEngine.SearchResult<Video>>()
+        telegram.forEach { r ->
+            if (seen.add(r.item.id)) {
+                val l = localById[r.item.id]
+                val item = if (l != null) r.item.copy(
+                    isDownloaded = l.item.isDownloaded,
+                    localPath = l.item.localPath,
+                    downloadProgress = if (l.item.isDownloaded) 1f else r.item.downloadProgress
+                ) else r.item
+                out.add(r.copy(item = item))
+            }
+        }
+        local.forEach { r -> if (seen.add(r.item.id)) out.add(r) }
+        return SearchEngine.rank(out)
     }
 
     /**
@@ -1095,22 +1153,26 @@ class HomeViewModel @Inject constructor(
 
     fun startDownload(video: Video) {
         Log.d(TAG, "startDownload videoId=${video.id}")
+        com.trixsearch.hasikit.util.ContinuousLogger.log("HomeVM", "user action: START download videoId=${video.id} title=${video.title.take(60)}")
         downloadManager.startDownload(video)
     }
 
     fun deleteDownload(videoId: String) {
         Log.d(TAG, "deleteDownload videoId=$videoId")
+        com.trixsearch.hasikit.util.ContinuousLogger.log("HomeVM", "user action: DELETE download videoId=$videoId")
         downloadManager.deleteDownload(videoId)
     }
 
     fun pauseDownload(videoId: String) {
         Log.d(TAG, "pauseDownload videoId=$videoId")
+        com.trixsearch.hasikit.util.ContinuousLogger.log("HomeVM", "user action: PAUSE download videoId=$videoId")
         downloadManager.pauseDownload(videoId)
     }
 
     fun resumeDownload(videoId: String) {
         val video = videos.value.find { it.id == videoId } ?: return
         Log.d(TAG, "resumeDownload videoId=$videoId")
+        com.trixsearch.hasikit.util.ContinuousLogger.log("HomeVM", "user action: RESUME download videoId=$videoId")
         downloadManager.resumeDownload(video)
     }
 

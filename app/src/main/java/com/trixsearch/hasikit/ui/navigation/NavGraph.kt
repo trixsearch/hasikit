@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import android.util.Log
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
@@ -38,6 +41,7 @@ import com.trixsearch.hasikit.ui.screens.settings.AdvancedSettingsScreen
 import com.trixsearch.hasikit.ui.screens.settings.LanguageScreen
 import com.trixsearch.hasikit.ui.screens.settings.SettingsScreen
 import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import com.trixsearch.hasikit.ui.screens.settings.StorageManagementScreen
 import com.trixsearch.hasikit.ui.screens.settings.SubtitleAppearanceScreen
@@ -138,8 +142,13 @@ fun NavGraph(
             AdvancedSettingsScreen(navController)
         }
         // Storage Management sub-screen under Advanced Settings
-        composable(Screen.StorageManagement.route) {
-            StorageManagementScreen(navController)
+        composable(Screen.StorageManagement.route, arguments = listOf(
+            navArgument("highlight") { type = NavType.BoolType; defaultValue = false }
+        )) { backStackEntry ->
+            // v1.1.9: ?highlight=true (the Downloads "Show in Gallery" hyperlink) —
+            // scroll straight to the gallery toggle and highlight it for 2 seconds.
+            val highlightGallery = backStackEntry.arguments?.getBoolean("highlight") ?: false
+            StorageManagementScreen(navController, highlightGallery = highlightGallery)
         }
         // v1.1.6: subtitle appearance sub-screen (issue #12)
         composable(Screen.SubtitleAppearance.route) {
@@ -229,6 +238,13 @@ fun NavGraph(
             // ON, every video opens in the player app the user picked (or the
             // chooser when "Ask every time"); the internal player stays available
             // by switching the setting back off.
+            // v1.1.9 FIX ("even after enabling it, the file still opens in Hasikit's
+            // own player"): the old gate required the video to be in the session
+            // catalog — videos opened from the LIBRARY (or search results outside
+            // the catalog) fell through to the internal player. The gate now ALSO
+            // resolves the video from the Room DB, and when the video is not yet
+            // downloaded it downloads it FIRST and opens the external player on
+            // completion (VLC etc. cannot stream from TDLib).
             val useExternalPlayer by context.settingsDataStore.data
                 .map { com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.useExternal(it) }
                 .collectAsState(initial = false)
@@ -236,15 +252,14 @@ fun NavGraph(
                 .map { com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.chosenPackage(it) }
                 .collectAsState(initial = com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.ASK_EVERY_TIME)
 
-            if (video != null && useExternalPlayer) {
-                androidx.compose.runtime.LaunchedEffect(video.id) {
-                    com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(
-                        context = context,
-                        video = video,
-                        packageName = externalPlayerPackage.ifBlank { null }
-                    )
-                    navController.popBackStack()
-                }
+            if (useExternalPlayer) {
+                ExternalPlayerGate(
+                    videoId = videoId,
+                    catalogVideo = video,
+                    homeViewModel = homeViewModel,
+                    packageName = externalPlayerPackage.ifBlank { null },
+                    onDone = { navController.popBackStack() }
+                )
                 return@composable
             }
 
@@ -271,9 +286,13 @@ fun NavGraph(
                     },
                     // v1.1.7 (issue #15 pt.9): feedback report → maintainer chat
                     onOpenFeedback = openFeedback,
-                    // v1.1.7 (issue #15 pt.7): "Open in" — external player app
+                    // v1.1.7 (issue #15 pt.7): "Open in" — external player app.
+                    // v1.1.9: through the remember-my-choice Open-with flow.
                     onOpenInExternal = {
-                        com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(context, video)
+                        com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(
+                            context, video,
+                            externalPlayerPackage.ifBlank { null }
+                        )
                     },
                     onBack = { navController.popBackStack() }
                 )
@@ -299,6 +318,113 @@ fun NavGraph(
 // Splash gate — shows the Hasikit brand + spinner while the Telegram session is
 // being restored. Never renders the login form during Loading, so the "login
 // screen for a second" flash is gone (PDF request).
+
+/**
+ * v1.1.9 — the "Use External Player" gate, fixed.
+ *
+ * Old behaviour: only videos found in the session catalog were handed out, and a
+ * not-downloaded video just showed a toast and popped back — so the setting looked
+ * ignored ("the file still opens in its own player").
+ *
+ * New behaviour:
+ *  1. resolve the video from the catalog OR the Room DB (library/search entries too)
+ *  2. downloaded + file present → ACTION_VIEW into the remembered app / chooser, done
+ *  3. not downloaded → START THE DOWNLOAD and hand off the moment it completes
+ *     (external players cannot stream from TDLib — a local file is their only door);
+ *     a small status screen shows the progress while that happens
+ *  4. unresolvable video → [onDone] without a hand-off (the internal player would
+ *     also fail to resolve it)
+ */
+@Composable
+private fun ExternalPlayerGate(
+    videoId: String,
+    catalogVideo: com.trixsearch.hasikit.domain.model.Video?,
+    homeViewModel: com.trixsearch.hasikit.ui.screens.home.HomeViewModel,
+    packageName: String?,
+    onDone: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var preparing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(videoId) {
+        val video = catalogVideo ?: homeViewModel.videoById(videoId)
+        if (video == null) {
+            Log.w("NavGraph", "external gate — cannot resolve videoId=$videoId; falling back")
+            onDone()
+            return@LaunchedEffect
+        }
+        val fileReady = video.isDownloaded && !video.localPath.isNullOrBlank() &&
+            java.io.File(video.localPath).exists()
+        if (fileReady) {
+            com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(
+                context, video, packageName
+            )
+            onDone()
+        } else if (video.telegramFileId.isNotBlank()) {
+            // Not downloaded — external players need a LOCAL file, so pull it first and
+            // hand off the moment the queue finishes it.
+            preparing = true
+            android.widget.Toast.makeText(
+                context,
+                com.trixsearch.hasikit.util.tStatic(
+                    com.trixsearch.hasikit.util.AppLanguage.HINDI,
+                    "download_then_open_external"
+                ),
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            com.trixsearch.hasikit.util.ContinuousLogger.log(
+                "NavGraph",
+                "external gate — videoId=$videoId not downloaded; starting download, opens externally on completion"
+            )
+            homeViewModel.startDownload(video)
+            // Wait for the download to reach a terminal state (COMPLETED / FAILED).
+            homeViewModel.downloadTaskFlow(video.id).firstOrNull { task ->
+                task != null && (
+                    task.state == com.trixsearch.hasikit.domain.model.DownloadState.COMPLETED ||
+                    task.state == com.trixsearch.hasikit.domain.model.DownloadState.FAILED
+                )
+            }
+            val fresh = homeViewModel.videoById(video.id)
+            if (fresh?.isDownloaded == true && !fresh.localPath.isNullOrBlank()) {
+                com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(context, fresh, packageName)
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    com.trixsearch.hasikit.util.tStatic(
+                        com.trixsearch.hasikit.util.AppLanguage.HINDI,
+                        "external_open_failed"
+                    ),
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            onDone()
+        } else {
+            // No file id at all — hand the Telegram link out instead.
+            com.trixsearch.hasikit.ui.screens.home.openInExternalPlayer(context, video, packageName)
+            onDone()
+        }
+    }
+
+    if (preparing) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                com.trixsearch.hasikit.ui.components.CurvyLoader(
+                    modifier = Modifier.size(32.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    com.trixsearch.hasikit.util.t("download_then_open_external"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SplashGate(
     authState: AuthState,

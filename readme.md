@@ -62,6 +62,11 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Background auto-subscribe to the default source channel | ✅ Done |
 | Error reports as text FILES (code map + pipeline diagnostics + stack trace) | ✅ Done |
 | Series-download cancel stability (E1/E2 never wiped by E3–E5 stops) | ✅ Done |
+| Continuous logging + crash reporting system (5 modules, v1.1.9) | ✅ Done |
+| Download queue auto-advance — worker hang root-cause fix (v1.1.9) | ✅ Done |
+| External player: ALL video apps visible + remember-my-choice (v1.1.9) | ✅ Done |
+| Search results persistent across tab switches + stable positions (v1.1.9) | ✅ Done |
+| Full local wipe on Force Telegram Reset (history + search history, v1.1.9) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 | Chromecast | 🔜 Planned |
 
@@ -99,8 +104,9 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Full channel history scan as fallback for file name and caption matching
 - "Searching Telegram…" spinner during active search
 - Streamable-only click gating: rows without streaming capacity show a hint instead of opening a player that can never start, and the download button stays the way in
-- Search results are SAVED: the SearchViewModel is NavGraph-scoped, and the merged results are cached in the HomeViewModel session catalog — returning from the player (or switching tabs) restores the exact result list
+- **Search results PERSIST across tab switches (v1.1.9):** the query lives in the session-scoped HomeViewModel — go to Library/Settings and come back and the exact query + result list are still on screen (the old composable-local query died with every tab switch)
 - Search-only results now actually play: the player resolves videoIds against the session catalog (feed + search overlay), so Telegram-search hits carry their real Telegram file id
+- **Stable result positions (v1.1.9):** a downloaded video keeps its rank in the next search of the same query — the Telegram hit decides the order, the local DB row only enriches the download state (no more "jump to the top after downloading")
 - Clear search restores full feed
 
 ### Media Player
@@ -124,7 +130,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Gallery/device playback: any video on the phone plays in the Hasikit player — imported from Library → Local (files, a folder, or the whole phone via MediaStore; also handles ACTION_VIEW intents from other apps)
 - "Open in (other app)": the last action of the long-press video menu hands the file to an external player (VLC, MX Player…) via FileProvider / the Telegram link
 - Playback errors: Retry + Send Feedback + Open in — Send Feedback composes the FULL debug report (app version, device, ABI, error code/HTTP, full STACK TRACE, the playback-pipeline diagnostic ring buffer and the relevant source code map) and delivers it to the maintainer chat as a TEXT FILE (auto-attached .txt document, not a chat message)
-- Matroska/MKV streaming hardened: tail-clamped TDLib download windows (the Cues index at the file end is readable), read-ahead at the prefix edge (no window resets that discarded buffered bytes), and 40–45 s byte patience — fixes the error-code-2000 (IO_UNSPECIFIED) failures on MKV seeks
+- Matroska/MKV streaming hardened: read-ahead at the prefix edge (no window resets that discarded buffered bytes), 40–45 s byte patience — and the download window is ALWAYS anchored at the read position (v1.1.9 regression fix: the v1.1.7 tail-clamp starved tail/Cues reads into error-2000 timeouts)
 - यादृच्छिक (Random) theme mode: every video that opens rolls a hash-stable random accent — Metrolist-style per-video dynamic theming
 - Screen orientation stays locked across auto-advance — no portrait flash between videos
 - Auto-download streamable videos in background when playback begins
@@ -174,9 +180,11 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 ### Downloads
 - Background downloads via WorkManager — survives app kill and device reboot
 - Sequential queue by default: one file at a time with full bandwidth; when one finishes the next starts automatically
-- Queue pump: a downloads-table observer re-enqueues any QUEUED row whose worker died (process death, service kill) — the "next download never started" bug is fixed
+- **The queue hang is FIXED at the root (v1.1.9):** the worker's UpdateFile collector never completed, so the worker never returned, the sequential gate never released, and the next video never started ("downloads stop after one / only work with parallel mode on") — the collector is now cancelled in the finally block, so every worker returns and the gate passes to the next QUEUED video
+- Queue pump: a downloads-table observer re-enqueues any QUEUED row whose worker died (process death, service kill)
 - Per-video notifications: each transfer owns its notification slot with live progress and Pause/Stop actions; on completion the SAME notification flips to "Downloaded: …" (Metrolist-style)
-- Parallel mode available in Advanced Settings (all queued files at once, shared bandwidth)
+- **On-card controls (v1.1.9):** while a transfer runs, the Home card's download button is REPLACED by Pause + Stop buttons (Resume + Stop when paused) — in the list view AND the gallery view (the gallery's controls were previously wired to no-ops)
+- Parallel mode available in Downloads settings (all queued files at once, shared bandwidth — moved from Advanced in v1.1.9)
 - Progress tracking reported to Room DB every poll cycle
 - Pause, Resume, Retry, Delete per download
 - Stall detection: marks FAILED after 5 consecutive inactive polls
@@ -202,13 +210,28 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - The main Settings screen is a clean SEARCHABLE LIST OF CATEGORY ROWS — every category opens its own dedicated sub-screen ("it will not show directly in settings same as Metrolist … and same with all the settings")
 - Account, Sources, Player, Haptics, Downloads, Storage, Appearance, Language, Updates, Advanced, Request, About + Sign Out — one row each, deep-linked to their screens
 - Player settings now include Use External Player: a toggle + a picker of the video players installed on the device (or Ask every time) — when ON, every video opens in the chosen external player app (FileProvider URI for downloads, Telegram link otherwise); switch it off to return to the built-in player
-- Storage Management (one screen for ALL storage things — Metrolist): stats (downloaded files, downloads used, cache size), the Save-to-Gallery toggle (moved in), granular clearing with Apply (cache / thumbnails / player cache / downloads), Telegram reset hidden under More Options
-- Updates screen: current version, Check for Updates, the ALL-VERSIONS changelog (every release's notes as SCROLLABLE cards — Metrolist's changelog over all versions), and Share this APK (copies the installed APK into cache and offers it via FileProvider)
+- **External player done right (v1.1.9):** the manifest declares the `<queries>` intent so the picker lists EVERY video-capable app on the device (not just Photos); the "Use External Player" gate resolves videos from the catalog OR the Room DB (Library/search entries too) and not-downloaded videos download first, then open in the chosen app; the "Open in (other app)" dialog has a **Remember my choice** tick and the remembered app is changeable in Player Settings → "Open in other app (selection)"
+- Storage Management (one screen for ALL storage things — Metrolist): stats (downloaded files, downloads used, cache size), the Save-to-Gallery toggle (moved in), granular clearing with Apply (cache / thumbnails / player cache / downloads), Clear Log Files (v1.1.9), Telegram reset hidden under More Options
+- **Force Telegram Reset = full local wipe (v1.1.9):** TDLib database + every app table (watch history, watch progress, favorites, watch-later, video metadata, download rows) + the persisted search history — sign-out and sign-in starts genuinely clean (the app history and search history no longer survive it)
+- Updates screen: current version, Check for Updates, the ALL-VERSIONS changelog (every release's notes as SCROLLABLE cards — Metrolist's changelog over all versions), and Share this APK (copies the installed APK into cache and offers it via FileProvider) — fully crash-proofed (v1.1.9): every fetch is guarded + timeout-bound and the changelog re-syncs fresh on every open
+- **Show-in-Gallery deep link (v1.1.9):** when Download Location is locked (gallery off), the hint shows a "Show in Gallery →" hyperlink that opens Storage Management scrolled to the toggle and highlights it for 2 seconds
 - Appearance screen: System / Light / Dark theme, Expressive/Glass style, 9 accent tints + यादृच्छिक (Random) per-video dynamic theming
 - Language screen (10 languages, Hindi default)
-- Advanced Settings: parallel downloads, custom aspect ratios, player control layout, subtitle appearance editor (live preview)
+- Advanced Settings: search-history size, global search (Beta), custom aspect ratios — the parallel-downloads toggle moved to Downloads settings and the player-control layout + subtitle appearance moved to Player settings (v1.1.9, per request)
 - Sign Out with confirmation
 - Background auto-subscribe: if the user is not a member of the default source channel, the app joins it silently via TDLib — no popup (the join popup now only appears as a last-resort fallback if the silent join fails)
+
+### Continuous Logging + Crash Reporting (v1.1.9 — 5 modules)
+
+A professional, always-on diagnostics pipeline — "catch the crash → save locally → send on the next app open":
+
+1. **ContinuousLogger** (`util/ContinuousLogger.kt`) — a singleton rotating file logger writing to `filesDir/hasikit_logs/app_log_0.txt`: all writes dispatched to `Dispatchers.IO` through a single writer channel; rotation at 2 MB (shift 0→1→2→3, delete the oldest, max 3 files); every line carries a datetime stamp. Every user action/touch and every key pipeline event (downloads, playback, search, settings, external hand-offs) lands in the file — the log SHOWS what happened and when, no debugging needed.
+2. **Global Crash Interceptor** (in `HasikitApp`) — overrides the default `UncaughtExceptionHandler`: on a crash it writes the exact StackTrace (+ a logcat tail) to ContinuousLogger with the `[CRASH]` tag, sets `has_pending_crash = true` in SharedPreferences, then hands the exception to the default handler so the app closes properly. The whole interceptor is wrapped in try/catch and fails silently — a broken logger can never cause a crash loop. (Reality: no network request can be sent at the moment of a crash — the OS kills the process too fast; that is why the send happens on the NEXT open.)
+3. **Startup Crash Prompt** (`util/CrashPromptDialog.kt`) — on launch, if the flag is set: a Compose AlertDialog — "App crashed last time. Send error logs to the developer?" — consent-first; the flag clears after send/dismiss.
+4. **TDLib Sender + Zipper** (`util/LogSender.kt`) — zips every `.txt` in `hasikit_logs` into `hasikit_logs.zip` in cacheDir, sends it to the developer via `SearchPublicChat("@trixsearch")` → `SendMessage` with `InputMessageDocument(InputFileLocal)` — all asynchronous in a coroutine — and deletes the zip after sending.
+5. **Manual Attach-Logs** — the maintainer chat's paperclip menu now offers "Attach current logs (zip)" (fires Module 4 directly), and Storage Management has a **Clear Log Files** button with live size readout.
+
+ProGuard note: release stack traces in the logs are obfuscated — deobfuscate them with the `mapping.txt` R8 emits next to every release APK.
 
 ### In-App Updates
 - Checks the GitHub `releases/latest` feed — the updater ALWAYS offers the newest release directly: a user on 1.1.6 when 1.2.0 is out jumps straight to 1.2.0, never forced through intermediate versions
@@ -232,6 +255,11 @@ Hasikit follows Clean Architecture with a strict separation of concerns:
 Presentation Layer    →  Jetpack Compose UI, ViewModels, Navigation Compose
 Domain Layer          →  Repository interfaces, domain models
 Data Layer            →  Room, TDLib, WorkManager, DataStore
+
+Cross-cutting (v1.1.9) →  ContinuousLogger (rotating file logs)
+                         Crash Interceptor (Application)
+                         LogSender (TDLib → developer chat)
+                         ExternalPlayerStore (remember-my-choice)
 ```
 
 Key architectural decisions:
@@ -244,10 +272,14 @@ Key architectural decisions:
 - **DataStore Preferences** — settings stored in `hasikit_settings` DataStore, shared across ViewModels
 - **Room Database** — 7 tables covering all persistent state (see below)
 - **Self-healing download manager** — the manager owns a continuous DB ↔ disk reconciliation loop (phantom "already downloaded" rows heal automatically; v1.1.8 hardening: the volatile TDLib cache path is never recorded as a permanent download, and a stop on a COMPLETED task never resets it)
+- **Sequential download gate with WORKER LIFETIME hygiene (v1.1.9)** — every worker returns from `doWork` (its event collector is cancelled in the finally block) so the fair mutex actually releases and the next QUEUED video starts — the root-cause fix for the "downloads stop after one" bug
+- **Continuous logging + crash reporting (v1.1.9)** — the 5-module pipeline described above: `ContinuousLogger` (rotating 2 MB × 3 files in `filesDir/hasikit_logs/`), the crash interceptor in `HasikitApp`, the startup consent prompt, the TDLib zip-sender to @trixsearch, and the manual attach-logs entry point; `DiagLog` (the v1.1.8 playback ring buffer) now feeds the same file — one pipeline, one call site (DRY)
+- **External player store (v1.1.9)** — one DataStore-backed choice (`use_external_player` + `external_player_package`) shared by the NavGraph gate, the Open-with dialog's remember-my-choice tick, and the Player-settings selection row; the manifest's `<queries>` declaration makes every video app visible to the picker
+- **Session-scoped search state (v1.1.9)** — the search query lives in the NavGraph-scoped HomeViewModel, so results survive tab switches; result ranking is stable across downloads (Telegram-first merge)
 - **RandomThemeBus** — a StateFlow the whole app theme follows in Random accent mode; every video start rolls a hash-stable accent
 - **Metrolist settings structure (v1.1.8)** — the main settings screen renders category ROWS; each category is a dedicated Navigation Compose destination that reuses the SAME section composables (one implementation, two layouts) — `ui/screens/settings/SettingsSubScreens.kt`
 - **VLC-parity player sheets (v1.1.8)** — the merged Audio+Subtitles sheet, the jump-to-time dialog and the equalizer sheet live in `ui/screens/player/VlcPlayerSheets.kt`; the equalizer DSP wrapper is `player/EqualizerController.kt`
-- **Diagnostic ring buffer + code map (v1.1.8)** — `util/DiagLog.kt` records the playback pipeline's key events in memory and embeds them (plus the relevant source excerpts) into the debug-report TEXT FILE the maintainer chat auto-attaches (`util/FeedbackReporter.kt`)
+- **Diagnostic ring buffer + code map (v1.1.8→v1.1.9)** — `util/DiagLog.kt` records the playback pipeline's key events and ALSO mirrors every line into the persistent ContinuousLogger; the debug-report TEXT FILE the maintainer chat auto-attaches (`util/FeedbackReporter.kt`) carries it all
 - **Background auto-subscribe (v1.1.8)** — the default source channel is joined silently via TDLib when the user is not a member (no popup unless the silent join fails)
 
 ### Room Database

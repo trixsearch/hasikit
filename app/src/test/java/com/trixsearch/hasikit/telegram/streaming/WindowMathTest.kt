@@ -44,6 +44,18 @@ class WindowMathTest {
         assertEquals(1024, WindowMath.requestFor(0, windowBytes = 1024).limit)
     }
 
+    // v1.1.9 regression ("player worked till 1.1.3"): a near-end read (MKV Cues
+    // tail seek / watch-position restore) must keep its window ANCHORED AT the
+    // read position — the v1.1.7 tail-clamp re-anchored it up to a full window
+    // earlier, so the bytes at the actual read head arrived last and the open
+    // timed out (ExoPlayer error 2000 on MKVs).
+    @Test
+    fun `near-end request stays anchored at the read position`() {
+        val req = WindowMath.requestFor(9_000_000, windowBytes = WindowMath.WINDOW_BYTES, fileSize = 9_100_000)
+        assertEquals(9_000_000, req.offset)
+        assertEquals(WindowMath.WINDOW_BYTES, req.limit)
+    }
+
     // ── servableBytes ───────────────────────────────────────────────────────────
 
     @Test
