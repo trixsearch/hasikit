@@ -47,7 +47,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Library (रक्षणम् Saved, History, Downloads) | ✅ Done |
 | Picture-in-Picture | ✅ Done |
 | Theme System (Light / Dark / System) | ✅ Done |
-| Subtitle Customization (background, radius, border, shadow, color, size) | ✅ Done |
+| Subtitle Customization (background, radius, text-outline border, shadow, color, size) | ✅ Done |
 | Play Device/Gallery Videos in Player | ✅ Done |
 | Sequential Download Queue with Auto-Advance | ✅ Done |
 | Download-state self-healing (DB ↔ disk reconciliation) | ✅ Done |
@@ -79,6 +79,14 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Simultaneous downloads: dead ids auto-refresh + retry — "Download failed" wave fixed (v1.1.11) | ✅ Done |
 | No more duplicate cards (0% in Downloading + same video in Downloaded) — heal + already-downloaded guard (v1.1.11) | ✅ Done |
 | Stable download-queue order — every worker write preserves `queuedAt` (v1.1.11) | ✅ Done |
+| One notification per download, honest lifecycle: Downloading → Paused (working Resume/Stop) → Downloaded; the stuck 98–99% card is cancelled on completion (v1.1.12) | ✅ Done |
+| Metrolist-style Updates panel: update option on top with spin-check animation + last-check time, auto-check & update-notification toggles, Android notification settings deep link, changelog as a click-to-view pop-up (v1.1.12) | ✅ Done |
+| About section with creator rows — trixsearch → GitHub profile, email, website (v1.1.12) | ✅ Done |
+| Touch vibration settings moved into Advanced Settings (v1.1.12) | ✅ Done |
+| Subtitle TEXT BORDER — a stroke outline around the letters themselves with adjustable strength (not a background box border) (v1.1.12) | ✅ Done |
+| In-app Logs viewer (Advanced → Logs): browse, view tail, share, send to bot, clear (v1.1.12) | ✅ Done |
+| Timestamped log archives — `hasikitlogs<date><time>.zip` names show when the log was taken (v1.1.12) | ✅ Done |
+| Update-available system notification (optional, Updates toggle) (v1.1.12) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 | Chromecast | 🔜 Planned |
 
@@ -132,7 +140,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Repeat mode: Off / Repeat One
 - Audio track selection (multi-track videos)
 - Subtitle track selection (embedded) + external subtitle loading (.srt, .ass, .vtt, .sub)
-- Subtitle appearance fully customizable (Advanced Settings → Subtitle Appearance): background on/off with color + opacity, corner radius, border + width, drop shadow instead of background, text color, font scale — with a real-time live preview; cues render through a Compose overlay shared with the preview
+- Subtitle appearance fully customizable (Player Settings → Subtitle Appearance): background on/off with color + opacity, corner radius, TEXT BORDER (an auto-contrast stroke outline around the letters, strength 1–6 dp), drop shadow instead of background, text color, font scale — with a real-time live preview; cues render through a Compose overlay shared with the preview
 - Aspect ratio cycling: Fit, Fill, Stretch, 16:9, 4:3, Zoom
 - Pinch-to-zoom (0.5x–3x) with Reset Zoom — zoom no longer trips the brightness gesture (multi-touch guard keeps the screen lit while scaling)
 - Portrait / Landscape toggle independent of system setting
@@ -292,7 +300,7 @@ Key architectural decisions:
 - **Room Database** — 7 tables covering all persistent state (see below)
 - **Self-healing download manager** — the manager owns a continuous DB ↔ disk reconciliation loop (phantom "already downloaded" rows heal automatically; v1.1.8 hardening: the volatile TDLib cache path is never recorded as a permanent download, and a stop on a COMPLETED task never resets it)
 - **Sequential download gate with WORKER LIFETIME hygiene (v1.1.9)** — every worker returns from `doWork` (its event collector is cancelled in the finally block) so the fair mutex actually releases and the next QUEUED video starts — the root-cause fix for the "downloads stop after one" bug
-- **Continuous logging + crash reporting (v1.1.9)** — the 5-module pipeline described above: `ContinuousLogger` (rotating 2 MB × 3 files in `filesDir/hasikit_logs/`), the crash interceptor in `HasikitApp`, the startup consent prompt, the TDLib zip-sender to @trixsearch, and the manual attach-logs entry point; `DiagLog` (the v1.1.8 playback ring buffer) now feeds the same file — one pipeline, one call site (DRY)
+- **Continuous logging + crash reporting (v1.1.9)** — the 5-module pipeline described above: `ContinuousLogger` (rotating 2 MB × 3 files in `filesDir/hasikit_logs/`), the crash interceptor in `HasikitApp`, the startup consent prompt, the TDLib zip-sender to @trixsearch, and the manual attach-logs entry point; `DiagLog` (the v1.1.8 playback ring buffer) now feeds the same file — one pipeline, one call site (DRY). v1.1.12 adds the in-app **Logs viewer** (Settings → Advanced → Logs: browse the rotating files, view their tail in-app, share the timestamped `hasikitlogs<date><time>.zip`, send it to @hasikit_m_bot, clear) — Metrolist-style on-device log management
 - **External player store (v1.1.9)** — one DataStore-backed choice (`use_external_player` + `external_player_package`) shared by the NavGraph gate, the Open-with dialog's remember-my-choice tick, and the Player-settings selection row; the manifest's `<queries>` declaration makes every video app visible to the picker
 - **Session-scoped search state (v1.1.9)** — the search query lives in the NavGraph-scoped HomeViewModel, so results survive tab switches; result ranking is stable across downloads (Telegram-first merge)
 - **RandomThemeBus** — a StateFlow the whole app theme follows in Random accent mode; every video start rolls a hash-stable accent

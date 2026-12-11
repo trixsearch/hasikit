@@ -196,14 +196,9 @@ fun PlayerSettingsScreen(
     }
 }
 
-// ─── Haptics ──────────────────────────────────────────────────────────────────
-
-@Composable
-fun HapticsSettingsScreen(navController: NavController) {
-    SubScreenScaffold(t("settings_haptics"), navController) {
-        Column { HapticsSection() }
-    }
-}
+/** HapticsSection moved to Advanced Settings (v1.1.12 request:
+ * "Move touch vibration settings to Advanced settings") — see
+ * AdvancedSettingsScreen, which renders it directly. */
 
 // ─── Downloads ────────────────────────────────────────────────────────────────
 

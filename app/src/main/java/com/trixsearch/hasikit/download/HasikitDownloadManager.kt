@@ -406,6 +406,15 @@ class HasikitDownloadManager @Inject constructor(
 
             // Mark as PAUSED in DB
             repository.saveDownload(task.copy(state = DownloadState.PAUSED))
+
+            // v1.1.12: the worker is cancelled, its foreground service dies with it and
+            // the shade would keep a dead "Downloading…" card. Replace it IN PLACE with
+            // the Paused card — same slot, working Resume + Stop buttons (the user
+            // report: "pause and stop is not working in the same notification").
+            DownloadNotifs.postPausedCard(
+                context, videoId, video?.title ?: videoId,
+                (task.progress * 100).toInt().coerceIn(0, 99)
+            )
         }
     }
 
@@ -420,6 +429,9 @@ class HasikitDownloadManager @Inject constructor(
             repository.saveDownload(task.copy(state = DownloadState.DOWNLOADING))
         }
 
+        // v1.1.12: clear the Paused card — the re-enqueued worker posts its own
+        // foreground progress card on the same slot when the slot is acquired.
+        DownloadNotifs.cancelSlots(context, video.id)
         // Bug fix #12: read current customDownloadPath at resume time — user may have changed folder
         // v1.1.10 (DRY): single enqueue helper; REPLACE cancels any stale worker first.
         Log.d(TAG, "[DOWNLOAD_PATH] resumeDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
@@ -460,6 +472,8 @@ class HasikitDownloadManager @Inject constructor(
             }
 
             workManager.cancelUniqueWork(DownloadWorker.workName(videoId))
+            // v1.1.12: whatever card (progress / paused / completed) is showing leaves.
+            DownloadNotifs.cancelSlots(context, videoId)
 
             video?.telegramFileId?.toLongOrNull()?.let { fileId ->
                 telegramClientService.send(TdApi.CancelDownloadFile(fileId.toInt(), false)) {}

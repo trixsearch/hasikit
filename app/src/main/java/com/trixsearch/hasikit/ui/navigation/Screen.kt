@@ -17,6 +17,8 @@ sealed class Screen(val route: String) {
     object Language : Screen("language")
     // Advanced Settings sub-screen for dangerous/advanced options
     object AdvancedSettings : Screen("advanced_settings")
+    // v1.1.12: in-app log viewer (Metrolist log parity) — under Advanced Settings
+    object Logs : Screen("logs")
     // Storage Management sub-screen under Advanced Settings.
     // v1.1.9: optional ?highlight=true — the Downloads settings "Show in Gallery"
     // hyperlink navigates here with the toggle pre-scrolled and highlighted 2 s.
@@ -34,7 +36,6 @@ sealed class Screen(val route: String) {
     object AccountSettings : Screen("account_settings")
     object SourcesSettings : Screen("sources_settings")
     object PlayerSettings : Screen("player_settings")
-    object HapticsSettings : Screen("haptics_settings")
     object DownloadsSettings : Screen("downloads_settings")
     object AppearanceSettings : Screen("appearance_settings")
     object AboutSettings : Screen("about_settings")

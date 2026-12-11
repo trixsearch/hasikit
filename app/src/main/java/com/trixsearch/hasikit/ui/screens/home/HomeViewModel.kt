@@ -26,6 +26,7 @@ import org.drinkless.tdlib.TdApi
 import kotlin.coroutines.resume
 import com.trixsearch.hasikit.update.AppUpdate
 import com.trixsearch.hasikit.update.AppUpdateChecker
+import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
 import java.util.Collections
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -1202,14 +1203,76 @@ class HomeViewModel @Inject constructor(
      * version (1.1.7 → 1.1.9 directly, never forced through 1.1.8). */
     private fun checkForUpdate() {
         viewModelScope.launch(Dispatchers.IO) {
+            // v1.1.12 (Metrolist parity): the automatic check honours the Updates-screen
+            // "Automatically check for updates" toggle (default ON). A manual check
+            // from the Updates screen is always allowed — this gate only covers the
+            // background checks (startup + the 12x/day watcher).
+            val autoEnabled = appContext.settingsDataStore.data.first()
+                .let { com.trixsearch.hasikit.ui.screens.settings.UpdatePrefsStore.autoCheck(it) }
+            if (!autoEnabled) {
+                Log.i(TAG, "[UPDATE] automatic check skipped — auto-check disabled in settings")
+                return@launch
+            }
             val checker = AppUpdateChecker(appContext)
             checker.markCheckedNow()
             val update = checker.checkForUpdate()
             if (update != null) {
                 Log.i(TAG, "[UPDATE] ${update.versionName} available force=${update.isForce}")
                 _availableUpdate.value = update
+                // v1.1.12 (Metrolist parity): "Update notification" — when enabled,
+                // a found update also raises a system notification (in addition to the
+                // in-app dialog) so the user sees it even if the dialog is dismissed.
+                notifyAboutUpdateIfEnabled(update)
             }
         }
+    }
+
+    /**
+     * v1.1.12: posts the "update available" system notification when the Updates
+     * screen's toggle says so. Tapping it opens the app (the in-app UpdateDialog
+     // takes over from there) — notification-lifecycle-safe, fully guarded.
+     */
+    private fun notifyAboutUpdateIfEnabled(update: AppUpdate) {
+        runCatching {
+            val notifyEnabled = appContext.settingsDataStore.data.first()
+                .let { com.trixsearch.hasikit.ui.screens.settings.UpdatePrefsStore.notifyUpdate(it) }
+            if (!notifyEnabled) return
+            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                if (nm.getNotificationChannel(UPDATE_CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        android.app.NotificationChannel(
+                            UPDATE_CHANNEL_ID,
+                            com.trixsearch.hasikit.util.tStatic(
+                                com.trixsearch.hasikit.util.AppLanguage.HINDI, "notif_channel_updates"
+                            ),
+                            android.app.NotificationManager.IMPORTANCE_DEFAULT
+                        )
+                    )
+                }
+            }
+            val intent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
+            val pi = android.app.PendingIntent.getActivity(
+                appContext, 0, intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = androidx.core.app.NotificationCompat.Builder(appContext, UPDATE_CHANNEL_ID)
+                .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
+                .setContentTitle(
+                    com.trixsearch.hasikit.util.tStatic(
+                        com.trixsearch.hasikit.util.AppLanguage.HINDI, "notif_update_title"
+                    ).replace("%1", update.versionName)
+                )
+                .setContentText(
+                    com.trixsearch.hasikit.util.tStatic(
+                        com.trixsearch.hasikit.util.AppLanguage.HINDI, "notif_update_body"
+                    )
+                )
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(UPDATE_NOTIFICATION_ID, notif)
+        }.onFailure { Log.w(TAG, "update notification failed: ${it.message}") }
     }
 
     /**

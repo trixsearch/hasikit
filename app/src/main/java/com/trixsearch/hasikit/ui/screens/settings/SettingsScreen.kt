@@ -674,8 +674,6 @@ private fun allSections(): List<SettingsSection> = listOf(
     SettingsSection("account", t("settings_account"), Icons.Default.AccountCircle, listOf("account", "telegram", "login", "profile", "phone", "user")),
     SettingsSection("sources", t("settings_sources"), Icons.Default.Subscriptions, listOf("source", "channel", "telegram", "media", "content")),
     SettingsSection("player", t("settings_player"), Icons.Default.PlayCircle, listOf("player", "playback", "auto", "quality", "speed", "stream", "call", "headphone", "background", "audio", "lock")),
-    // v1.1.5: whole-app touch vibration — Sanskrit intensity levels निम्न/मध्यम/उच्च/अति-उच्च
-    SettingsSection("haptics", t("settings_haptics"), Icons.Default.Vibration, listOf("haptic", "vibration", "touch", "feedback", "nimna", "madhyam", "uchch", "ati")),
     SettingsSection("downloads", t("settings_downloads"), Icons.Default.Download, listOf("download", "wifi", "network", "location", "folder")),
     SettingsSection("appearance", t("settings_appearance"), Icons.Default.Palette, listOf("appearance", "theme", "dark", "light", "color")),
     SettingsSection("language", t("settings_language"), Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
@@ -806,7 +804,6 @@ fun SettingsScreen(
                         "account" -> Screen.AccountSettings.route
                         "sources" -> Screen.SourcesSettings.route
                         "player" -> Screen.PlayerSettings.route
-                        "haptics" -> Screen.HapticsSettings.route
                         "downloads" -> Screen.DownloadsSettings.route
                         // storage things ALL live in Storage Management now
                         "storage" -> Screen.StorageManagement.plainRoute()
@@ -1476,8 +1473,11 @@ internal fun HapticsSection() {
 @Composable
 internal fun AboutSection(onOpenChat: () -> Unit) {
     val context = LocalContext.current
-    // v1.1.7 (issue #15 pt.20): the update-check row moved to the dedicated
-    // UPDATES section (Metrolist-style); About keeps the app info + links + chat.
+    // v1.1.12 (Metrolist "About Metrolist" parity): the app card carries the CREATOR
+    // row — "trixsearch" — and tapping it opens the creator's GITHUB profile (the
+    // user's request; sponsor link intentionally absent until a sponsor page exists).
+    // The contact group below: Email, Website (trixsearch.github.io), the repo, and
+    // the in-app maintainer chat.
     SettingsGroup(t("settings_about"), Icons.Default.Info) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1499,16 +1499,32 @@ internal fun AboutSection(onOpenChat: () -> Unit) {
             Column {
                 Text("Hasikit", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                 Text(t("version_by").replace("%1", BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Creator row — tap opens the creator's GitHub profile.
                 Text(
                     t("by_developer"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/trixsearch")))
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/trixsearch"))) }
                     }
                 )
             }
         }
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        // ── Creator / contact rows (Metrolist structure) ────────────────────────
+        SettingsLinkRow(
+            icon = Icons.Default.Person,
+            title = t("about_creator"),
+            subtitle = "github.com/trixsearch",
+            url = "https://github.com/trixsearch"
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsLinkRow(
+            icon = Icons.Default.Email,
+            title = t("email_row"),
+            subtitle = "inforatme@gmail.com",
+            url = "mailto:inforatme@gmail.com"
+        )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingsLinkRow(
             icon = Icons.Default.Code,
@@ -1520,8 +1536,8 @@ internal fun AboutSection(onOpenChat: () -> Unit) {
         SettingsLinkRow(
             icon = Icons.Default.Language,
             title = t("website_row"),
-            subtitle = "trixsearch.github.io/",
-            url = "https://trixsearch.github.io/"
+            subtitle = "trixsearch.github.io",
+            url = "https://trixsearch.github.io"
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         // v1.1.3: FULL IN-APP CHAT with @hasikit_m_bot — opens the chat screen

@@ -181,6 +181,35 @@ fun AdvancedSettingsScreen(
                 }
             }
 
+            // v1.1.12 (request: "Move touch vibration settings to Advanced settings"):
+            // the whole-app haptics block — toggle + Sanskrit intensity levels
+            // निम्न/मध्यम/उच्च/अति-उच्च — now lives HERE (it left the main settings list).
+            item {
+                HapticsSection()
+            }
+
+            // v1.1.12 (Metrolist log parity): in-app log viewer — browse / share /
+            // send / clear the continuous log files.
+            item {
+                SettingsGroup(t("settings_logs"), Icons.Default.Description) {
+                    ListItem(
+                        headlineContent = { Text(t("settings_logs"), fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(
+                                t("logs_size_row").replace("%1", com.trixsearch.hasikit.util.Formatters.formatBytes(com.trixsearch.hasikit.util.ContinuousLogger.logBytes())),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                        modifier = Modifier.clickable {
+                            Haptics.tap()
+                            navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.Logs.route)
+                        }
+                    )
+                }
+            }
+
             // Added custom aspect ratios group — user-defined ratios included in player cycling
             item {
                 SettingsGroup("Custom Aspect Ratios", Icons.Default.AspectRatio) {
@@ -265,11 +294,4 @@ fun AdvancedSettingsScreen(
             dismissButton = { TextButton(onClick = { showAddRatioDialog = false; newRatioInput = "" }) { Text("Cancel") } }
         )
     }
-}
-
-private fun formatAdvBytes(bytes: Long): String = when {
-    bytes >= 1_073_741_824L -> "%.1f GB".format(bytes / 1_073_741_824.0)
-    bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
-    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
 }

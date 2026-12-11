@@ -56,6 +56,12 @@ class AppUpdateChecker(private val context: Context) {
     /** The epoch day the last check ran on, or null if never. */
     fun lastCheckDay(): Long = prefs.getLong(KEY_LAST_CHECK_DAY, -1L)
 
+    /**
+     * v1.1.12 (Metrolist parity): the LAST SUCCESSFUL CHECK timestamp (epoch ms),
+     * shown on the Updates screen as "Last checked: …". -1 = never checked.
+     */
+    fun lastCheckAt(): Long = prefs.getLong(KEY_LAST_CHECK_AT, -1L)
+
     /** True when the calendar day changed since the last check (day-change rule). */
     fun isDayChanged(): Boolean {
         val last = lastCheckDay()

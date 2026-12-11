@@ -137,8 +137,17 @@ val SUBTITLE_BG_COLORS = listOf(
 
 /**
  * The single styling surface used by BOTH the live preview here and the player
- * overlay: background on/off (+ color + opacity), corner radius, border (+ width),
- * soft shadow instead of a background, text color and font scale.
+ * overlay: background on/off (+ color + opacity), corner radius, TEXT BORDER
+ * (an outline STROKE drawn around the letters — v1.1.12 clarification: "Border
+ * radius of subtitles doesn't mean background box border, that means border
+ * around the text so the text is covering itself with a little bit thick border
+ * with changing strength"), soft shadow instead of a background, text color and
+ * font scale.
+ *
+ * The stroke is drawn as a separate Text layer UNDER the filled text (Compose has
+ * no fill+stroke text in one pass) — same layout, so the two layers align exactly.
+ * The stroke color auto-contrasts with the text color (dark text → white outline,
+ * light text → black outline) so the outline is always visible.
  */
 @Composable
 fun SubtitleSurface(
@@ -148,7 +157,10 @@ fun SubtitleSurface(
     fontSize: androidx.compose.ui.unit.TextUnit = 16.sp
 ) {
     val shape = if (appearance.cornerRadiusDp > 0) RoundedCornerShape(appearance.cornerRadiusDp.dp) else RoundedCornerShape(0.dp)
-    val borderColor = Color(appearance.textColor)
+    val textColor = Color(appearance.textColor)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // Auto-contrast outline color — the "thick border" that covers the text itself.
+    val outlineColor = if (androidx.compose.ui.graphics.luminance(textColor) > 0.5f) Color.Black else Color.White
     val styled: Modifier = Modifier
         .then(
             if (appearance.showBackground && !appearance.useShadow) {
@@ -158,14 +170,30 @@ fun SubtitleSurface(
                 )
             } else Modifier
         )
-        .then(if (appearance.showBorder) Modifier.border(appearance.borderWidthDp.dp, borderColor, shape) else Modifier)
         .then(if (appearance.useShadow) Modifier.shadow(6.dp, shape, clip = false) else Modifier)
         .padding(horizontal = 8.dp, vertical = 3.dp)
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (appearance.showBorder) {
+            // STROKE layer — drawn first (underneath): the outline around each glyph,
+            // width adjustable 1..6 dp ("its changing strength").
+            Text(
+                text = text,
+                color = outlineColor,
+                fontSize = fontSize * appearance.fontScale,
+                fontWeight = FontWeight.SemiBold,
+                style = androidx.compose.ui.text.TextStyle(
+                    drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = with(density) { appearance.borderWidthDp.dp.toPx() }
+                    )
+                ),
+                modifier = styled
+            )
+        }
+        // FILL layer — the actual letters, rendered on top of the outline.
         Text(
             text = text,
-            color = Color(appearance.textColor),
+            color = textColor,
             fontSize = fontSize * appearance.fontScale,
             fontWeight = FontWeight.SemiBold,
             modifier = styled
@@ -313,19 +341,21 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                 }
             }
 
-            // Border
+            // Text border — an outline STROKE around the letters themselves
+            // (v1.1.12: NOT the background box border the user originally meant).
             item {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Border", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("Text Border (Outline)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Switch(checked = appearance.showBorder, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_SHOW_BORDER] = it } })
                     }
                     if (appearance.showBorder) {
-                        Text("Border Width — ${appearance.borderWidthDp}dp", style = MaterialTheme.typography.labelMedium)
+                        Text("The letters cover themselves with a thick outline — strength adjustable", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Outline Strength — ${appearance.borderWidthDp}dp", style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = appearance.borderWidthDp.toFloat(),
                             onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_BORDER_WIDTH] = v.toInt() } },
-                            valueRange = 1f..4f
+                            valueRange = 1f..6f
                         )
                     }
                 }

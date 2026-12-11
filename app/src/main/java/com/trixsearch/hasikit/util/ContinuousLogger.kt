@@ -170,8 +170,14 @@ object ContinuousLogger {
     }
 
     /**
-     * Zip every .txt in the log dir into `hasikit_logs.zip` in cacheDir — the
+     * Zip every .txt in the log dir into a TIMESTAMPED archive in cacheDir — the
      * attachment the TDLib Sender (Module 4) ships to the developer.
+     *
+     * v1.1.12 (request: "on the time of generating logs its name should be with
+     * timestamp so we know when a person sends the log and how much updated the
+     * log is"): the name is `hasikitlogs<yyyyMMdd_HHmmss>.zip` (e.g.
+     * hasikitlogs20261212_104230.zip) — the send time is now readable from the
+     * filename itself, and two zips from the same second never collide.
      * Returns the zip file, or null when nothing to send / zipping failed.
      */
     fun zipLogs(): File? {
@@ -182,7 +188,8 @@ object ContinuousLogger {
             return null
         }
         return runCatching {
-            val zip = File(ctx.cacheDir, "hasikit_logs.zip")
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val zip = File(ctx.cacheDir, "hasikitlogs$stamp.zip")
             if (zip.exists()) zip.delete()
             ZipOutputStream(zip.outputStream().buffered()).use { out ->
                 files.forEach { f ->

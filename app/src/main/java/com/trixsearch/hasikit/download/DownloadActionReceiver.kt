@@ -17,6 +17,12 @@ private const val TAG = "DownloadActionReceiver"
  * intent carries the videoId that uniquely identifies the transfer. All three
  * delegate to HasikitDownloadManager, which owns the WorkManager job, the
  * TDLib transfer and the Room task row.
+ *
+ * v1.1.12: the three actions now manage the notification lifecycle through
+ * DownloadNotifs — Pause REPLACES the foreground card with the Paused card
+ * (working Resume + Stop), Resume clears the cards for the restarted worker's
+ * own foreground card, Stop clears everything. Only a card with NO live task
+ * behind it (a ghost) is simply dismissed.
  */
 @AndroidEntryPoint
 class DownloadActionReceiver : BroadcastReceiver() {
@@ -25,46 +31,42 @@ class DownloadActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val videoId = intent.getStringExtra(KEY_VIDEO_ID) ?: return
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        // v1.1.7 (issue #15 pt.27): STATE-AWARE actions. A notification that outlived its
-        // worker (the "ghost downloading" card) must not pretend to pause/stop a dead
-        // transfer — if no active task exists behind the videoId, the buttons just
-        // dismiss the notification. Fixes "stop and pause don't work" after completion.
         val active = downloadManager.isDownloadActive(videoId)
         when (intent.action) {
             ACTION_PAUSE -> {
                 if (active) {
                     Log.d(TAG, "notification PAUSE videoId=$videoId")
+                    // The manager cancels the worker and posts the PAUSED card on the
+                    // SAME slot — do NOT cancel here (that would kill the fresh card).
                     downloadManager.pauseDownload(videoId)
                 } else {
+                    // Ghost card (worker already gone) — just dismiss it.
                     Log.d(TAG, "notification PAUSE ignored — no active task videoId=$videoId")
+                    DownloadNotifs.cancelSlots(context, videoId)
                 }
             }
             ACTION_RESUME -> {
                 if (active) {
                     Log.d(TAG, "notification RESUME videoId=$videoId")
+                    // Manager clears the Paused card; the re-enqueued worker posts its
+                    // own foreground progress card on the same slot.
                     downloadManager.resumeDownloadById(videoId)
                 } else {
                     Log.d(TAG, "notification RESUME ignored — no active task videoId=$videoId")
+                    DownloadNotifs.cancelSlots(context, videoId)
                 }
             }
             ACTION_STOP -> {
                 if (active) {
                     Log.d(TAG, "notification STOP videoId=$videoId")
-                    downloadManager.stopDownload(videoId)
+                    downloadManager.stopDownload(videoId) // clears both slots itself
                 } else {
                     Log.d(TAG, "notification STOP ignored — no active task videoId=$videoId")
+                    DownloadNotifs.cancelSlots(context, videoId)
                 }
             }
             else -> Log.w(TAG, "unknown action ${intent.action}")
         }
-        // v1.1.6: cancel ONLY this video's notification slot. The old code cancelled
-        // the single SHARED progress id (1001), which — while another video's worker
-        // still ran as a foreground service — tore down that service and killed the
-        // queued worker with it (issue #13: "it doesn't start the next one").
-        // v1.1.7: BOTH slots (progress + completed) go — whatever is on screen leaves.
-        runCatching { nm.cancel(com.trixsearch.hasikit.download.downloadNotificationId(videoId)) }
-        runCatching { nm.cancel(com.trixsearch.hasikit.download.downloadCompletedNotificationId(videoId)) }
     }
 
     companion object {

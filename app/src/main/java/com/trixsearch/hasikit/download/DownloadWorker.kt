@@ -1,10 +1,7 @@
 package com.trixsearch.hasikit.download
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
@@ -53,7 +50,6 @@ private const val STALL_THRESHOLD = 5
 // W8 fix: Result.retry() was never called — the configured exponential backoff was dead
 // config. Now transient failures retry up to this many attempts.
 private const val MAX_RETRY_ATTEMPTS = 3
-private const val DOWNLOAD_CHANNEL_ID = "hasikit_downloads"
 // v1.1.6 (issue #13): PER-VIDEO foreground notification ids. The old single shared
 // id (1001) meant every active worker fought over ONE notification: completing
 // worker A cancelled the shared notification, which killed the WorkManager
@@ -271,7 +267,9 @@ class DownloadWorker @AssistedInject constructor(
                         )
                     }
                     // v1.1.4: final state says DOWNLOADED, not "Downloading…"
-                    showCompletedNotification(title)
+                    // v1.1.12: posts the completed card AND cancels the stuck
+                    // "Downloading 98-99%" progress slot — one card per video, final state shown.
+                    DownloadNotifs.postCompletedCard(context, videoId, title)
                     return Result.success(workDataOf(KEY_LOCAL_PATH to destPath))
                 }
 
@@ -328,6 +326,9 @@ class DownloadWorker @AssistedInject constructor(
 
     private suspend fun fail(reason: String): Result {
         Log.e(TAG, "fail reason=$reason videoId=$videoId")
+        // v1.1.12: a terminal failure clears the worker's cards — the shade must
+        // never keep a "downloading" ghost for a transfer that is already dead.
+        DownloadNotifs.cancelSlots(context, videoId)
         // v1.1.5: a late worker failure must NOT clobber an already-completed
         // download — after watching a fully downloaded video the main screen kept
         // showing "Failed" because a stale/stalled worker overwrote the COMPLETED
@@ -345,36 +346,14 @@ class DownloadWorker @AssistedInject constructor(
 
     // ── Foreground notification (P1 Downloads UX) ─────────────────────────────
 
-    /**
-     * v1.1.4: the saved app language — notifications follow it (Hindi by
-     * default, request: "the app and all of its notification is majorly based on
-     * Hindi language only"). Read from the same SharedPreferences the language
-     * screen writes.
-     */
-    private fun notificationLanguage(): AppLanguage {
-        val code = context.getSharedPreferences("hasikit_lang_prefs", Context.MODE_PRIVATE)
-            .getString("app_language_code", AppLanguage.HINDI.code) ?: AppLanguage.HINDI.code
-        return AppLanguage.fromCode(code)
-    }
-
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(DOWNLOAD_CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        DOWNLOAD_CHANNEL_ID,
-                        tStatic(notificationLanguage(), "notif_channel_downloads"),
-                        NotificationManager.IMPORTANCE_LOW
-                    )
-                )
-            }
-        }
-    }
+    // ── Foreground notification (P1 Downloads UX) ─────────────────────────────
+    // v1.1.12 (DRY): every notification helper now lives in DownloadNotifs — the
+    // language resolution, channel, completed card and slot cancelling are shared
+    // with DownloadActionReceiver and HasikitDownloadManager. This worker only
+    // builds the ONGOING foreground progress card (it owns setForeground semantics).
 
     /** Pause/Stop notification action buttons (v1.1.4 request). */
     private fun actionButtons(): List<NotificationCompat.Action> {
-        val lang = notificationLanguage()
         val pausePi = PendingIntent.getBroadcast(
             context, videoId.hashCode(),
             com.trixsearch.hasikit.download.DownloadActionReceiver.pauseIntent(context, videoId),
@@ -385,6 +364,7 @@ class DownloadWorker @AssistedInject constructor(
             com.trixsearch.hasikit.download.DownloadActionReceiver.stopIntent(context, videoId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val lang = DownloadNotifs.language(context)
         return listOf(
             NotificationCompat.Action(0, tStatic(lang, "notif_pause"), pausePi),
             NotificationCompat.Action(0, tStatic(lang, "notif_stop"), stopPi)
@@ -392,9 +372,9 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     private fun createForegroundInfo(title: String, progressPct: Int): androidx.work.ForegroundInfo {
-        ensureChannel()
-        val lang = notificationLanguage()
-        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+        DownloadNotifs.ensureChannel(context)
+        val lang = DownloadNotifs.language(context)
+        val notification = NotificationCompat.Builder(context, DownloadNotifs.CHANNEL_ID)
             .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
             .setContentTitle(tStatic(lang, "notif_downloading").replace("%1", title))
             .setOngoing(true)
@@ -412,36 +392,6 @@ class DownloadWorker @AssistedInject constructor(
             )
         } else {
             androidx.work.ForegroundInfo(notifId, notification)
-        }
-    }
-
-    /**
-     * v1.1.6 (issue #13): the SAME per-video notification the progress bar lived in
-     * flips to "Downloaded: <title>" — updated in place (Metrolist-style completed
-     * handling), never cancelled while the transfer owns it. Non-ongoing, silent,
-     * auto-cancel on tap; progress bar removed by posting without setProgress.
-     */
-    private fun showCompletedNotification(title: String) {
-        ensureChannel()
-        val lang = notificationLanguage()
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // v1.1.7 (issue #15 pt.27): own id — FGS teardown can't touch this slot.
-        val notifId = downloadCompletedNotificationId(videoId)
-        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
-            .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
-            .setContentTitle(tStatic(lang, "notif_download_complete"))
-            .setContentText(tStatic(lang, "notif_downloaded").replace("%1", title))
-            .setAutoCancel(true)
-            .setSilent(true)
-            .setOngoing(false)
-            .build()
-        runCatching {
-            // Post on the worker's own completed id → the shade shows ONE notification per video
-            // whose state flips from progress → completed (request: same notification).
-            // A tiny repost delay keeps the FGS teardown from swallowing the final state.
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                runCatching { nm.notify(notifId, notification) }
-            }, 400L)
         }
     }
 

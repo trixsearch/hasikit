@@ -138,6 +138,9 @@ fun NavGraph(
             LanguageScreen(navController)
         }
         // Advanced Settings sub-screen wired into nav graph
+        composable(com.trixsearch.hasikit.ui.navigation.Screen.Logs.route) {
+            com.trixsearch.hasikit.ui.screens.settings.LogsScreen(navController)
+        }
         composable(Screen.AdvancedSettings.route) {
             AdvancedSettingsScreen(navController)
         }
@@ -164,9 +167,6 @@ fun NavGraph(
         }
         composable(Screen.PlayerSettings.route) {
             com.trixsearch.hasikit.ui.screens.settings.PlayerSettingsScreen(navController)
-        }
-        composable(Screen.HapticsSettings.route) {
-            com.trixsearch.hasikit.ui.screens.settings.HapticsSettingsScreen(navController)
         }
         composable(Screen.DownloadsSettings.route) {
             com.trixsearch.hasikit.ui.screens.settings.DownloadsSettingsScreen(navController)

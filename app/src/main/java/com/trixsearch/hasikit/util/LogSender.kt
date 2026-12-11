@@ -66,8 +66,8 @@ object LogSender {
         sendScope.launch {
             _state.value = SendState.Sending
             _state.value = try {
-                sendLogs(context, clientService)
-                SendState.Sent("hasikit_logs.zip")
+                val zip = sendLogs(context, clientService)
+                SendState.Sent(zip?.name ?: "hasikitlogs.zip")
             } catch (t: Throwable) {
                 Log.w(TAG, "sendLogs failed: ${t.message}")
                 ContinuousLogger.log(TAG, "sendLogs FAILED: ${t.message}")
@@ -85,8 +85,8 @@ object LogSender {
      * The actual send: zip → SearchPublicChat → SendMessage(document) → delete zip.
      * Suspend, runs on the caller's dispatcher (IO from [sendLogsAsync]).
      */
-    private suspend fun sendLogs(context: Context, clientService: TelegramClientService) {
-        // 1. Zip all .txt files in the hasikit_logs dir into cacheDir.
+    private suspend fun sendLogs(context: Context, clientService: TelegramClientService): File? {
+        // 1. Zip all .txt files in the hasikit_logs dir into cacheDir (timestamped name).
         val zip = ContinuousLogger.zipLogs()
             ?: throw IllegalStateException("No log files to send")
 
@@ -106,10 +106,10 @@ object LogSender {
         } finally {
             // 4. Delete the zip from cacheDir after sending (success OR failure).
             if (zip.exists()) {
-                val deleted = zip.delete()
-                Log.d(TAG, "zip deleted from cache (ok=$deleted)")
+                Log.d(TAG, "zip ${zip.name} sent — deleting from cache (ok=${zip.delete()})")
             }
         }
+        return zip
     }
 
     private fun buildCaption(): String =

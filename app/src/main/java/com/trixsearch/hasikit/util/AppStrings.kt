@@ -119,6 +119,45 @@ object AppStrings {
         "changelog_refresh" to "Refresh",
         "share_this_apk" to "Share this APK",
         "share_this_apk_hint" to "Send the installed Hasikit APK to anyone",
+        // v1.1.12 — Updates screen (Metrolist parity)
+        "update_settings_group" to "Update Settings",
+        "auto_check_updates" to "Automatically check for updates",
+        "auto_check_updates_hint" to "Checks for new versions in the background",
+        "notify_update_available" to "Update notification",
+        "notify_update_available_hint" to "Notify when a new version is found",
+        "android_notif_settings" to "Android notification settings",
+        "android_notif_settings_hint" to "Open Hasikit's system notification settings",
+        "view_changelog" to "View changelog",
+        "changelog_loading" to "Loading changelog…",
+        "changelog_versions_loaded" to "%1 versions",
+        "last_check_prefix" to "Last checked:",
+        "last_check_never" to "never",
+        // v1.1.12 — update-available system notification
+        "notif_channel_updates" to "Updates",
+        "notif_update_title" to "Update available: v%1",
+        "notif_update_body" to "A new version of Hasikit is ready to install",
+        // v1.1.12 — About (creator contact rows)
+        "about_creator" to "Creator",
+        "email_row" to "Email",
+        // v1.1.12 — in-app log viewer (Advanced → Logs)
+        "settings_logs" to "Logs",
+        "logs_size_row" to "%1 of logs on device",
+        "logs_total_row" to "%1 files · %2",
+        "logs_rotation_hint" to "Rotating log files (2 MB each, max 3 kept)",
+        "logs_share_zip" to "Share logs (zip)",
+        "logs_share_zip_hint" to "Timestamped zip via the share sheet",
+        "logs_send_bot" to "Send logs to maintainer",
+        "logs_send_bot_hint" to "The zip goes to @hasikit_m_bot on Telegram",
+        "logs_clear" to "Clear logs",
+        "logs_clear_hint" to "Delete every log file",
+        "logs_clear_confirm_title" to "Clear all logs?",
+        "logs_clear_confirm_body" to "The rotating log files are deleted immediately; new logs start right away.",
+        "logs_cleared_toast" to "Logs cleared",
+        "logs_sent_ok" to "Logs sent to the maintainer",
+        "logs_sent_failed" to "Could not send logs: %1",
+        "logs_empty" to "No log files yet",
+        "log_files_header" to "Log files",
+        "logs_viewer_newest_first" to "Newest lines first (last 64 KB)",
         "use_external_player" to "Use external player",
         "use_external_player_hint" to "Videos open in the player app you pick instead of Hasikit's built-in player",
         "external_player_app" to "External player app",
@@ -371,6 +410,8 @@ object AppStrings {
         "notif_downloaded" to "Downloaded: %1",
         "notif_pause" to "Pause",
         "notif_stop" to "Stop",
+        "notif_paused" to "Paused: %1",
+                "notif_resume" to "Resume",
     )
 
     /** Hindi — complete. */
@@ -450,6 +491,45 @@ object AppStrings {
         "changelog_refresh" to "रिफ्रेश",
         "share_this_apk" to "यह APK शेयर करें",
         "share_this_apk_hint" to "इंस्टॉल किया हुआ Hasikit APK किसी को भी भेजें",
+        // v1.1.12 — अपडेट स्क्रीन (Metrolist-समता)
+        "update_settings_group" to "अपडेट सेटिंग्स",
+        "auto_check_updates" to "अपडेट के लिए स्वतः जाँच करें",
+        "auto_check_updates_hint" to "बैकग्राउंड में नए वर्शन की जाँच होती रहती है",
+        "notify_update_available" to "अपडेट सूचना",
+        "notify_update_available_hint" to "नया वर्शन मिलने पर सूचना मिलेगी",
+        "android_notif_settings" to "Android सूचना सेटिंग्स",
+        "android_notif_settings_hint" to "Hasikit की सिस्टम सूचना सेटिंग्स खोलें",
+        "view_changelog" to "चेंजलॉग देखें",
+        "changelog_loading" to "चेंजलॉग लोड हो रहा है…",
+        "changelog_versions_loaded" to "%1 वर्शन",
+        "last_check_prefix" to "पिछली जाँच:",
+        "last_check_never" to "अभी तक नहीं",
+        // v1.1.12 — अपडेट-उपलब्ध सिस्टम सूचना
+        "notif_channel_updates" to "अपडेट",
+        "notif_update_title" to "अपडेट उपलब्ध: v%1",
+        "notif_update_body" to "Hasikit का नया वर्शन इंस्टॉल के लिए तैयार है",
+        // v1.1.12 — ऐप के बारे में (निर्माता संपर्क पंक्तियाँ)
+        "about_creator" to "निर्माता",
+        "email_row" to "ईमेल",
+        // v1.1.12 — ऐप-के-भीतर लॉग दर्शक (उन्नत → लॉग्स)
+        "settings_logs" to "लॉग्स",
+        "logs_size_row" to "डिवाइस पर %1 के लॉग्स",
+        "logs_total_row" to "%1 फ़ाइलें · %2",
+        "logs_rotation_hint" to "घूमती लॉग फ़ाइलें (प्रत्येक 2 MB, अधिकतम 3 रखी जाती हैं)",
+        "logs_share_zip" to "लॉग्स साझा करें (ज़िप)",
+        "logs_share_zip_hint" to "टाइमस्टैम्प वाली ज़िप, शेयर शीट से",
+        "logs_send_bot" to "लॉग्स मेंटेनर को भेजें",
+        "logs_send_bot_hint" to "ज़िप Telegram पर @hasikit_m_bot को जाती है",
+        "logs_clear" to "लॉग्स मिटाएँ",
+        "logs_clear_hint" to "सभी लॉग फ़ाइलें मिटा देता है",
+        "logs_clear_confirm_title" to "सभी लॉग्स मिटाएँ?",
+        "logs_clear_confirm_body" to "घूमती लॉग फ़ाइलें तुरंत मिट जाएँगी; नए लॉग उसी क्षण शुरू हो जाएँगे।",
+        "logs_cleared_toast" to "लॉग्स मिटा दिए गए",
+        "logs_sent_ok" to "लॉग्स मेंटेनर को भेज दिए गए",
+        "logs_sent_failed" to "लॉग्स नहीं भेज पाए: %1",
+        "logs_empty" to "अभी कोई लॉग फ़ाइल नहीं",
+        "log_files_header" to "लॉग फ़ाइलें",
+        "logs_viewer_newest_first" to "नई पंक्तियाँ सबसे पहले (अंतिम 64 KB)",
         "use_external_player" to "एक्सटर्नल प्लेयर उपयोग करें",
         "use_external_player_hint" to "वीडियो Hasikit के बिल्ट-इन प्लेयर की जगह आपके चुने हुए प्लेयर ऐप में खुलेंगे",
         "external_player_app" to "एक्सटर्नल प्लेयर ऐप",
@@ -687,6 +767,8 @@ object AppStrings {
         "notif_downloaded" to "डाउनलोड हो गया: %1",
         "notif_pause" to "रोकें",
         "notif_stop" to "बंद करें",
+        "notif_paused" to "रोका गया: %1",
+                "notif_resume" to "जारी रखें",
     )
 
     /** Marathi. */
@@ -906,6 +988,8 @@ object AppStrings {
         "notif_downloaded" to "डाउनलोड झाले: %1",
         "notif_pause" to "थांबा",
         "notif_stop" to "थांबवा",
+        "notif_paused" to "थांबवले: %1",
+                "notif_resume" to "पुन्हा सुरू",
     )
 
     /** Tamil. */
@@ -1125,6 +1209,8 @@ object AppStrings {
         "notif_downloaded" to "பதிவிறக்கமானது: %1",
         "notif_pause" to "இடைநிறுத்து",
         "notif_stop" to "நிறுத்து",
+        "notif_paused" to "இடைநிறுத்தப்பட்டது: %1",
+                "notif_resume" to "தொடரவும்",
     )
 
     /** Telugu. */
@@ -1344,6 +1430,8 @@ object AppStrings {
         "notif_downloaded" to "డౌన్‌లోడ్ అయింది: %1",
         "notif_pause" to "పాజ్",
         "notif_stop" to "ఆపు",
+        "notif_paused" to "ఆపివేయబడింది: %1",
+                "notif_resume" to "కొనసాగించు",
     )
 
     /** Kannada. */
@@ -1563,6 +1651,8 @@ object AppStrings {
         "notif_downloaded" to "ಡೌನ್‌ಲೋಡ್ ಆಗಿದೆ: %1",
         "notif_pause" to "ವಿರಾಮ",
         "notif_stop" to "ನಿಲ್ಲಿಸಿ",
+        "notif_paused" to "ವಿರಾಮಗೊಂಡಿದೆ: %1",
+                "notif_resume" to "ಮುಂದುವರಿಸು",
     )
 
     /** Malayalam. */
@@ -1782,6 +1872,8 @@ object AppStrings {
         "notif_downloaded" to "ഡൗൺലോഡ് ചെയ്തു: %1",
         "notif_pause" to "താൽക്കാലികമായി നിർത്തുക",
         "notif_stop" to "നിർത്തുക",
+        "notif_paused" to "താൽക്കാലികമായി നിർത്തി: %1",
+                "notif_resume" to "തുടരുക",
     )
 
     /** Gujarati. */
@@ -2001,6 +2093,8 @@ object AppStrings {
         "notif_downloaded" to "ડાઉનલોડ થયું: %1",
         "notif_pause" to "થોભો",
         "notif_stop" to "બંધ કરો",
+        "notif_paused" to "અમુક સમય માટે બંધ: %1",
+                "notif_resume" to "ફરી શરૂ",
     )
 
     /** Punjabi. */
@@ -2220,6 +2314,8 @@ object AppStrings {
         "notif_downloaded" to "ਡਾਊਨਲੋਡ ਹੋ ਗਿਆ: %1",
         "notif_pause" to "ਰੋਕੋ",
         "notif_stop" to "ਬੰਦ ਕਰੋ",
+        "notif_paused" to "ਰੋਕਿਆ ਗਿਆ: %1",
+                "notif_resume" to "ਜਾਰੀ ਰੱਖੋ",
     )
 
     /** Bengali. */
@@ -2439,6 +2535,8 @@ object AppStrings {
         "notif_downloaded" to "ডাউনলোড হয়েছে: %1",
         "notif_pause" to "বিরতি",
         "notif_stop" to "বন্ধ করুন",
+        "notif_paused" to "থামানো হয়েছে: %1",
+                "notif_resume" to "আবার শুরু",
     )
 
     val dictionaries: Map<String, Map<String, String>> = mapOf(
