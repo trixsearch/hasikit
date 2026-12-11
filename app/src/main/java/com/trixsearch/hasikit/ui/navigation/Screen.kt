@@ -17,8 +17,16 @@ sealed class Screen(val route: String) {
     object Language : Screen("language")
     // Advanced Settings sub-screen for dangerous/advanced options
     object AdvancedSettings : Screen("advanced_settings")
-    // Storage Management sub-screen under Advanced Settings
-    object StorageManagement : Screen("storage_management")
+    // Storage Management sub-screen under Advanced Settings.
+    // v1.1.9: optional ?highlight=true — the Downloads settings "Show in Gallery"
+    // hyperlink navigates here with the toggle pre-scrolled and highlighted 2 s.
+    object StorageManagement : Screen("storage_management?highlight={highlight}") {
+        /** Plain route (no highlight). */
+        fun plainRoute(): String = "storage_management"
+
+        /** Route with the gallery-toggle highlight request. */
+        fun highlightRoute(): String = "storage_management?highlight=true"
+    }
     // v1.1.6: subtitle appearance customization (background/radius/border/shadow/color/size)
     object SubtitleAppearance : Screen("subtitle_appearance")
     // v1.1.8 (issue #17 — Metrolist structure): dedicated per-category settings

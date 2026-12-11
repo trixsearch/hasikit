@@ -101,8 +101,17 @@ class PlayerViewModel @Inject constructor(
 
         val existing = telegramClientService.getFile(fileId)
         if (existing?.local?.isDownloadingCompleted == true && existing.local.path.isNotBlank()) {
-            Log.d(TAG, "resolvePlayUrl fileId=$fileId already complete path=${existing.local.path}")
-            return@withContext "file://${existing.local.path}"
+            // v1.1.9: TDLib's DB can claim a file is fully downloaded while the bytes
+            // were evicted/cleared (Clear Player Cache, cache eviction between runs).
+            // Playing a vanished path made ExoPlayer fail instantly ("file not found"
+            // error overlay). The path is VERIFIED now — a missing file falls through
+            // to the streaming URI, which re-downloads from offset 0.
+            val pathExists = java.io.File(existing.local.path).exists()
+            Log.d(TAG, "resolvePlayUrl fileId=$fileId complete path=${existing.local.path} exists=$pathExists")
+            if (pathExists) {
+                return@withContext "file://${existing.local.path}"
+            }
+            com.trixsearch.hasikit.util.DiagLog.log(TAG, "resolvePlayUrl fileId=$fileId — TDLib says complete but the file is MISSING; re-streaming")
         }
 
         val ext = fileName.substringAfterLast('.', "").takeIf { it.isNotBlank() }

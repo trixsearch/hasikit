@@ -9,11 +9,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -24,8 +27,13 @@ import androidx.core.content.FileProvider
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.Video
+import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
 import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.Formatters
+import com.trixsearch.hasikit.util.t
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -142,9 +150,12 @@ fun VideoActionsSheet(
             // video to an external player app (VLC, MX Player…) when the in-app
             // player can't handle it. Uses the downloaded file if present, else the
             // Telegram message link.
+            // v1.1.9: remembers the chosen app (tick in the Open-with dialog) —
+            // remembered choice changeable in Player Settings.
+            val openWith = rememberOpenWithFlow(context)
             SheetAction(Icons.Default.OpenInNew, "Open in (other app)") {
                 onDismiss()
-                openInExternalPlayer(context, video)
+                openWith(video)
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -158,6 +169,10 @@ fun VideoActionsSheet(
  *  - neither         → a hint that the file must be downloaded first
  * v1.1.8 (issue #17): [packageName] pins the hand-off to ONE chosen player app
  * ("Use External Player" setting); null/blank keeps the chooser.
+ *
+ * v1.1.9: when [packageName] is pinned the intent targets that app DIRECTLY
+ * (setPackage) so the remembered/selected player really opens the file — the old
+ * chooser-every-time behaviour is what made it look like the setting was ignored.
  */
 fun openInExternalPlayer(context: Context, video: Video, packageName: String? = null) {
     try {
@@ -174,15 +189,140 @@ fun openInExternalPlayer(context: Context, video: Video, packageName: String? = 
             Toast.makeText(context, "Download the video first to open it in another app", Toast.LENGTH_SHORT).show()
             return
         }
-        if (!packageName.isNullOrBlank()) {
+        if (!packageName.isNullOrBlank() && intent.`package` == packageName) {
+            // Direct launch — the remembered/chosen player app, no chooser.
             context.startActivity(intent)
         } else {
             context.startActivity(Intent.createChooser(intent, "Open in"))
         }
+        com.trixsearch.hasikit.util.ContinuousLogger.log(
+            "ExternalPlayer",
+            "ACTION_VIEW opened video=${video.id} pinned=${packageName ?: "chooser"} downloaded=${video.isDownloaded}"
+        )
     } catch (e: Exception) {
         Toast.makeText(context, "No app can open this video: ${e.message}", Toast.LENGTH_SHORT).show()
+        com.trixsearch.hasikit.util.ContinuousLogger.log(
+            "ExternalPlayer",
+            "ACTION_VIEW FAILED video=${video.id} error=${e.message}"
+        )
     }
 }
+
+/**
+ * v1.1.9: one entry point for the "Open in" flow with the remember-my-choice tick.
+ *
+ *  - a remembered player exists → it opens straight away (no questions asked)
+ *  - nothing remembered → the Open-with DIALOG: EVERY video-capable app on the device
+ *    (thanks to the manifest's new <queries> declaration) + a "Remember my choice"
+ *    checkbox; when ticked the picked app is persisted to the same DataStore key the
+ *    "Use External Player" setting uses, and the choice can be changed any time from
+ *    Player Settings → "Open in other app (selection)".
+ */
+@Composable
+fun rememberOpenWithFlow(context: Context): (Video) -> Unit {
+    val remembered by context.settingsDataStore.data
+        .map { com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.chosenPackage(it) }
+        .collectAsState(initial = com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.ASK_EVERY_TIME)
+    val scope = rememberCoroutineScope()
+    var pendingVideo by remember { mutableStateOf<Video?>(null) }
+
+    val launch: (Video) -> Unit = { video ->
+        if (remembered.isNotBlank()) {
+            openInExternalPlayer(context, video, remembered)
+        } else {
+            pendingVideo = video
+        }
+    }
+
+    pendingVideo?.let { video ->
+        OpenWithDialog(
+            video = video,
+            onPick = { pkg, remember ->
+                scope.launch {
+                    if (remember && pkg.isNotBlank()) {
+                        context.settingsDataStore.edit {
+                            it[com.trixsearch.hasikit.ui.screens.settings.ExternalPlayerStore.KEY_PACKAGE] = pkg
+                        }
+                    }
+                }
+                openInExternalPlayer(context, video, pkg.ifBlank { null })
+                pendingVideo = null
+            },
+            onDismiss = { pendingVideo = null }
+        )
+    }
+
+    return launch
+}
+
+/** v1.1.9: the Open-with dialog — every video-capable app + "Remember my choice". */
+@Composable
+private fun OpenWithDialog(
+    video: Video,
+    onPick: (packageName: String, remember: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var rememberChoice by remember { mutableStateOf(true) }
+    val apps = remember { videoCapableApps(context) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.OpenInNew, null) },
+        title = { Text(t("open_with")) },
+        text = {
+            Column {
+                if (apps.isEmpty()) {
+                    Text(t("external_player_none_found"), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        apps.forEach { (pkg, label) ->
+                            ListItem(
+                                headlineContent = { Text(label) },
+                                leadingContent = { Icon(Icons.Default.PlayCircle, null) },
+                                modifier = Modifier.clickable {
+                                    Haptics.tap()
+                                    onPick(pkg, rememberChoice)
+                                }
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 6.dp)
+                    ) {
+                        Checkbox(checked = rememberChoice, onCheckedChange = { rememberChoice = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("open_with_remember"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(t("cancel")) }
+        }
+    )
+}
+
+/** v1.1.9: ALL video-capable apps on this device (deduped per package, self excluded).
+ *  The manifest's <queries> block makes these packages VISIBLE on Android 11+. */
+fun videoCapableApps(context: Context): List<Pair<String, String>> =
+    runCatching {
+        val probe = Intent(Intent.ACTION_VIEW).apply { setDataAndType(android.net.Uri.parse("content://media/video.mp4"), "video/*") }
+        context.packageManager.queryIntentActivities(probe, 0)
+            .filter { it.activityInfo?.packageName != context.packageName }
+            .sortedBy { it.loadLabel(context.packageManager).toString().lowercase() }
+            .distinctBy { it.activityInfo?.packageName }
+            .mapNotNull { ri ->
+                ri.activityInfo?.packageName?.let { pkg ->
+                    pkg to ri.loadLabel(context.packageManager).toString()
+                }
+            }
+    }.getOrDefault(emptyList())
 
 @Composable
 private fun SheetAction(

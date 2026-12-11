@@ -28,17 +28,20 @@ object WindowMath {
     data class Request(val offset: Long, val limit: Long)
 
     /**
-     * The window to request so that reading at [position] is covered with read-ahead.
-     * Always requests [position, position + windowBytes).
+     * The window to request so that reading at [position] is covered with read-ahead:
+     * ALWAYS [position, position + windowBytes) — the download starts AT the read
+     * position, so the first bytes TDLib delivers are the ones the player needs right
+     * now (fastest possible open).
      *
-     * v1.1.7 (issue #15 pt.28): tail clamping — Matroska/MKV keeps its Cues seek
-     * index near the END of the file, and the extractor jumps there on the first
-     * seek (which includes restoring watch position). A window anchored at a
-     * near-end position must still cover the LAST bytes of the file, so when
-     * [position] sits inside the final window the request is re-anchored to
-     * [fileSize - window] and the tail (Cues + EOF) becomes readable. Without
-     * this, tail reads starved and ExoPlayer failed with error code 2000
-     * (IO_UNSPECIFIED from the byte-wait timeouts) on every MKV seek.
+     * v1.1.9 — REGRESSION FIX ("player worked till 1.1.3"): v1.1.7 "tail-clamped"
+     * this request to (fileSize - window) whenever position + window crossed the file
+     * end, meaning a tail read (Matroska Cues seek, watch-position restore near the
+     * end) downloaded an 8 MB window starting up to 8 MB BEFORE the read position —
+     * the bytes at the actual read head arrived only after almost the whole window,
+     * so the byte-wait timed out and ExoPlayer died with error 2000 on exactly the
+     * MKV/tail-seek cases the clamp meant to fix. Anchoring back at [position] (the
+     * v1.1.3 behaviour) serves the read head FIRST; TDLib simply stops at the file
+     * end, so end-of-file coverage needs no clamping at all.
      */
     @JvmStatic
     fun requestFor(
@@ -46,11 +49,9 @@ object WindowMath {
         windowBytes: Long = WINDOW_BYTES,
         fileSize: Long = -1L
     ): Request {
-        val offset = position.coerceAtLeast(0L)
-        val clamped = if (fileSize > 0 && offset + windowBytes > fileSize) {
-            (fileSize - windowBytes).coerceAtLeast(0L)
-        } else offset
-        return Request(offset = clamped, limit = windowBytes)
+        // fileSize kept for call-site compatibility; a window anchored at the read
+        // position already covers the file end when the position is near it.
+        return Request(offset = position.coerceAtLeast(0L), limit = windowBytes)
     }
 
     /**

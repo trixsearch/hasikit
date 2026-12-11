@@ -99,7 +99,10 @@ class SettingsViewModel @Inject constructor(
     private val telegramAuthRepository: TelegramAuthRepository,
     private val telegramSourceConfig: TelegramSourceConfig,
     // Injected for fetching user's joined Telegram chats
-    private val telegramClientService: TelegramClientService
+    private val telegramClientService: TelegramClientService,
+    // v1.1.9: injected so "Force Telegram Reset" also wipes the persisted SEARCH
+    // history (DataStore) — part of the full local wipe.
+    private val searchHistoryManager: com.trixsearch.hasikit.search.SearchHistoryManager
 ) : ViewModel() {
 
     // Theme — stored in the same DataStore as MainActivity reads
@@ -556,7 +559,21 @@ class SettingsViewModel @Inject constructor(
     fun forceDeleteSession() {
         viewModelScope.launch {
             Log.d(TAG, "forceDeleteSession")
+            com.trixsearch.hasikit.util.ContinuousLogger.log(
+                TAG, "user action: FORCE DELETE ALL DATA — wiping TDLib db + app history + search history"
+            )
+            // v1.1.9 FIX ("forcing telegram to delete all data is not working —
+            // after sign-out and sign-in the app history AND search history are
+            // still there"): the old reset only deleted the TDLib database, so the
+            // app-side Room rows (watch history, watch progress, favorites,
+            // watch-later, video metadata, download rows) and the persisted SEARCH
+            // history all survived it. The wipe now covers EVERY user-generated
+            // trace: TDLib dir + every app table + the search-history DataStore.
+            // Downloaded FILES on disk are left to "Clear Downloads" (user content).
             telegramAuthRepository.forceDeleteSession()
+            repository.wipeLocalUserData()
+            searchHistoryManager.clear()
+            downloadManager.reconcileNow()
         }
     }
 
@@ -792,7 +809,7 @@ fun SettingsScreen(
                         "haptics" -> Screen.HapticsSettings.route
                         "downloads" -> Screen.DownloadsSettings.route
                         // storage things ALL live in Storage Management now
-                        "storage" -> Screen.StorageManagement.route
+                        "storage" -> Screen.StorageManagement.plainRoute()
                         "appearance" -> Screen.AppearanceSettings.route
                         "language" -> Screen.Language.route
                         // all Update settings live in the Updates screen now
@@ -1265,7 +1282,13 @@ internal fun DownloadsSection(
     // itself now lives in the STORAGE section (Metrolist structure, request:
     // "maybe save to gallery option is not inside Storage option same as
     // Metrolist … there must not be two of similar settings").
-    galleryVisible: Boolean = false
+    galleryVisible: Boolean = false,
+    // v1.1.9: when the Download Location row is locked (gallery off), the hint shows
+    // a "Show in Gallery" HYPERLINK that opens Storage Management directly at that
+    // toggle, highlighted for 2 seconds (request: "Make Hyperlink of Show in gallery
+    // to open Storage settings and directly go to the show in gallery option and
+    // highlight it for 2 seconds").
+    onOpenStorageSettings: (() -> Unit)? = null
 ) {
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -1291,13 +1314,35 @@ internal fun DownloadsSection(
                 )
             },
             supportingContent = {
-                Text(
-                    if (galleryVisible) displayPath
-                    else t("download_location_locked"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (galleryVisible) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
+                if (galleryVisible) {
+                    Text(
+                        displayPath,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column {
+                        Text(
+                            t("download_location_locked"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                        if (onOpenStorageSettings != null) {
+                            // v1.1.9: the hyperlink — jumps into Storage Management,
+                            // scrolls to the Show-in-Gallery toggle and highlights it 2 s.
+                            Text(
+                                "$galleryLabel →",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clickable { Haptics.tap(); onOpenStorageSettings() }
+                            )
+                        }
+                    }
+                }
             },
             leadingContent = {
                 Icon(
@@ -1327,6 +1372,9 @@ internal fun DownloadsSection(
         )
     }
 }
+
+/** v1.1.9: the hyperlink label ("Show in Gallery" — links to the Storage screen). */
+private val galleryLabel: String get() = "Show in Gallery"
 
 /**
  * v1.1.5: whole-app TOUCH VIBRATION section (request: "add vibration in the whole

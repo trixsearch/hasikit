@@ -245,11 +245,10 @@ class TdlibStreamDataSource(
         opened = false
     }
 
-    /** Issues a TDLib DownloadFile window request at [at] with PLAYBACK priority. */
+    /** Issues a TDLib DownloadFile window request at [at] with PLAYBACK priority.
+     *  v1.1.9: the window is anchored AT the read position (see WindowMath.requestFor)
+     *  — the v1.1.7 tail-clamp regressed tail/MKV-Cues reads into timeouts. */
     private fun requestWindow(at: Long) {
-        // v1.1.7 (issue #15 pt.28): fileSize-aware (tail-clamped) window — see
-        // WindowMath.requestFor. Pass the KNOWN size so near-end reads (Matroska
-        // Cues, EOF probes) get a window that covers the file end.
         val request = WindowMath.requestFor(at, WindowMath.WINDOW_BYTES, fileSize)
         runBlocking {
             clientService.send(TdApi.DownloadFile(

@@ -28,6 +28,10 @@ object DiagLog {
         val stamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
             .format(java.util.Date())
         buffer.addLast("$stamp $tag: $message")
+        // v1.1.9: every diagnostic ALSO lands in the persistent rotating log file,
+        // so a crash report shows the full session context — one pipeline, one call
+        // site (DRY: callers keep calling DiagLog.log as before).
+        ContinuousLogger.log(tag, message)
     }
 
     /** The last [maxLines] diagnostic lines (oldest first). Empty when nothing was captured. */

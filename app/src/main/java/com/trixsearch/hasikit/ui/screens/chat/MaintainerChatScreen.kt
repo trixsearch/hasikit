@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +68,7 @@ import androidx.navigation.NavController
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.util.Haptics
+import com.trixsearch.hasikit.util.LogSender
 import com.trixsearch.hasikit.util.t
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -225,6 +229,16 @@ class MaintainerChatViewModel @Inject constructor(
         }
     }
 
+    /**
+     * v1.1.9 — MODULE 5 entry point: "Attach current logs" (the paperclip menu).
+     * Zips the rotating ContinuousLogger files and sends the archive to the
+     * developer's @trixsearch chat via the shared TDLib Sender (Module 4) — async
+     * in a coroutine, exactly like every other send here.
+     */
+    fun sendCurrentLogs() {
+        com.trixsearch.hasikit.util.LogSender.sendLogsAsync(appContext, telegramClientService)
+    }
+
     private fun queryDisplayName(uri: Uri): String? = try {
         appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -337,6 +351,31 @@ fun MaintainerChatScreen(
     val attachLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri -> uri?.let(viewModel::sendAttachment) }
+
+    // v1.1.9 — MODULE 5: "Attach current logs" in the attach menu. The paperclip
+    // now offers BOTH: pick any file, or ship the rotating log zip straight to the
+    // developer (@trixsearch) through the TDLib Sender (Module 4).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showAttachMenu by remember { mutableStateOf(false) }
+    val logSendState by LogSender.state.collectAsState()
+    // resolved in the composable body — t() is @Composable and cannot be called
+    // inside non-composable onClick lambdas.
+    val logsSendingText = t("logs_sending")
+    val logsSentText = t("logs_sent")
+    val logsFailedText = t("logs_send_failed")
+    androidx.compose.runtime.LaunchedEffect(logSendState) {
+        when (val s = logSendState) {
+            is LogSender.SendState.Sent -> {
+                Toast.makeText(context, logsSentText, Toast.LENGTH_SHORT).show()
+                LogSender.resetState()
+            }
+            is LogSender.SendState.Failed -> {
+                Toast.makeText(context, logsFailedText.replace("%1", s.reason), Toast.LENGTH_LONG).show()
+                LogSender.resetState()
+            }
+            else -> Unit
+        }
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -459,16 +498,52 @@ fun MaintainerChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // v1.1.4: Attach files (request) — any file type
-                    IconButton(
-                        onClick = { Haptics.tap(); runCatching { attachLauncher.launch("*/*") } },
-                        enabled = ui.botChatId != null
-                    ) {
-                        Icon(
-                            Icons.Default.AttachFile,
-                            contentDescription = t("chat_attach"),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    // v1.1.4: Attach files (request) — any file type.
+                    // v1.1.9 (Module 5): the paperclip opens a menu — pick any file,
+                    // or attach the CURRENT LOGS (zip of the rotating files) which the
+                    // TDLib Sender ships straight to the developer.
+                    Box {
+                        IconButton(
+                            onClick = { Haptics.tap(); showAttachMenu = true },
+                            enabled = ui.botChatId != null
+                        ) {
+                            Icon(
+                                Icons.Default.AttachFile,
+                                contentDescription = t("chat_attach"),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = showAttachMenu,
+                            onDismissRequest = { showAttachMenu = false }
+                        ) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(t("chat_attach")) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAttachMenu = false
+                                    runCatching { attachLauncher.launch("*/*") }
+                                }
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(t("attach_current_logs")) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.BugReport,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showAttachMenu = false
+                                    Toast.makeText(context, logsSendingText, Toast.LENGTH_SHORT).show()
+                                    viewModel.sendCurrentLogs()
+                                }
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = input,

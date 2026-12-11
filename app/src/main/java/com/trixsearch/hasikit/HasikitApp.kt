@@ -1,14 +1,24 @@
 package com.trixsearch.hasikit
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
+import com.trixsearch.hasikit.util.ContinuousLogger
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
 private const val TAG = "HasikitApp"
+
+/**
+ * v1.1.9: SharedPreferences file + key for the pending-crash flag.
+ * Written by the crash interceptor below, read by the startup crash prompt in
+ * MainActivity (Module 3).
+ */
+const val CRASH_PREFS = "hasikit_crash"
+const val KEY_HAS_PENDING_CRASH = "has_pending_crash"
 
 @HiltAndroidApp
 // Implement Configuration.Provider so WorkManager uses HiltWorkerFactory for DI injection
@@ -26,8 +36,12 @@ class HasikitApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "Application started — packageName=$packageName")
-        Log.d(TAG, "Android SDK=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MODEL}")
+        // ── MODULE 1: the continuous rotating logger — FIRST, so every later line
+        // (including the crash interceptor below) lands in the log file.
+        ContinuousLogger.init(this)
+        ContinuousLogger.log(TAG, "Application started — packageName=$packageName SDK=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MODEL}")
+        installCrashInterceptor()
+
         // v1.1.5: whole-app touch vibration — the haptics engine caches the Vibrator
         // and mirrors the enabled/level prefs (निम्न/मध्यम/उच्च/अति-उच्च) from DataStore.
         com.trixsearch.hasikit.util.Haptics.initialize(this)
@@ -39,6 +53,65 @@ class HasikitApp : Application(), Configuration.Provider {
         runCatching { com.trixsearch.hasikit.update.UpdateApkManager.cleanupStaleApks(this) }
             .onFailure { Log.w(TAG, "update APK cleanup failed: ${it.message}") }
         telegramClientService.initClient()
+    }
+
+    /**
+     * ── MODULE 2: GLOBAL CRASH INTERCEPTOR ─────────────────────────────────────
+     *
+     * A major reality check on crashes: you CANNOT reliably send a network request
+     * (like TDLib) at the exact moment the app is crashing — the Android OS kills the
+     * process far too quickly. The correct pattern (implemented here):
+     *   catch the crash → save the logcat + StackTrace to a LOCAL file → send it via
+     *   TDLib the NEXT time the app opens (Module 3 prompt + Module 4 sender).
+     *
+     * Safety rules honoured:
+     *  - the whole handler is wrapped in try/catch and FAILS SILENTLY — a failing
+     *    logger must never cause an infinite crash loop.
+     *  - the exception is ALWAYS passed on to the default handler at the end, so the
+     *    app closes properly and Android's own crash processing still runs.
+     *
+     * PROGUARD / R8 NOTE: release builds are minified — the [CRASH] stack traces in
+     * the log files reference obfuscated names. Deobfuscate them with the mapping.txt
+     * R8 emits next to every release APK (`retrace mapping.txt stacktrace.txt`).
+     */
+    private fun installCrashInterceptor() {
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                // 1. The exact StackTrace, written with the [CRASH] tag.
+                val stackTrace = Log.getStackTraceString(throwable)
+                ContinuousLogger.writeSync(
+                    "[CRASH]",
+                    "Uncaught exception on thread '${thread.name}': ${throwable.javaClass.name}: ${throwable.message}"
+                )
+                ContinuousLogger.writeSync("[CRASH]", "----- stack trace -----")
+                stackTrace.lineSequence().filter { it.isNotBlank() }.forEach {
+                    ContinuousLogger.writeSync("[CRASH]", it)
+                }
+                // 2. A tail of the logcat — the OS/system context around the crash.
+                //    (Best effort — logcat read can fail on some devices; never fatal.)
+                runCatching {
+                    val logcat = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "200")).inputStream.bufferedReader().readText()
+                    ContinuousLogger.writeSync("[CRASH]", "----- logcat tail -----")
+                    logcat.lines().filter { it.isNotBlank() }.takeLast(120).forEach { line ->
+                        ContinuousLogger.writeSync("[CRASH]", line.take(500))
+                    }
+                }
+                // 3. Flag the crash for the startup prompt (Module 3).
+                getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_HAS_PENDING_CRASH, true)
+                    .commit() // synchronous — the process is about to die
+                Log.e(TAG, "crash intercepted and persisted; handing over to default handler")
+            } catch (t: Throwable) {
+                // FAIL SILENTLY — never loop on a broken logger.
+                Log.e(TAG, "crash interceptor itself failed (fail-silent): ${t.message}")
+            } finally {
+                // 4. Pass the exception to the default handler so the app closes properly.
+                defaultHandler?.uncaughtException(thread, throwable)
+            }
+        }
+        ContinuousLogger.log(TAG, "crash interceptor installed")
     }
 
     private fun logBuildConfig() {

@@ -1,9 +1,13 @@
 package com.trixsearch.hasikit.ui.screens.settings
 
 import android.util.Log
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -11,21 +15,29 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.trixsearch.hasikit.util.ContinuousLogger
+import com.trixsearch.hasikit.util.Formatters
+import com.trixsearch.hasikit.util.t
 
 private const val TAG = "StorageManagement"
 
-// Storage Management Screen — Settings → Advanced Settings → Storage Management
+// Storage Management Screen — Settings → Storage (Metrolist structure)
 // Provides granular cache clearing with an Apply button and hides Force Telegram Reset
 // behind a More Options section to prevent accidental taps.
+// v1.1.9: [highlightGallery] — the Downloads settings "Show in Gallery" hyperlink
+// deep-links here with the toggle scrolled into view + highlighted 2 seconds; the
+// rotating LOG files also got their own Clear row (continuous logging system).
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorageManagementScreen(
     navController: NavController,
-    viewModel: SettingsViewModel = hiltViewModel()
+    viewModel: SettingsViewModel = hiltViewModel(),
+    highlightGallery: Boolean = false
 ) {
     val cacheSize by viewModel.cacheSize.collectAsState()
     val storageUsed by viewModel.storageUsed.collectAsState()
@@ -33,6 +45,9 @@ fun StorageManagementScreen(
     // v1.1.8 (issue #17): ALL storage things live here now — including the
     // Save-to-Gallery toggle ("put all storage things in storage management").
     val galleryVisible by viewModel.galleryVisible.collectAsState()
+
+    // v1.1.9: rotating log files stats (shown + clearable here).
+    var logBytes by remember { mutableStateOf(ContinuousLogger.logBytes()) }
 
     // Pending action flags — user selects what to clear, then taps Apply
     var clearCache by remember { mutableStateOf(false) }
@@ -46,6 +61,26 @@ fun StorageManagementScreen(
     // Confirmation dialogs
     var showApplyDialog by remember { mutableStateOf(false) }
     var showForceResetDialog by remember { mutableStateOf(false) }
+
+    // v1.1.9: the 2-second "Show in Gallery" highlight (deep-linked from the
+    // Downloads settings hyperlink) — animates from the theme primary tint to a
+    // transparent surface so the row visibly "blinks" where the toggle lives.
+    var galleryHighlighted by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(highlightGallery) {
+        if (highlightGallery) {
+            kotlinx.coroutines.delay(400) // let the screen settle in first
+            listState.scrollToItem(0)
+            galleryHighlighted = true
+            kotlinx.coroutines.delay(2_000L)
+            galleryHighlighted = false
+        }
+    }
+    val highlightBg by animateColorAsState(
+        targetValue = if (galleryHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+        else Color.Transparent,
+        animationSpec = tween(600), label = "galleryHighlight"
+    )
 
     // Applied feedback
     var showAppliedSnackbar by remember { mutableStateOf(false) }
@@ -75,6 +110,7 @@ fun StorageManagementScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.padding(padding).fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -102,6 +138,9 @@ fun StorageManagementScreen(
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     // v1.1.8 (issue #17): the Save-to-Gallery toggle moved IN — storage
                     // semantics + stats + clearing all in ONE screen (Metrolist).
+                    // v1.1.9: the highlighted row when deep-linked from Downloads settings
+                    // ("go to the show in gallery option and highlight it for 2 seconds")
+                    // — the animated primary tint fades in/out around the row.
                     ListItem(
                         headlineContent = { Text("Show in Gallery", fontWeight = FontWeight.Medium) },
                         supportingContent = {
@@ -116,6 +155,35 @@ fun StorageManagementScreen(
                                 checked = galleryVisible,
                                 onCheckedChange = { viewModel.setGalleryVisible(it) }
                             )
+                        },
+                        modifier = Modifier.background(highlightBg)
+                    )
+                }
+            }
+
+            // v1.1.9: rotating LOG FILES — the continuous logging system's clear button
+            // ("this log can be cleared or deleted using the Storage management — give a
+            // button to clear log too").
+            item {
+                SettingsGroup(t("clear_log_files"), Icons.Default.Description) {
+                    ListItem(
+                        headlineContent = { Text(t("clear_log_files"), fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(
+                                "${t("log_files_size").replace("%1", formatStorageBytes(logBytes))} · ${t("clear_log_files_hint")}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        trailingContent = {
+                            Button(
+                                onClick = {
+                                    ContinuousLogger.clearLogs()
+                                    logBytes = ContinuousLogger.logBytes()
+                                    Log.d(TAG, "[STORAGE] log files cleared by user")
+                                },
+                                enabled = logBytes > 0
+                            ) { Text(t("clear")) }
                         }
                     )
                 }
@@ -268,7 +336,7 @@ fun StorageManagementScreen(
             icon = { Icon(Icons.Default.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Force Clear Session", color = MaterialTheme.colorScheme.error) },
             text = {
-                Text("This will delete the TDLib database, all cached Telegram files, and your saved session.\n\nUse this if you are stuck in a login loop.\n\nYou will need to log in again.")
+                Text("This will delete the TDLib database, all cached Telegram files, your saved session, AND every app-side trace: watch history, search history, saved lists and download records.\n\nAfter signing back in, the app starts completely clean.\n\nYou will need to log in again.")
             },
             confirmButton = {
                 Button(

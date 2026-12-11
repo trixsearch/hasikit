@@ -58,6 +58,11 @@ interface VideoRepository {
     suspend fun deleteDownload(videoId: String)
     // Clear all downloaded files and DB entries — does NOT remove login session
     suspend fun clearAllStorage()
+    // v1.1.9: the FULL local wipe behind "Force Telegram Reset" — clears EVERY
+    // user-generated row (watch history, watch progress, favorites, watch-later,
+    // video metadata, download rows) so a sign-out+sign-in starts truly clean
+    // ("after force-deleting, app history and search history are still there").
+    suspend fun wipeLocalUserData()
 
     // ── Local videos (v1.1.7, issue #15 pt.26) ────────────────────────────────
     // Imported device videos — reference URIs, VLC-style import (no copying)

@@ -20,12 +20,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -162,6 +165,10 @@ fun PlayerSettingsScreen(
     val pauseOnHeadphoneRemoval by viewModel.pauseOnHeadphoneRemoval.collectAsState()
     val backgroundAudio by viewModel.backgroundAudio.collectAsState()
     val autoplayNext by viewModel.autoplayNext.collectAsState()
+    // v1.1.9: the player-control toggles MOVED here from Advanced Settings (request:
+    // "all player controls settings goes from Advance settings to Player settings").
+    val playerControlLayoutRaw = rememberPlayerControlLayoutRaw()
+    val playerControlLayout = com.trixsearch.hasikit.player.ControlLayout.parse(playerControlLayoutRaw)
 
     SubScreenScaffold(t("settings_player"), navController) {
         Column {
@@ -182,6 +189,9 @@ fun PlayerSettingsScreen(
             Spacer(Modifier.height(12.dp))
             // v1.1.8 (issue #17): Use External Player — the Metrolist/VLC hand-off
             ExternalPlayerSection()
+            Spacer(Modifier.height(12.dp))
+            // v1.1.9: which controls the player top bar shows — moved in from Advanced.
+            PlayerControlsSection(navController, playerControlLayoutRaw, playerControlLayout)
         }
     }
 }
@@ -216,8 +226,19 @@ fun DownloadsSettingsScreen(
                 onPickFolder = viewModel::setDownloadPath,
                 deleteFilesOnDelete = deleteFilesOnDelete,
                 onDeleteFilesOnDelete = viewModel::setDeleteFilesOnDelete,
-                galleryVisible = galleryVisible
+                galleryVisible = galleryVisible,
+                // v1.1.9: "Show in Gallery" hyperlink — opens Storage Management
+                // scrolled+highlighted on the toggle itself.
+                onOpenStorageSettings = {
+                    navController.navigate(
+                        com.trixsearch.hasikit.ui.navigation.Screen.StorageManagement.highlightRoute()
+                    )
+                }
             )
+            Spacer(Modifier.height(12.dp))
+            // v1.1.9: MOVED from Advanced Settings (request: "Download multiple files
+            // at once should go from Advance settings to Download settings").
+            ParallelDownloadsSection()
         }
     }
 }
@@ -376,7 +397,10 @@ private fun ExternalPlayerSection() {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var showPicker by remember { mutableStateOf(false) }
 
-    val players = remember { installedVideoPlayers(context) }
+    // v1.1.9: videoCapableApps — EVERY installed video app (the manifest <queries>
+    // declaration makes them visible; the old probe only saw a couple of packages,
+    // which is why the picker listed only Photos).
+    val players = remember { com.trixsearch.hasikit.ui.screens.home.videoCapableApps(context) }
 
     SettingsGroup(t("use_external_player"), Icons.Default.Audiotrack) {
         SettingsToggleRow(
@@ -387,17 +411,21 @@ private fun ExternalPlayerSection() {
             onCheckedChange = { on ->
                 scope.launch {
                     context.settingsDataStore.edit { it[ExternalPlayerStore.KEY_USE] = on }
+                    com.trixsearch.hasikit.util.ContinuousLogger.log(
+                        "Settings", "user action: use external player → $on"
+                    )
                 }
             }
         )
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // Which app opens each video — "Ask every time" (chooser) or a fixed player
+        // v1.1.9: relabelled to "Open in other app (selection)" — this is the row
+        // where the remembered Open-in choice is changed (per the request).
         ListItem(
-            headlineContent = { Text(t("external_player_app"), fontWeight = FontWeight.Medium) },
+            headlineContent = { Text(t("open_in_other_app"), fontWeight = FontWeight.Medium) },
             supportingContent = {
-                val chosen = players.firstOrNull { it.activityInfo.packageName == chosenPackage }
+                val chosen = players.firstOrNull { it.first == chosenPackage }
                 Text(
-                    if (chosen != null) chosen.loadLabel(context.packageManager).toString()
+                    if (chosen != null) chosen.second
                     else t("external_player_ask"),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -412,7 +440,7 @@ private fun ExternalPlayerSection() {
         AlertDialog(
             onDismissRequest = { showPicker = false },
             icon = { Icon(Icons.Default.Audiotrack, null) },
-            title = { Text(t("external_player_app")) },
+            title = { Text(t("open_in_other_app")) },
             text = {
                 Column {
                     if (players.isEmpty()) {
@@ -430,9 +458,7 @@ private fun ExternalPlayerSection() {
                             Text(t("external_player_ask"))
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        players.forEach { player ->
-                            val pkg = player.activityInfo.packageName
-                            val label = player.loadLabel(context.packageManager).toString()
+                        players.forEach { (pkg, label) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     scope.launch { context.settingsDataStore.edit { it[ExternalPlayerStore.KEY_PACKAGE] = pkg } }
@@ -453,10 +479,136 @@ private fun ExternalPlayerSection() {
     }
 }
 
-/** Video players installed on this device (apps that resolve an ACTION_VIEW for video). */
-private fun installedVideoPlayers(context: Context): List<ResolveInfo> =
-    runCatching {
-        val probe = Intent(Intent.ACTION_VIEW).apply { setDataAndType(Uri.parse("content://media/video.mp4"), "video/*") }
-        context.packageManager.queryIntentActivities(probe, 0)
-            .filter { it.activityInfo?.packageName != context.packageName }
-    }.getOrDefault(emptyList())
+// ── v1.1.9: moved sections (Downloads / Player) + shared DataStore reads ────────
+
+/** v1.1.9: shared DataStore read of the persisted player-control layout (DRY — used
+ *  by the Player settings screen). */
+@Composable
+fun rememberPlayerControlLayoutRaw(): String? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var raw by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        context.settingsDataStore.data.collect { prefs ->
+            raw = prefs[KEY_PLAYER_CONTROL_LAYOUT_SUB]
+        }
+    }
+    return raw
+}
+
+/** v1.1.9: shared DataStore read of the parallel-downloads toggle (DRY). */
+@Composable
+private fun rememberParallelDownloads(): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var enabled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        context.settingsDataStore.data.collect { prefs ->
+            enabled = prefs[com.trixsearch.hasikit.download.DownloadGate.KEY_PARALLEL_DOWNLOADS] ?: false
+        }
+    }
+    return enabled
+}
+
+private val KEY_PLAYER_CONTROL_LAYOUT_SUB =
+    androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
+
+/**
+ * v1.1.9: "Download Multiple Files at Once" — MOVED here from Advanced Settings
+ * (request: "Download multiple files at once should go from Advance settings to
+ * Download settings"). One-by-one is the default; parallel shares the bandwidth.
+ */
+@Composable
+fun ParallelDownloadsSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val parallel = rememberParallelDownloads()
+
+    SettingsGroup(t("download_multiple_files"), Icons.Default.Downloading) {
+        ListItem(
+            headlineContent = { Text(t("download_multiple_files"), fontWeight = FontWeight.Medium) },
+            supportingContent = {
+                Text(
+                    if (parallel) t("download_parallel_hint") else t("download_sequential_hint"),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            leadingContent = { Icon(Icons.Default.Downloading, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = {
+                androidx.compose.material3.Switch(
+                    checked = parallel,
+                    onCheckedChange = { on ->
+                        scope.launch {
+                            context.settingsDataStore.edit {
+                                it[com.trixsearch.hasikit.download.DownloadGate.KEY_PARALLEL_DOWNLOADS] = on
+                            }
+                            com.trixsearch.hasikit.util.ContinuousLogger.log(
+                                "Settings", "user action: parallel downloads → $on"
+                            )
+                        }
+                    }
+                )
+            }
+        )
+    }
+}
+
+/**
+ * v1.1.9: the player top-bar CONTROL editor — MOVED here from Advanced Settings
+ * (request: "all player controls settings goes from Advance settings to Player
+ * settings"), including the Subtitle Appearance entry.
+ */
+@Composable
+fun PlayerControlsSection(
+    navController: NavController,
+    playerControlLayoutRaw: String?,
+    playerControlLayout: List<com.trixsearch.hasikit.player.PlayerControl>
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    SettingsGroup(
+        "${t("player_controls")} (${playerControlLayout.size}/${com.trixsearch.hasikit.player.ControlLayout.MAX_TOP_CONTROLS})",
+        Icons.Default.Tune
+    ) {
+        ListItem(
+            headlineContent = { Text(t("subtitle_appearance"), fontWeight = FontWeight.Medium) },
+            supportingContent = {
+                Text(t("subtitle_appearance_hint"), style = MaterialTheme.typography.bodySmall)
+            },
+            leadingContent = { Icon(Icons.Default.ClosedCaption, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable {
+                navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.SubtitleAppearance.route)
+            }
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        com.trixsearch.hasikit.player.PlayerControl.entries.forEach { control ->
+            val enabled = control in playerControlLayout
+            ListItem(
+                headlineContent = { Text(control.label, fontWeight = FontWeight.Medium) },
+                supportingContent = {
+                    Text(
+                        if (enabled) t("player_control_shown") else t("player_control_hidden"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingContent = { Icon(Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary) },
+                trailingContent = {
+                    androidx.compose.material3.Switch(
+                        checked = enabled,
+                        onCheckedChange = { on ->
+                            scope.launch {
+                                val updated = com.trixsearch.hasikit.player.ControlLayout.toggle(
+                                    playerControlLayoutRaw, control
+                                )
+                                context.settingsDataStore.edit {
+                                    it[KEY_PLAYER_CONTROL_LAYOUT_SUB] = updated
+                                }
+                            }
+                        }
+                    )
+                }
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        }
+    }
+}

@@ -181,6 +181,21 @@ class VideoRepositoryImpl @Inject constructor(
         videoDao.deleteAllWatchProgress()
     }
 
+    /**
+     * v1.1.9: the FULL local wipe behind "Force Telegram Reset" — every user-generated
+     * table is emptied so sign-out + sign-in starts truly clean (the old reset only
+     * killed the TDLib dir: the app's watch history, search history and saved lists
+     * survived it, which is exactly the reported "history is still there" bug).
+     */
+    override suspend fun wipeLocalUserData() {
+        videoDao.deleteAllDownloads()
+        videoDao.deleteAllVideos()
+        videoDao.deleteAllWatchProgress()
+        videoDao.deleteAllFavorites()
+        videoDao.deleteAllWatchLater()
+        videoDao.deleteAllWatchHistory()
+    }
+
     // ── Local videos (v1.1.7, issue #15 pt.26) ────────────────────────────────
 
     override fun getLocalVideos(): Flow<List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>> =
