@@ -38,8 +38,18 @@ class LanguageViewModel @Inject constructor(
     val selectedLanguage: StateFlow<AppLanguage> = languageManager.selectedLanguage
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppLanguage.HINDI)
 
-    fun setLanguage(language: AppLanguage) {
-        viewModelScope.launch { languageManager.setLanguage(language) }
+    /**
+     * v1.1.10 double-tap fix: onApplied runs only AFTER both stores (DataStore +
+     * SharedPreferences) have actually been written, so the caller can recreate()
+     * with the guarantee that the new language is already in effect. The v1.1.9 flow
+     * recreated IMMEDIATELY while the DataStore write was still in flight — the
+     * recreated activity read the OLD language and the user had to tap a second time.
+     */
+    fun setLanguage(language: AppLanguage, onApplied: () -> Unit = {}) {
+        viewModelScope.launch {
+            languageManager.setLanguage(language)
+            onApplied()
+        }
     }
 }
 
@@ -86,15 +96,14 @@ fun LanguageScreen(
                     },
                     modifier = Modifier.clickable {
                         Haptics.tap()
-                        // v1.1.4 single-click fix: write the SharedPreferences SYNCHRONOUSLY
-                        // first, THEN trigger the async DataStore write and recreate —
-                        // attachBaseContext reads the prefs file during recreate and the
-                        // previous order lost the race (second tap was needed).
-                        context.getSharedPreferences("hasikit_lang_prefs", android.content.Context.MODE_PRIVATE)
-                            .edit().putString("app_language_code", language.code).commit()
-                        viewModel.setLanguage(language)
-                        // Recreate activity so locale applies immediately
-                        (context as? Activity)?.recreate()
+                        // v1.1.10: ONE tap changes the language, guaranteed. The write
+                        // (DataStore + SharedPreferences commit) completes BEFORE the
+                        // activity recreates, so attachBaseContext and the DataStore-
+                        // driven strings both read the NEW language on the first try —
+                        // no second tap needed anymore.
+                        viewModel.setLanguage(language) {
+                            (context as? Activity)?.recreate()
+                        }
                     }
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

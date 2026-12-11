@@ -94,12 +94,34 @@ class PlayerViewModel @Inject constructor(
      * directly via file://; otherwise hand ExoPlayer a tdlib-stream:// URI — the
      * TdlibStreamDataSource requests offset windows itself (seekable streaming for
      * videos AND documents).
+     *
+     * v1.1.10 STALE-FILE-ID FIX — the actual "internal player broken since 1.1.3" root
+     * cause found in the user's logs: `open fileId=…` failing after ~1 s ×4 retries →
+     * ExoPlayer error 2000. TDLib file ids are ONLY valid inside the TDLib session that
+     * created them; after an app restart every cached id is dead, so GetFile returns an
+     * Error → the stream DataSource throws IOException instantly and playback dies.
+     * Now: when GetFile can't see the id, the videoId ("${chatId}_${messageId}", both
+     * STABLE across restarts) is used to re-fetch the message, pull the FRESH file id,
+     * persist it into the video row, and play that instead.
      */
-    suspend fun resolvePlayUrl(telegramFileId: String, fileName: String): String? = withContext(Dispatchers.IO) {
-        val fileId = telegramFileId.toLongOrNull()?.toInt() ?: return@withContext null
-        Log.d(TAG, "resolvePlayUrl fileId=$fileId")
+    suspend fun resolvePlayUrl(telegramFileId: String, fileName: String, videoId: String = ""): String? = withContext(Dispatchers.IO) {
+        var fileId = telegramFileId.toLongOrNull()?.toInt() ?: return@withContext null
+        Log.d(TAG, "resolvePlayUrl fileId=$fileId videoId=$videoId")
 
-        val existing = telegramClientService.getFile(fileId)
+        var existing = telegramClientService.getFile(fileId)
+        if (existing == null && videoId.isNotBlank()) {
+            // Stale id (post-restart TDLib) — recover via the message, then persist.
+            val refreshed = refreshTelegramFileId(videoId)
+            if (refreshed != null && refreshed != fileId.toLong()) {
+                Log.w(TAG, "resolvePlayUrl — STALE fileId=$fileId refreshed → $refreshed for videoId=$videoId")
+                com.trixsearch.hasikit.util.DiagLog.log(
+                    TAG, "resolvePlayUrl — STALE fileId=$fileId refreshed → $refreshed for videoId=$videoId"
+                )
+                fileId = refreshed.toInt()
+                existing = telegramClientService.getFile(fileId)
+            }
+        }
+
         if (existing?.local?.isDownloadingCompleted == true && existing.local.path.isNotBlank()) {
             // v1.1.9: TDLib's DB can claim a file is fully downloaded while the bytes
             // were evicted/cleared (Clear Player Cache, cache eviction between runs).
@@ -120,6 +142,25 @@ class PlayerViewModel @Inject constructor(
         // exact resolution the pipeline took for THIS video.
         com.trixsearch.hasikit.util.DiagLog.log(TAG, "resolvePlayUrl fileId=$fileId → tdlib-stream ext=$ext")
         TdlibStreamDataSource.uriFor(fileId.toLong(), ext)
+    }
+
+    /**
+     * v1.1.10: videoId "${chatId}_${messageId}" → fresh TDLib file id via GetMessage,
+     * ALSO persisted into the videos row so future plays (and the download manager's
+     * CancelDownloadFile/DeleteFile calls) use a live id. Returns the fresh id or null.
+     */
+    private suspend fun refreshTelegramFileId(videoId: String): Long? {
+        val chatId = videoId.substringBeforeLast('_').toLongOrNull() ?: return null
+        val messageId = videoId.substringAfterLast('_').toLongOrNull() ?: return null
+        val message = telegramClientService.getMessage(chatId, messageId) ?: return null
+        val freshId = telegramClientService.mediaFileIdOf(message) ?: return null
+        // Persist so the row never carries a dead id again.
+        runCatching {
+            repository.getVideoById(videoId)?.let { row ->
+                repository.updateVideo(row.copy(telegramFileId = freshId.toString()))
+            }
+        }
+        return freshId
     }
 
     /**

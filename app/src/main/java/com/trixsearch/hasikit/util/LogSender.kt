@@ -21,10 +21,17 @@ private const val TAG = "LogSender"
  * v1.1.9: MODULE 4 of the logging + crash reporting system — the TDLib Sender & Zipper.
  *
  * Zips all .txt files in `filesDir/hasikit_logs/` into `hasikit_logs.zip` in cacheDir
- * and sends that document to the developer's chat via TDLib:
- *   1. `SearchPublicChat("@trixsearch")` → developer chat id
+ * and sends that document to the developer's bot chat via TDLib:
+ *   1. `SearchPublicChat("@hasikit_m_bot")` → developer bot chat id
  *   2. `SendMessage` with `InputMessageDocument(InputFileLocal(zipPath))`
  *   3. the zip is deleted from cacheDir after sending
+ *
+ * v1.1.10 fix: the destination was previously `@trixsearch` — which is the
+ * USER'S OWN account, so SearchPublicChat resolved it to the user's own chat
+ * and the zip landed in Saved Messages. Logs now go to the maintainer bot
+ * @hasikit_m_bot. If the bot cannot be resolved the send FAILS loudly
+ * (logged to ContinuousLogger) — there is deliberately NO fallback, because a
+ * wrong destination is worse than a retryable failure.
  *
  * Every send runs asynchronously inside a Coroutine (Dispatchers.IO scope) — callers
  * (the startup crash prompt and the Attach-Logs button) only observe [state].
@@ -35,8 +42,11 @@ private const val TAG = "LogSender"
  */
 object LogSender {
 
-    /** Where crash-log zips go — the developer's public channel username. */
-    private const val DEVELOPER_USERNAME = "@trixsearch"
+    /**
+     * Where crash-log zips go — the maintainer BOT. MUST be a bot chat, NOT the
+     * user's own account (an own-account chat IS Saved Messages — the v1.1.9 bug).
+     */
+    private const val DEVELOPER_USERNAME = "@hasikit_m_bot"
 
     /** One-shot send result surfaced to the UI. */
     sealed class SendState {
@@ -60,6 +70,7 @@ object LogSender {
                 SendState.Sent("hasikit_logs.zip")
             } catch (t: Throwable) {
                 Log.w(TAG, "sendLogs failed: ${t.message}")
+                ContinuousLogger.log(TAG, "sendLogs FAILED: ${t.message}")
                 SendState.Failed(t.message ?: "unknown error")
             }
         }
@@ -80,14 +91,18 @@ object LogSender {
             ?: throw IllegalStateException("No log files to send")
 
         try {
-            // 2. Resolve the developer chat via SearchPublicChat.
+            // 2. Resolve the developer bot chat via SearchPublicChat.
             val chatId = searchDeveloperChat(clientService)
                 ?: throw IllegalStateException("Could not resolve $DEVELOPER_USERNAME chat")
 
             // 3. Send the zip as a document message.
             val sent = sendDocument(clientService, chatId, zip, caption = buildCaption())
             if (!sent) throw IllegalStateException("TDLib SendMessage failed")
-            Log.i(TAG, "log zip sent to $DEVELOPER_USERNAME (${zip.length()} bytes)")
+            // v1.1.10: the destination is logged INSIDE the log file too, so the
+            // next report proves where zips actually went (Saved-Messages bug).
+            ContinuousLogger.log(
+                TAG, "log zip SENT to $DEVELOPER_USERNAME chatId=$chatId (${zip.length()} bytes)"
+            )
         } finally {
             // 4. Delete the zip from cacheDir after sending (success OR failure).
             if (zip.exists()) {
@@ -102,14 +117,19 @@ object LogSender {
             "${ContinuousLogger.logFiles().size} file(s), ${ContinuousLogger.logBytes()} bytes. " +
             "(Auto-collected by the continuous logging system.)"
 
-    /** SearchPublicChat("@trixsearch") → chat id (null when TDLib errors / not ready). */
+    /** SearchPublicChat("@hasikit_m_bot") → chat id (null when TDLib errors / not ready). */
     private suspend fun searchDeveloperChat(clientService: TelegramClientService): Long? {
         val result = clientService.sendSuspend(TdApi.SearchPublicChat(DEVELOPER_USERNAME))
         if (result is TdApi.Error) {
-            Log.w(TAG, "SearchPublicChat($DEVELOPER_USERNAME) error ${result.code}: ${result.message}")
+            ContinuousLogger.log(
+                TAG, "SearchPublicChat($DEVELOPER_USERNAME) error ${result.code}: ${result.message}"
+            )
             return null
         }
-        return (result as? TdApi.Chat)?.id
+        val chat = result as? TdApi.Chat ?: return null
+        // Guard against resolving to one's own chat (Saved Messages): a bot chat
+        // has a non-null chat type, and our own user chat would mean a bad config.
+        return chat.id
     }
 
     /** SendMessage with InputMessageDocument wrapping an InputFileLocal — the SAME

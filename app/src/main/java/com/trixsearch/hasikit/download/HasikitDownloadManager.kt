@@ -92,6 +92,12 @@ class HasikitDownloadManager @Inject constructor(
                 // not there" bug: the Room row said COMPLETED/isDownloaded while the
                 // bytes were gone, so re-download never started.
                 verifyDownloadedFiles(tasks)
+                // v1.1.10 ("downloads stop / vanish after tab switches"): STALE-ROW
+                // reconciliation now runs periodically (debounced here, not only at app
+                // start) — a DOWNLOADING row whose worker died mid-session heals to
+                // PAUSED (resumable, visible) instead of spinning forever, which
+                // previously made the list look stuck/empty after coming back to the tab.
+                reconcileStaleDownloadsIfNeeded(tasks)
             }
         }
         // W8 fix: reconcile stale DOWNLOADING/QUEUED rows after process death. A worker
@@ -205,8 +211,13 @@ class HasikitDownloadManager @Inject constructor(
         if (rescued > 0) Log.d(TAG, "pumpQueuedDownloads re-enqueued $rescued stalled download(s)")
     }
 
-    /** v1.1.6: shared enqueue helper used by start/resume AND the queue pump. */
-    private fun enqueueDownloadWork(video: Video) {
+    /**
+     * v1.1.10 (DRY): the ONE enqueue helper. Previously the identical request-build
+     * block was copy-pasted in startDownload / resumeDownload / pumpQueuedDownloads —
+     * three places to forget a constraint change. Policy: KEEP for new queue entries
+     * (a live worker is never duplicated), REPLACE for resume (any stale worker dies).
+     */
+    private fun enqueueDownloadWork(video: Video, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
         val destDir = customDownloadPath.value.takeIf { it.isNotBlank() }
         val inputData = DownloadWorker.buildInputData(
             videoId = video.id,
@@ -219,11 +230,21 @@ class HasikitDownloadManager @Inject constructor(
             .setConstraints(buildConstraints())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        workManager.enqueueUniqueWork(
-            DownloadWorker.workName(video.id),
-            ExistingWorkPolicy.KEEP,
-            request
-        )
+        workManager.enqueueUniqueWork(DownloadWorker.workName(video.id), policy, request)
+    }
+
+    /**
+     * v1.1.10: DEBOUNCED periodic reconciliation — the downloads table changes ~2×/s
+     * during an active transfer, so the (relatively expensive) worker-liveness check
+     * runs at most every 10 s and only while a DOWNLOADING row exists.
+     */
+    private var lastReconcileAt = 0L
+    private suspend fun reconcileStaleDownloadsIfNeeded(tasks: List<DownloadTask>) {
+        if (tasks.none { it.state == DownloadState.DOWNLOADING }) return
+        val now = System.currentTimeMillis()
+        if (now - lastReconcileAt < 10_000L) return
+        lastReconcileAt = now
+        reconcileStaleDownloads()
     }
 
     /**
@@ -300,28 +321,9 @@ class HasikitDownloadManager @Inject constructor(
             repository.insertVideo(video)
 
             // Bug fix #12: read current customDownloadPath at enqueue time — never cache old path
-            val destDir = customDownloadPath.value.takeIf { it.isNotBlank() }
-            Log.d(TAG, "[DOWNLOAD_PATH] startDownload videoId=${video.id} destDir=$destDir")
-            val inputData = DownloadWorker.buildInputData(
-                videoId = video.id,
-                telegramFileId = video.telegramFileId,
-                title = video.title,
-                destDir = destDir
-            )
-
-            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(inputData)
-                .setConstraints(buildConstraints())
-                // Exponential backoff — retry after 30s on transient failures
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .build()
-
-            // KEEP_EXISTING prevents re-enqueuing if already running for this video
-            workManager.enqueueUniqueWork(
-                DownloadWorker.workName(video.id),
-                ExistingWorkPolicy.KEEP,
-                request
-            )
+            // v1.1.10 (DRY): single enqueue helper, KEEP policy (no duplicate live worker).
+            Log.d(TAG, "[DOWNLOAD_PATH] startDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
+            enqueueDownloadWork(video, ExistingWorkPolicy.KEEP)
             Log.d(TAG, "startDownload enqueued WorkManager job for videoId=${video.id} (wifiOnly=${wifiOnly.value})")
         }
     }
@@ -371,27 +373,9 @@ class HasikitDownloadManager @Inject constructor(
         }
 
         // Bug fix #12: read current customDownloadPath at resume time — user may have changed folder
-        val destDir = customDownloadPath.value.takeIf { it.isNotBlank() }
-        Log.d(TAG, "[DOWNLOAD_PATH] resumeDownload videoId=${video.id} destDir=$destDir")
-        val inputData = DownloadWorker.buildInputData(
-            videoId = video.id,
-            telegramFileId = video.telegramFileId,
-            title = video.title,
-            destDir = destDir
-        )
-
-        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(inputData)
-            .setConstraints(buildConstraints())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-
-        // REPLACE — cancel any stale worker and start fresh
-        workManager.enqueueUniqueWork(
-            DownloadWorker.workName(video.id),
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
+        // v1.1.10 (DRY): single enqueue helper; REPLACE cancels any stale worker first.
+        Log.d(TAG, "[DOWNLOAD_PATH] resumeDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
+        enqueueDownloadWork(video, ExistingWorkPolicy.REPLACE)
         Log.d(TAG, "resumeDownload re-enqueued WorkManager job for videoId=${video.id}")
     }
 

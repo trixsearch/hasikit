@@ -242,6 +242,16 @@ class DownloadWorker @AssistedInject constructor(
 
                 local.isDownloadingActive -> {
                     stallCount = 0
+                    // v1.1.10 PAUSE RACE FIX: check isStopped ONE more time right before
+                    // the DB write — pauseDownload cancels the worker and then writes the
+                    // authoritative PAUSED row; a progress tick landing in between used to
+                    // overwrite PAUSED back to DOWNLOADING (a phantom "downloading" row with
+                    // no live worker — the "vanished/stuck" download). Stopped workers
+                    // never write progress again.
+                    if (isStopped) {
+                        Log.d(TAG, "downloadLoop STOPPED before DB write videoId=$videoId")
+                        return Result.failure(workDataOf(KEY_ERROR to "cancelled"))
+                    }
                     // Report progress to WorkManager so UI can observe it
                     setProgress(workDataOf(KEY_PROGRESS to progress))
                     // Throttled Room write (~every 500 ms) instead of once per poll tick

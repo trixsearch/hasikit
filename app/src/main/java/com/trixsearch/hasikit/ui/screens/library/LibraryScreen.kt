@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Share
@@ -202,18 +203,37 @@ class LibraryViewModel @Inject constructor(
             repository.getAllVideos(),
             downloadManager.downloadTasks
         ) { videos, tasks ->
+            val videosById = videos.associateBy { it.id }
             tasks.values
-                // v1.1.2: QUEUED included — sequential mode parks waiting downloads here
-                .filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.PAUSED || it.state == DownloadState.QUEUED }
+                // v1.1.10 ("one vanished from the downloading list"): a task row is
+                // NEVER dropped just because its videos-table row is missing — that
+                // join previously ate rows (mapNotNull + videos.find) whenever the
+                // video row lagged or got wiped, and the card silently vanished from
+                // the list on tab switches/pauses. A missing row now renders a
+                // placeholder so the transfer stays visible (and controllable).
+                // FAILED is included too: a failed download shows up with a Retry
+                // control instead of disappearing without a trace.
+                .filter {
+                    it.state == DownloadState.DOWNLOADING || it.state == DownloadState.PAUSED ||
+                        it.state == DownloadState.QUEUED || it.state == DownloadState.FAILED
+                }
                 // v1.1.7 (issue #15 pt.2): STABLE QUEUE ORDER — sorted by queuedAt (the
                 // moment the user tapped Download), so "all files are changing positions
                 // again and again" stops: rows keep the exact order they were selected
                 // in and never reshuffle while they download.
                 .sortedWith(compareBy({ it.queuedAt }, { it.videoId }))
-                .mapNotNull { task ->
-                    videos.find { it.id == task.videoId }?.let { video ->
-                        LibraryItem(video = video, task = task, watchProgress = null)
-                    }
+                .map { task ->
+                    val video = videosById[task.videoId] ?: Video(
+                        id = task.videoId,
+                        title = task.videoId.substringAfterLast('_'),
+                        thumbnail = null,
+                        videoUrl = "",
+                        duration = 0L,
+                        size = 0L,
+                        isDownloaded = task.state == DownloadState.COMPLETED,
+                        downloadProgress = task.progress
+                    )
+                    LibraryItem(video = video, task = task, watchProgress = null)
                 }.also { Log.d(TAG, "activeDownloads updated: ${it.size} items") }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -807,7 +827,8 @@ fun LibraryScreen(
                                     onPause = { viewModel.pauseDownload(item.video.id) },
                                     onResume = { viewModel.resumeDownload(item.video) },
                                     onStop = { viewModel.stopDownload(item.video.id) },
-                                    onDelete = { viewModel.deleteDownload(item.video.id) }
+                                    onDelete = { viewModel.deleteDownload(item.video.id) },
+                                    onRetry = { viewModel.retryDownload(item.video) }
                                 )
                             }
                         }
@@ -843,7 +864,8 @@ fun LibraryScreen(
                                         onPause = { viewModel.pauseDownload(item.video.id) },
                                         onResume = { viewModel.resumeDownload(item.video) },
                                         onStop = { viewModel.stopDownload(item.video.id) },
-                                        onDelete = { viewModel.deleteDownload(item.video.id) }
+                                        onDelete = { viewModel.deleteDownload(item.video.id) },
+                                        onRetry = { viewModel.retryDownload(item.video) }
                                     )
                                 }
                             }
@@ -1242,11 +1264,16 @@ fun ActiveDownloadCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val isPaused = item.task?.state == DownloadState.PAUSED
     // v1.1.2: sequential mode — waiting jobs show an honest "Queued…" state
     val isQueued = item.task?.state == DownloadState.QUEUED
+    // v1.1.10: a failed transfer STAYS in the list with a Retry button — previously
+    // FAILED rows silently vanished from the downloading list ("one is deleted or
+    // vanished") with no way to know it failed or restart it.
+    val isFailed = item.task?.state == DownloadState.FAILED
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(12.dp),
@@ -1292,12 +1319,17 @@ fun ActiveDownloadCard(
                 Spacer(Modifier.height(4.dp))
                 val progressPct = (progress * 100).toInt()
                 val statusText = when {
+                    isFailed -> "Download failed — tap retry to restart"
                     isQueued -> "Queued \u2014 waiting for the current download to finish"
                     isPaused -> "Paused"
                     else -> "Downloading\u2026"
                 }
                 Text(
-                    if (isQueued) statusText else "$progressPct% \u2014 $statusText",
+                    when {
+                        isFailed -> statusText
+                        isQueued -> statusText
+                        else -> "$progressPct% \u2014 $statusText"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1308,12 +1340,28 @@ fun ActiveDownloadCard(
             // the third option which always show") — pause/resume, stop, delete.
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 IconButton(
-                    onClick = { com.trixsearch.hasikit.util.Haptics.tap(); if (isPaused) onResume() else onPause() },
+                    onClick = {
+                        com.trixsearch.hasikit.util.Haptics.tap()
+                        when {
+                            // v1.1.10: FAILED rows retry instead of offering a dead pause.
+                            isFailed -> onRetry()
+                            isPaused -> onResume()
+                            else -> onPause()
+                        }
+                    },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                        contentDescription = if (isPaused) "Resume" else "Pause",
+                        when {
+                            isFailed -> Icons.Default.Refresh
+                            isPaused -> Icons.Default.PlayArrow
+                            else -> Icons.Default.Pause
+                        },
+                        contentDescription = when {
+                            isFailed -> "Retry"
+                            isPaused -> "Resume"
+                            else -> "Pause"
+                        },
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )

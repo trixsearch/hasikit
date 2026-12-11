@@ -436,6 +436,32 @@ class TelegramClientService @Inject constructor(
     }
 
     /**
+     * v1.1.10 PLAYER FIX: fetch a message by (chatId, messageId). Chat and message ids
+     * are STABLE across TDLib restarts — unlike file ids, which are only valid inside
+     * the TDLib session that created them. This is the recovery path that turns a
+     * stale cached file id back into a fresh one: read the message, take the
+     * document/video file it carries, use THAT file id.
+     */
+    suspend fun getMessage(chatId: Long, messageId: Long): TdApi.Message? {
+        val result = sendSuspend(TdApi.GetMessage(chatId, messageId))
+        if (result is TdApi.Error) {
+            Log.w(TAG, "GetMessage($chatId, $messageId) error ${result.code}: ${result.message}")
+            return null
+        }
+        return result as? TdApi.Message
+    }
+
+    /**
+     * v1.1.10 PLAYER FIX: extracts the media file id carried by a message
+     * (MessageVideo → video.video.id, MessageDocument → document.document.id).
+     */
+    fun mediaFileIdOf(message: TdApi.Message): Long? = when (val content = message.content) {
+        is TdApi.MessageVideo -> content.video.video.id.toLong()
+        is TdApi.MessageDocument -> content.document.document.id.toLong()
+        else -> null
+    }
+
+    /**
      * Downloads the current user's profile photo small thumbnail.
      * TDLib caches the file locally — subsequent calls return the same path without re-downloading.
      */

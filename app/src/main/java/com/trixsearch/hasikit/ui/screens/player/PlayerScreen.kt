@@ -443,7 +443,9 @@ fun PlayerScreen(
             // no more 60×500 ms poll loop, no growing-file FileDataSource playback.
             val resolvedUrl = when {
                 playUrl.isNotBlank() -> playUrl
-                telegramFileId.isNotBlank() -> viewModel.resolvePlayUrl(telegramFileId, fileName) ?: return@launch
+                // v1.1.10: videoId passed along so a STALE file id (post-restart TDLib)
+                // can be re-resolved from the message before playback starts.
+                telegramFileId.isNotBlank() -> viewModel.resolvePlayUrl(telegramFileId, fileName, videoId) ?: return@launch
                 else -> return@launch
             }
             if (resolvedUrl.startsWith("file://")) {
@@ -762,7 +764,7 @@ fun PlayerScreen(
                         val url = when {
                             playUrl.isNotBlank() -> playUrl
                             telegramFileId.isNotBlank() ->
-                                viewModel.resolvePlayUrl(telegramFileId, fileName)
+                                viewModel.resolvePlayUrl(telegramFileId, fileName, videoId)
                             else -> null
                         }
                         if (url != null) {

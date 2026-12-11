@@ -13,15 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -267,13 +264,18 @@ private fun ChangelogCard(version: String, notes: String, isCurrent: Boolean) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            // The notes body — its OWN scroll when absurdly long, inside the scrollable
-            // LazyColumn, so "right now it is not scrooling" is fully fixed.
+            // v1.1.10 CRASH FIX: this Text previously carried
+            // Modifier.verticalScroll(rememberScrollState()).heightIn(max = 240.dp).
+            // LazyColumn measures each item with UNBOUNDED (infinite) height, and a
+            // nested scrollable receiving infinite constraints throws exactly
+            // "Vertically scrollable component was measured with an infinity maximum
+            // height constraints" — the Updates-tab crash in EVERY user log (right
+            // after "changelog synced: N releases loaded"). The notes render plainly;
+            // the outer LazyColumn already scrolls the whole card.
             Text(
                 notes.ifBlank { "—" },
                 style = MaterialTheme.typography.bodySmall,
-                lineHeight = 18.sp,
-                modifier = Modifier.verticalScroll(rememberScrollState()).heightIn(max = 240.dp)
+                lineHeight = 18.sp
             )
         }
     }

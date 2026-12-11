@@ -10,6 +10,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.*
@@ -47,7 +49,11 @@ import javax.inject.Inject
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val channelRepository: TelegramChannelRepository,
-    private val sourceConfig: TelegramSourceConfig
+    private val sourceConfig: TelegramSourceConfig,
+    // v1.1.10: Metrolist-style recent searches — the Search screen records every
+    // real query, lists them when the field is blank, and lets the user remove
+    // entries one by one or clear everything (with a confirm step).
+    private val searchHistoryManager: com.trixsearch.hasikit.search.SearchHistoryManager
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -87,6 +93,37 @@ class SearchViewModel @Inject constructor(
 
     fun setLocalVideos(videos: List<Video>) {
         _localVideoCache.value = videos
+    }
+
+    // ── v1.1.10: Metrolist-style recent searches ────────────────────────────
+
+    /** Stored recent queries, most recent first, capped at the user's display limit. */
+    val searchHistory: kotlinx.coroutines.flow.StateFlow<List<String>> =
+        kotlinx.coroutines.flow.combine(searchHistoryManager.history, searchHistoryManager.limit) { all, limit ->
+            all.take(limit)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** v1.1.10: guard so one query is recorded ONCE per session, not on every filter flip. */
+    private var lastRecordedQuery: String? = null
+
+    private suspend fun recordSearchHistory(query: String) {
+        val q = query.trim()
+        if (q.length < 3 || q == lastRecordedQuery) return
+        lastRecordedQuery = q
+        searchHistoryManager.add(q)
+    }
+
+    fun removeSearchHistoryEntry(query: String) {
+        viewModelScope.launch { searchHistoryManager.remove(query) }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch { searchHistoryManager.clear() }
+    }
+
+    /** Fill the field with a recent query — the debounce pipeline runs the search. */
+    fun searchFromHistory(query: String) {
+        _query.value = query
     }
 
     // Two-stage search job — started in init block, runs for the lifetime of the ViewModel
@@ -135,6 +172,9 @@ class SearchViewModel @Inject constructor(
                             }.awaitAll().flatten()
                         }
                         _telegramResults.value = telegramHits
+                        // v1.1.10 (Metrolist): a completed search records the query in
+                        // the shared recent-searches store (Home chips + this list read it).
+                        recordSearchHistory(q)
                     } catch (e: Exception) {
                         android.util.Log.e("SearchViewModel", "Telegram search failed", e)
                     } finally {
@@ -182,6 +222,8 @@ fun SearchScreen(
     val isTelegramSearching by viewModel.isTelegramSearching.collectAsState()
     val availableSources by viewModel.availableSources.collectAsState()
     val selectedSource by viewModel.selectedSource.collectAsState()
+    // v1.1.10 (Metrolist): the shared recent-searches store drives the blank state.
+    val searchHistory by viewModel.searchHistory.collectAsState()
 
     // v1.1.7 (issue #15 pt.4): push the merged results into the HomeViewModel's
     // session catalog — the Player resolves videoIds against it, and because both
@@ -256,11 +298,17 @@ fun SearchScreen(
         }
     ) { padding ->
         when {
-            query.isBlank() -> {
-                Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Type to search all sources", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            // v1.1.10 (Metrolist): blank field → the RECENT SEARCHES list — header with
+            // a clear-all button (confirm dialog), one row per stored query with a
+            // History icon, tap re-runs the search, trailing X removes that row
+            // (confirm dialog). Identical store to the Home screen chips.
+            query.isBlank() -> RecentSearchesPanel(
+                padding = padding,
+                history = searchHistory,
+                onQueryPicked = { viewModel.searchFromHistory(it) },
+                onRemoveOne = { viewModel.removeSearchHistoryEntry(it) },
+                onClearAll = { viewModel.clearSearchHistory() }
+            )
             results.isEmpty() && !isTelegramSearching -> {
                 Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -310,6 +358,124 @@ fun SearchScreen(
                 }
                 } // end FastScrollerBox
             }
+        }
+    }
+}
+
+/**
+ * v1.1.10 (Metrolist): the blank-field recent-searches panel.
+ *
+ * Mirrors Metrolist's SearchEmptyState history section: a section header with a
+ * clear-all affordance (confirm dialog first), then one row per stored query —
+ * History icon + query text, tap re-runs the search, a trailing X removes that
+ * single entry (confirm dialog first). With no history a quiet hint is shown.
+ */
+@Composable
+private fun RecentSearchesPanel(
+    padding: androidx.compose.foundation.layout.PaddingValues,
+    history: List<String>,
+    onQueryPicked: (String) -> Unit,
+    onRemoveOne: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    var pendingRemove by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var pendingClearAll by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    pendingRemove?.let { entry ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text(t("recent_searches_remove_one"), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+            text = { Text(entry) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { onRemoveOne(entry); pendingRemove = null }) {
+                    Text(t("recent_searches_clear"))
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingRemove = null }) { Text(t("cancel")) }
+            }
+        )
+    }
+    if (pendingClearAll) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingClearAll = false },
+            title = { Text(t("recent_searches_clear_all"), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+            text = { Text("${history.size} " + t("recent_searches_title")) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { onClearAll(); pendingClearAll = false }) {
+                    Text(t("recent_searches_clear"))
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingClearAll = false }) { Text(t("cancel")) }
+            }
+        )
+    }
+
+    if (history.isEmpty()) {
+        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                t("search_no_recent"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.padding(padding).fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = 16.dp, vertical = 8.dp
+        )
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    t("recent_searches_title"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = { pendingClearAll = true }) {
+                    Text(t("recent_searches_clear"))
+                }
+            }
+        }
+        items(history, key = { it }) { entry ->
+            ListItem(
+                leadingContent = {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Default.History,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                headlineContent = {
+                    Text(
+                        entry,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                },
+                trailingContent = {
+                    androidx.compose.material3.IconButton(onClick = { pendingRemove = entry }) {
+                        Icon(
+                            androidx.compose.material.icons.Icons.Default.Close,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                },
+                modifier = Modifier.clickable { Haptics.tap(); onQueryPicked(entry) }
+            )
         }
     }
 }
