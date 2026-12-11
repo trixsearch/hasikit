@@ -42,8 +42,20 @@ jobs:
       - name: Decode upload keystore (secrets or embedded stable key)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          # v1.1.9 signing fix: the KEYSTORE_* secrets must be COMPLETE — a base64
+          # keystore without its password/alias secrets produces an EMPTY password,
+          # the build.gradle guard rejects it, and the APK silently falls back to
+          # the DEBUG key (that is exactly what broke v1.1.9's first upload: the
+          # in-app update over v1.1.8 could never install). Incomplete secrets are
+          # now treated as "no secrets" so the EMBEDDED stable key — the SAME key as
+          # every release since v1.1.2 (SHA-256 94:97:E6:D3:91:7B:E7:95:66:7A:B0:A4:
+          # 41:F3:7A:9A:33:E7:E8:09:2A:B2:EC:10:4A:1B:E1:B1:53:45:09:2E) — signs
+          # the build and updates install directly over the previous version.
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
             echo "KEYSTORE_PATH=$PWD/upload-keystore.jks" >> "$GITHUB_ENV"
             echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
