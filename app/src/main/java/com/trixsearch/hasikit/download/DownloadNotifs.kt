@@ -2,12 +2,12 @@ package com.trixsearch.hasikit.download
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
-import androidx.core.app.PendingIntent
 import com.trixsearch.hasikit.util.AppLanguage
 import com.trixsearch.hasikit.util.tStatic
 

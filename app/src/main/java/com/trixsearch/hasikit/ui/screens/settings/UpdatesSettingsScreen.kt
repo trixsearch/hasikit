@@ -356,8 +356,8 @@ fun UpdatesSettingsScreen(
 }
 
 /** Metrolist-style check animation spec helper (kept tiny — reuse everywhere). */
-private fun tweenOf(durationMs: Int) =
-    androidx.compose.animation.core.tween<Float>(durationMs = durationMs, easing = LinearEasing)
+private fun tweenOf(durationMillis: Int) =
+    androidx.compose.animation.core.tween<Float>(durationMillis = durationMillis, easing = LinearEasing)
 
 /** "Last checked" — relative-ish formatting: never / today HH:mm / dd MMM yyyy.
  * @Composable because the "never" label goes through the translation layer. */

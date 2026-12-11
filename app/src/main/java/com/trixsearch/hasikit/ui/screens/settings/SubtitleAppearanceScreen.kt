@@ -160,7 +160,9 @@ fun SubtitleSurface(
     val textColor = Color(appearance.textColor)
     val density = androidx.compose.ui.platform.LocalDensity.current
     // Auto-contrast outline color — the "thick border" that covers the text itself.
-    val outlineColor = if (androidx.compose.ui.graphics.luminance(textColor) > 0.5f) Color.Black else Color.White
+    // Relative luminance (WCAG) — manual so no ui-graphics API version dependency.
+    val lum = 0.2126f * textColor.red + 0.7152f * textColor.green + 0.0722f * textColor.blue
+    val outlineColor = if (lum > 0.5f) Color.Black else Color.White
     val styled: Modifier = Modifier
         .then(
             if (appearance.showBackground && !appearance.useShadow) {

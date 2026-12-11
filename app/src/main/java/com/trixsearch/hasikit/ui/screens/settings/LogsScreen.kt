@@ -123,6 +123,7 @@ fun LogsScreen(
     val emptyText = t("logs_empty")
     val failText = t("logs_sent_failed")
     val sentOkText = t("logs_sent_ok")
+    val clearedText = t("logs_cleared_toast")
 
     fun refresh() { logFiles = ContinuousLogger.logFiles() }
 
@@ -302,7 +303,7 @@ fun LogsScreen(
                     ContinuousLogger.clearLogs()
                     refresh()
                     confirmClear = false
-                    Toast.makeText(context, t("logs_cleared_toast"), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, clearedText, Toast.LENGTH_SHORT).show()
                 }) { Text(t("logs_clear")) }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }

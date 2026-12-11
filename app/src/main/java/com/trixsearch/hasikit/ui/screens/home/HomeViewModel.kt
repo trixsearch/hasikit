@@ -46,6 +46,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 private const val TAG = "HomeViewModel"
+// v1.1.12: the "update available" system notification (Updates screen toggle)
+private const val UPDATE_CHANNEL_ID = "hasikit_updates"
+private const val UPDATE_NOTIFICATION_ID = 2_200_000
 private const val PAGE_SIZE = 25
 private const val PREFETCH_THRESHOLD = 10
 private const val AUTO_REFRESH_SECONDS = 60L
@@ -1232,7 +1235,7 @@ class HomeViewModel @Inject constructor(
      * screen's toggle says so. Tapping it opens the app (the in-app UpdateDialog
      // takes over from there) — notification-lifecycle-safe, fully guarded.
      */
-    private fun notifyAboutUpdateIfEnabled(update: AppUpdate) {
+    private suspend fun notifyAboutUpdateIfEnabled(update: AppUpdate) {
         runCatching {
             val notifyEnabled = appContext.settingsDataStore.data.first()
                 .let { com.trixsearch.hasikit.ui.screens.settings.UpdatePrefsStore.notifyUpdate(it) }
