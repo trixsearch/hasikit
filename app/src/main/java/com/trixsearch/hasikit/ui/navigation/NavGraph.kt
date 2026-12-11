@@ -232,7 +232,23 @@ fun NavGraph(
             // telegramFileId instead of the old "Loading…" fallback that parsed the
             // MESSAGE id as a FILE id and never played.
             val videos by homeViewModel.sessionCatalog.collectAsState()
-            val video = videos.find { it.id == videoId }
+            // v1.1.11 PLAYER FIX (the "stuck at Loading… while the file IS downloaded"
+            // bug from the user's screen recording): the catalog-only lookup starved
+            // every play launched from LIBRARY / History / Saved — those videoIds are
+            // not in the feed, the old fallback branch passed localPath=null and a
+            // BOGUS telegramFileId (the MESSAGE id parsed as a FILE id), so a fully
+            // downloaded 88 MB episode re-STREAMED from Telegram and never loaded.
+            // The video row in Room has the REAL localPath — a DB fallback resolves
+            // it asynchronously, and downloaded videos play the local file instantly.
+            var resolvedVideo by androidx.compose.runtime.remember(videoId) {
+                androidx.compose.runtime.mutableStateOf(videos.find { it.id == videoId })
+            }
+            androidx.compose.runtime.LaunchedEffect(videoId) {
+                if (resolvedVideo == null) {
+                    resolvedVideo = homeViewModel.videoById(videoId)
+                }
+            }
+            val video = resolvedVideo
 
             // v1.1.8 (issue #17): "Use External Player" gate — when the setting is
             // ON, every video opens in the player app the user picked (or the
@@ -297,18 +313,23 @@ fun NavGraph(
                     onBack = { navController.popBackStack() }
                 )
             } else {
-                val parts = videoId.split("_")
-                val telegramFileId = if (parts.size == 2) parts[1] else ""
-                PlayerScreen(
-                    videoId = videoId,
-                    title = "Loading…",
-                    player = player,
-                    videoUrl = "",
-                    localPath = null,
-                    telegramFileId = telegramFileId,
-                    onOpenFeedback = openFeedback,
-                    onBack = { navController.popBackStack() }
-                )
+                // v1.1.11: unresolvable videoId (not in the catalog AND not in Room —
+                // e.g. a stale deep link). The OLD branch parsed the MESSAGE id out of
+                // the videoId and handed it to the player as a TDLib FILE id — a
+                // guaranteed GetFile error, and the exact origin of the player's
+                // "Loading… forever" screen. With nothing real to play, say so and
+                // leave instead of faking a file id.
+                androidx.compose.runtime.LaunchedEffect(videoId) {
+                    android.widget.Toast.makeText(
+                        context,
+                        com.trixsearch.hasikit.util.tStatic(
+                            com.trixsearch.hasikit.util.AppLanguage.HINDI,
+                            "video_unavailable"
+                        ),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    navController.popBackStack()
+                }
             }
         }
     }

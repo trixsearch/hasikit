@@ -20,6 +20,7 @@ import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.telegram.service.TdlibPriorities
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.telegram.service.TelegramFloodWaitException
+import com.trixsearch.hasikit.telegram.streaming.TelegramFileIdResolver
 import com.trixsearch.hasikit.util.AppLanguage
 import com.trixsearch.hasikit.util.tStatic
 import dagger.assisted.Assisted
@@ -87,24 +88,27 @@ class DownloadWorker @AssistedInject constructor(
     private val repository: VideoRepository,
     private val telegramClientService: TelegramClientService,
     // v1.1.2: sequential-by-default download scheduling (parallel via Settings)
-    private val downloadGate: DownloadGate
+    private val downloadGate: DownloadGate,
+    // v1.1.11: shared stale-file-id recovery (the SAME root cause as the player's
+    // error-2000 — ids die with the TDLib session; the message is the stable identity)
+    private val fileIdResolver: TelegramFileIdResolver
 ) : CoroutineWorker(context, params) {
 
     private val videoId: String get() = inputData.getString(KEY_VIDEO_ID) ?: ""
-    private val fileId: Int get() = inputData.getString(KEY_TELEGRAM_FILE_ID)
-        ?.toLongOrNull()?.toInt() ?: 0
+    // v1.1.11: MUTABLE — a stale id from inputData can be swapped for a fresh one
+    // mid-flight (post-restart TDLib ids are dead; see TelegramFileIdResolver).
+    private var fileId: Int = 0
     private val title: String get() = inputData.getString(KEY_VIDEO_TITLE) ?: videoId
     private val destDir: String? get() = inputData.getString(KEY_DEST_DIR)
 
     override suspend fun doWork(): Result {
+        fileId = inputData.getString(KEY_TELEGRAM_FILE_ID)?.toLongOrNull()?.toInt() ?: 0
         if (videoId.isBlank() || fileId == 0) return Result.failure()
         Log.d(TAG, "doWork START videoId=$videoId fileId=$fileId attempt=$runAttemptCount")
 
         // v1.1.2 sequential mode: stay QUEUED while waiting for the download slot so the
         // UI shows an honest "Queued…" state instead of a phantom active transfer.
-        repository.saveDownload(
-            DownloadTask(videoId = videoId, state = DownloadState.QUEUED, progress = 0f)
-        )
+        saveTask(DownloadState.QUEUED, 0f)
 
         // P1 Downloads UX: run as a foreground service while active so the download
         // survives Doze and shows live progress in the notification shade. Acquired
@@ -122,18 +126,55 @@ class DownloadWorker @AssistedInject constructor(
         return downloadGate.withDownloadSlot { gatedTransfer() }
     }
 
+    /**
+     * v1.1.11 (DRY + queuedAt fix): the ONE task-write helper. Every worker write
+     * previously constructed a FRESH DownloadTask with the default queuedAt=0 — the
+     * REPLACE insert wiped the enqueue timestamp, the Library's stable-order sort
+     * degraded to videoId order and the downloading list visibly reshuffled on every
+     * progress tick. All writes now MERGE onto the existing row (queuedAt and
+     * localPath survive state/progress updates).
+     */
+    private suspend fun saveTask(state: DownloadState, progress: Float, localPath: String? = null) {
+        val existing = runCatching { repository.getDownload(videoId) }.getOrNull()
+        repository.saveDownload(
+            DownloadTask(
+                videoId = videoId,
+                state = state,
+                progress = progress,
+                localPath = localPath ?: existing?.localPath,
+                queuedAt = existing?.queuedAt ?: System.currentTimeMillis()
+            )
+        )
+    }
+
     private suspend fun gatedTransfer(): Result {
         // Promoted from QUEUED → DOWNLOADING only once the slot is ours
-        repository.saveDownload(
-            DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = 0f)
-        )
+        saveTask(DownloadState.DOWNLOADING, 0f)
 
         // Tell TDLib to start downloading — W2 fix: ACTIVE_DOWNLOAD priority (28),
         // NOT 1 (the lowest). Playback windows (32) still preempt bulk downloads.
         try {
-            val started = startTdlibDownload(fileId)
+            var started = startTdlibDownload(fileId)
             if (started == null) {
-                Log.e(TAG, "doWork TDLib DownloadFile failed videoId=$videoId")
+                // v1.1.11 STALE-FILE-ID RECOVERY (the "3 of 4 simultaneous downloads
+                // fail instantly" bug from the user's screen recording): TDLib ids are
+                // only valid inside the session that created them — after an app
+                // restart every cached id is dead, DownloadFile returns an Error and
+                // the worker gave up as "Download failed — tap retry" (retry then hit
+                // the SAME dead id and failed again). The id is refreshed from the
+                // stable (chatId, messageId) via the shared resolver, persisted into
+                // the video row, and the transfer retried ONCE before failing.
+                val fresh = runCatching {
+                    fileIdResolver.liveFileIdFor(videoId, fileId.toLong())
+                }.getOrNull()
+                if (fresh != null && fresh != fileId.toLong()) {
+                    Log.w(TAG, "gatedTransfer — STALE fileId=$fileId refreshed → $fresh videoId=$videoId")
+                    fileId = fresh.toInt()
+                    started = startTdlibDownload(fileId)
+                }
+            }
+            if (started == null) {
+                Log.e(TAG, "doWork TDLib DownloadFile failed videoId=$videoId fileId=$fileId")
                 return fail("TDLib DownloadFile failed")
             }
         } catch (e: TelegramFloodWaitException) {
@@ -221,14 +262,8 @@ class DownloadWorker @AssistedInject constructor(
                         }
                     }
 
-                    repository.saveDownload(
-                        DownloadTask(
-                            videoId = videoId,
-                            state = DownloadState.COMPLETED,
-                            progress = 1f,
-                            localPath = destPath
-                        )
-                    )
+                    // v1.1.11 (DRY): the one saveTask helper — preserves queuedAt/localPath
+                    saveTask(DownloadState.COMPLETED, 1f, destPath)
                     // Update video row to reflect downloaded state
                     repository.getVideoById(videoId)?.let { video ->
                         repository.updateVideo(
@@ -258,9 +293,7 @@ class DownloadWorker @AssistedInject constructor(
                     val now = System.currentTimeMillis()
                     if (now - lastDbWrite >= 500L) {
                         lastDbWrite = now
-                        repository.saveDownload(
-                            DownloadTask(videoId = videoId, state = DownloadState.DOWNLOADING, progress = progress)
-                        )
+                        saveTask(DownloadState.DOWNLOADING, progress)
                         // Notification progress refresh (~2 Hz → throttled to 1 Hz here)
                         updateForegroundNotification(progress)
                     }
@@ -303,9 +336,7 @@ class DownloadWorker @AssistedInject constructor(
         val existingVideo = repository.getVideoById(videoId)
         val alreadyDone = existingTask?.state == DownloadState.COMPLETED || (existingVideo?.isDownloaded == true)
         if (!alreadyDone) {
-            repository.saveDownload(
-                DownloadTask(videoId = videoId, state = DownloadState.FAILED, progress = 0f)
-            )
+            saveTask(DownloadState.FAILED, 0f)
         } else {
             Log.w(TAG, "fail suppressed — videoId=$videoId is already downloaded")
         }

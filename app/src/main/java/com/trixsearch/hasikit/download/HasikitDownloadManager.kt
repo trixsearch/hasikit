@@ -74,6 +74,14 @@ class HasikitDownloadManager @Inject constructor(
         scope.launch {
             repository.getAllDownloads().collect { tasks ->
                 _downloadTasks.value = tasks.associateBy { it.videoId }
+                // v1.1.11 ("downloads shown twice — 0% in Downloading AND in
+                // Downloaded"): a task row stuck in a non-terminal state while the
+                // video row already says DOWNLOADED (and the file exists on disk) is
+                // a stale duplicate — the user's screen recording showed S03E02 at
+                // "Downloading 0%" while the same episode sat completed in "Downloaded
+                // (1)". Heal the task row to COMPLETED so the two lists can never
+                // disagree again.
+                healStaleTasksAgainstVideoRows(tasks)
                 // v1.1.6 (issue #13): QUEUE PUMP — every time the downloads table
                 // changes (a video completes, pauses, stops or is deleted) make sure a
                 // live WorkManager job exists for EVERY row still marked QUEUED. The
@@ -168,6 +176,33 @@ class HasikitDownloadManager @Inject constructor(
             java.io.File(path).exists()
         }
     }.getOrDefault(false)
+
+    /**
+     * v1.1.11: a task row in a non-terminal state (QUEUED/DOWNLOADING/PAUSED/FAILED)
+     * whose video row is ALREADY downloaded with the file present on disk is a stale
+     * duplicate — usually a re-download enqueued over a completed transfer (catalog
+     * snapshots lag the DB row, so the Home button showed "download" for a finished
+     * video and the tap re-enqueued it). Healed to COMPLETED so:
+     *   - the Library "Downloading" section stops showing a phantom "0%" card,
+     *   - the video stays exactly once, in "Downloaded",
+     *   - the queue stops feeding the phantom worker transfer bandwidth.
+     */
+    private suspend fun healStaleTasksAgainstVideoRows(tasks: List<DownloadTask>) {
+        for (task in tasks) {
+            if (task.state == DownloadState.COMPLETED) continue
+            val video = repository.getVideoById(task.videoId) ?: continue
+            if (!video.isDownloaded || video.localPath.isNullOrBlank()) continue
+            if (!fileExists(video.localPath)) continue
+            // The file IS on disk — the non-terminal task row is a phantom.
+            Log.w(
+                TAG, "healStaleTasks — task state=${task.state} but video already " +
+                    "downloaded videoId=${task.videoId} — healing task to COMPLETED"
+            )
+            repository.saveDownload(
+                task.copy(state = DownloadState.COMPLETED, progress = 1f, localPath = video.localPath)
+            )
+        }
+    }
 
     /**
      * v1.1.7: on-demand reconciliation hook — Storage Management calls this after
@@ -294,6 +329,19 @@ class HasikitDownloadManager @Inject constructor(
         Log.d(TAG, "startDownload videoId=${video.id} fileId=$fileId title='${video.title}'")
 
         scope.launch {
+            // v1.1.11 ALREADY-DOWNLOADED GUARD: the passed `video` is a UI snapshot
+            // (catalog/search card) that can be STALE — the DB row may already say
+            // downloaded+file-exists. Re-downloading a finished video re-enqueued a
+            // phantom "0%" transfer (the duplicate card in the user's recording) and
+            // threw away the completed file's TDLib cache. The DB-fresh row decides.
+            val fresh = runCatching { repository.getVideoById(video.id) }.getOrNull() ?: video
+            if (fresh.isDownloaded && !fresh.localPath.isNullOrBlank() && fileExists(fresh.localPath)) {
+                Log.w(TAG, "startDownload — videoId=${video.id} already downloaded (${fresh.localPath}) — no-op")
+                // Any stale task row is healed by the collector's
+                // healStaleTasksAgainstVideoRows (the DB write below re-triggers it).
+                return@launch
+            }
+
             // Trash restore: if deleteFilesOnDelete=false and a matching file exists in trash,
             // restore it immediately instead of downloading again
             val restoredPath = if (!deleteFilesOnDelete.value) restoreFromTrash(video.title) else null

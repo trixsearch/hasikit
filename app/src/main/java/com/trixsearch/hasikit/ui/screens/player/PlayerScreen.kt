@@ -254,7 +254,14 @@ fun PlayerScreen(
 
     val playUrl = remember(localPath, videoUrl, telegramFileId) {
         when {
-            !localPath.isNullOrBlank() -> if (localPath.startsWith("file://")) localPath else "file://$localPath"
+            // v1.1.11: SAF content:// URIs (custom download folder = SAF tree) must pass
+            // through AS-IS — the old branch prefixed EVERYTHING with "file://", and
+            // "file://content://…" is a malformed URI ExoPlayer can never open.
+            !localPath.isNullOrBlank() -> when {
+                localPath.startsWith("file://") -> localPath
+                localPath.startsWith("content://") -> localPath
+                else -> "file://$localPath"
+            }
             videoUrl.isNotBlank() -> videoUrl
             else -> ""
         }

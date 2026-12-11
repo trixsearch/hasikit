@@ -73,6 +73,12 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | One-tap language switch (write-then-recreate ordering, v1.1.10) | ✅ Done |
 | Download list never drops rows (orphan-proof join + FAILED visible with Retry, v1.1.10) | ✅ Done |
 | Metrolist-style Recent Searches on the Search screen (v1.1.10) | ✅ Done |
+| Player resolves videos from the Room DB — Library/History plays open the LOCAL downloaded file instantly (v1.1.11) | ✅ Done |
+| SAF content:// downloads play as-is (no more `file://content://…` mangling) (v1.1.11) | ✅ Done |
+| Stale-file-id recovery shared by player AND downloads — one `TelegramFileIdResolver` (v1.1.11, DRY) | ✅ Done |
+| Simultaneous downloads: dead ids auto-refresh + retry — "Download failed" wave fixed (v1.1.11) | ✅ Done |
+| No more duplicate cards (0% in Downloading + same video in Downloaded) — heal + already-downloaded guard (v1.1.11) | ✅ Done |
+| Stable download-queue order — every worker write preserves `queuedAt` (v1.1.11) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 | Chromecast | 🔜 Planned |
 
@@ -118,7 +124,8 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 
 ### Media Player
 - Media3 ExoPlayer 1.5.1 singleton — survives screen navigation
-- **Stale-file-id self-healing (v1.1.10 — the actual "internal player broken since 1.1.3" root cause, proven by user logs):** TDLib file ids are only valid inside the TDLib session that created them; after an app restart every cached id is dead, `GetFile` fails and playback died with ExoPlayer error 2000 after 4 quick retries. On resolve, a dead id is now re-fetched via the video's (chatId, messageId) — both STABLE across restarts — with `GetMessage`, the FRESH file id is persisted back into the video row and playback proceeds on the live id
+- **Room-DB video resolution (v1.1.11 — the "downloaded file stuck at Loading…" root cause, proven by the user's screen recording):** the player route previously resolved videoIds ONLY against the in-memory session catalog — plays launched from Library/History/Saved fell into a fallback that passed `localPath=null` and a BOGUS telegramFileId (the MESSAGE id parsed as a FILE id), so a fully downloaded episode re-STREAMED from Telegram at a trickle instead of playing the local file. The route now resolves the video from the Room DB too: a downloaded video opens its LOCAL file instantly (zero network), and SAF `content://` destinations pass through as-is instead of being mangled into `file://content://…`
+- **Stale-file-id self-healing (v1.1.10, v1.1.11 — the actual "internal player broken since 1.1.3" root cause, proven by user logs):** TDLib file ids are only valid inside the TDLib session that created them; after an app restart every cached id is dead, `GetFile` fails and playback died with ExoPlayer error 2000 after 4 quick retries. On resolve, a dead id is now re-fetched via the video's (chatId, messageId) — both STABLE across restarts — with `GetMessage`, the FRESH file id is persisted back into the video row and playback proceeds on the live id. v1.1.11 moved the recovery into ONE shared `TelegramFileIdResolver` singleton (DRY) used by the player AND the download worker
 - TextureView surface (XML-inflated) — eliminates black screen on first open
 - MediaSession for lock screen controls, notifications, Bluetooth, Android Auto
 - Playback speeds: 0.25x, 0.5x, 0.75x, 1x, 1.25x, 1.5x, 1.75x, 2x, 2.5x, 3x
@@ -188,6 +195,9 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 ### Downloads
 - Background downloads via WorkManager — survives app kill and device reboot
 - Sequential queue by default: one file at a time with full bandwidth; when one finishes the next starts automatically
+- **Simultaneous downloads actually work now (v1.1.11 — the "3 of 4 fail instantly" wave from the user's screen recording):** TDLib file ids die with the session that created them, and the download worker had NO recovery — every `DownloadFile` on a dead id came back as an Error and the worker marked the row FAILED at 0% (Retry hit the SAME dead id and failed again). The worker now refreshes the id through the shared `TelegramFileIdResolver` (message → fresh id → persisted into the row) and retries the transfer before ever failing — the same DRY recovery path the player uses
+- **One video, one card (v1.1.11):** a task row can no longer disagree with the videos table — non-terminal task rows whose video is already downloaded (+ file on disk) heal to COMPLETED automatically, and `startDownload` no-ops on an already-downloaded video (the UI snapshot can be stale; the DB-fresh row decides). The "0% Downloading + Downloaded 88.7 MB" duplicate card is gone
+- **Stable queue order, guaranteed (v1.1.11):** every worker write to the task row (QUEUED/DOWNLOADING/progress/FAILED/COMPLETED) goes through ONE `saveTask` helper that preserves `queuedAt` and `localPath` — selection order survives the whole transfer, no reshuffling
 - **The queue hang is FIXED at the root (v1.1.9):** the worker's UpdateFile collector never completed, so the worker never returned, the sequential gate never released, and the next video never started ("downloads stop after one / only work with parallel mode on") — the collector is now cancelled in the finally block, so every worker returns and the gate passes to the next QUEUED video
 - Queue pump: a downloads-table observer re-enqueues any QUEUED row whose worker died (process death, service kill)
 - Per-video notifications: each transfer owns its notification slot with live progress and Pause/Stop actions; on completion the SAME notification flips to "Downloaded: …" (Metrolist-style)

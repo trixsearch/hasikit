@@ -10,6 +10,7 @@ import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.player.SeekThumbnailEngine
 import com.trixsearch.hasikit.telegram.service.TelegramClientService
 import com.trixsearch.hasikit.telegram.streaming.TdlibStreamDataSource
+import com.trixsearch.hasikit.telegram.streaming.TelegramFileIdResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,6 +52,8 @@ val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f,
 class PlayerViewModel @Inject constructor(
     private val repository: VideoRepository,
     private val telegramClientService: TelegramClientService,
+    // v1.1.11 (DRY): the ONE stale-file-id recovery path, shared with the download worker
+    private val fileIdResolver: TelegramFileIdResolver,
     private val seekThumbnailEngine: SeekThumbnailEngine
 ) : ViewModel() {
 
@@ -105,22 +108,16 @@ class PlayerViewModel @Inject constructor(
      * persist it into the video row, and play that instead.
      */
     suspend fun resolvePlayUrl(telegramFileId: String, fileName: String, videoId: String = ""): String? = withContext(Dispatchers.IO) {
-        var fileId = telegramFileId.toLongOrNull()?.toInt() ?: return@withContext null
+        val rawId = telegramFileId.toLongOrNull() ?: return@withContext null
+        // v1.1.11 (DRY): live-id resolution lives in the shared TelegramFileIdResolver —
+        // the same recovery the DownloadWorker now uses. A dead id (post-restart TDLib)
+        // is refreshed from the stable (chatId, messageId) and persisted.
+        val fileId = if (videoId.isNotBlank()) {
+            fileIdResolver.liveFileIdFor(videoId, rawId) ?: return@withContext null
+        } else rawId
         Log.d(TAG, "resolvePlayUrl fileId=$fileId videoId=$videoId")
 
-        var existing = telegramClientService.getFile(fileId)
-        if (existing == null && videoId.isNotBlank()) {
-            // Stale id (post-restart TDLib) — recover via the message, then persist.
-            val refreshed = refreshTelegramFileId(videoId)
-            if (refreshed != null && refreshed != fileId.toLong()) {
-                Log.w(TAG, "resolvePlayUrl — STALE fileId=$fileId refreshed → $refreshed for videoId=$videoId")
-                com.trixsearch.hasikit.util.DiagLog.log(
-                    TAG, "resolvePlayUrl — STALE fileId=$fileId refreshed → $refreshed for videoId=$videoId"
-                )
-                fileId = refreshed.toInt()
-                existing = telegramClientService.getFile(fileId)
-            }
-        }
+        val existing = telegramClientService.getFile(fileId.toInt())
 
         if (existing?.local?.isDownloadingCompleted == true && existing.local.path.isNotBlank()) {
             // v1.1.9: TDLib's DB can claim a file is fully downloaded while the bytes
@@ -141,26 +138,7 @@ class PlayerViewModel @Inject constructor(
         // v1.1.8 (issue #17): playback diagnostics — the debug-report file shows the
         // exact resolution the pipeline took for THIS video.
         com.trixsearch.hasikit.util.DiagLog.log(TAG, "resolvePlayUrl fileId=$fileId → tdlib-stream ext=$ext")
-        TdlibStreamDataSource.uriFor(fileId.toLong(), ext)
-    }
-
-    /**
-     * v1.1.10: videoId "${chatId}_${messageId}" → fresh TDLib file id via GetMessage,
-     * ALSO persisted into the videos row so future plays (and the download manager's
-     * CancelDownloadFile/DeleteFile calls) use a live id. Returns the fresh id or null.
-     */
-    private suspend fun refreshTelegramFileId(videoId: String): Long? {
-        val chatId = videoId.substringBeforeLast('_').toLongOrNull() ?: return null
-        val messageId = videoId.substringAfterLast('_').toLongOrNull() ?: return null
-        val message = telegramClientService.getMessage(chatId, messageId) ?: return null
-        val freshId = telegramClientService.mediaFileIdOf(message) ?: return null
-        // Persist so the row never carries a dead id again.
-        runCatching {
-            repository.getVideoById(videoId)?.let { row ->
-                repository.updateVideo(row.copy(telegramFileId = freshId.toString()))
-            }
-        }
-        return freshId
+        TdlibStreamDataSource.uriFor(fileId, ext)
     }
 
     /**

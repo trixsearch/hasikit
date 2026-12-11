@@ -102,6 +102,8 @@ object AppStrings {
         "whats_new" to "What's new",
         "changelog_hint" to "Changes in the latest release",
         "changelog_empty" to "No changelog notes for the latest release.",
+        // v1.1.11: unresolvable video deep link — shown as a toast, then back out
+        "video_unavailable" to "This video is no longer available — it may have been deleted from Telegram.",
         // v1.1.7 (issue #15 pt.18): random per-video theme
         "theme_random" to "Random (per video)",
         // v1.1.7 (issue #15 pt.21/22): Storage + Updates sections (Metrolist structure)
@@ -431,6 +433,8 @@ object AppStrings {
         "whats_new" to "नया क्या है",
         "changelog_hint" to "लेटेस्ट रिलीज़ में क्या बदला",
         "changelog_empty" to "लेटेस्ट रिलीज़ के लिए कोई चेंजलॉग नोट्स नहीं हैं।",
+        // v1.1.11: अन-रिज़ॉल्वेबल वीडियो डीप-लिंक — टोस्ट के रूप में दिखता है, फिर वापस
+        "video_unavailable" to "यह वीडियो अब उपलब्ध नहीं है — हो सकता है वह टेलीग्राम से हटा दिया गया हो।",
         // v1.1.7 (issue #15 pt.18): प्रति-वीडियो रैंडम थीम
         "theme_random" to "यादृच्छिक (प्रति वीडियो)",
         // v1.1.7 (issue #15 pt.21/22): Storage + Updates सेक्शन (Metrolist संरचना)
