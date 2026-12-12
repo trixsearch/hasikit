@@ -27,6 +27,18 @@ data class AppUpdate(
 )
 
 /**
+ * v1.1.13 (Metrolist ReleaseNotesSheet): one release of the changelog LIST — the
+ * version shown as the row title, the published date as the row description, the
+ * notes opened in the per-release bottom sheet.
+ */
+data class ReleaseEntry(
+    val version: String,
+    val notes: String,
+    /** ISO "2026-12-01T10:00:00Z" or null — pretty-formatted by the UI. */
+    val publishedAt: String?
+)
+
+/**
  * Checks the latest GitHub Release of the public repo against BuildConfig.VERSION_NAME.
  * Uses the Android-provided org.json + HttpURLConnection — no extra dependency.
  */
@@ -112,8 +124,14 @@ class AppUpdateChecker(private val context: Context) {
                 return@withContext null
             }
 
-            // Force update when the major version differs (1.x → 2.x per the request).
-            val isForce = remoteVersion[0] > currentVersion[0]
+            // v1.1.13 FORCE-UPDATE RULE (request: "every x.y.z change of version if
+            // y changes or x changes, force the user to update to that latest version,
+            // for example user is on 1.1.13 and 1.2.0 launches so force him to change
+            // to that version or if 2.y.z launches force him to update to that version"):
+            //   - major (x) bump  → FORCED (1.x → 2.x)
+            //   - minor (y) bump  → FORCED (1.1.13 → 1.2.0)
+            //   - patch (z) bump → soft prompt, dismissible (1.1.13 → 1.1.14)
+            val isForce = remoteVersion[0] > currentVersion[0] || remoteVersion[1] > currentVersion[1]
             if (!isForce && isSkipped(remoteVersion.joinToString("."))) {
                 Log.d(TAG, "update $remoteVersion was skipped by the user — staying quiet")
                 return@withContext null
@@ -180,11 +198,11 @@ class AppUpdateChecker(private val context: Context) {
 
     /**
      * v1.1.8 (issue #17): the WHOLE release history for the Updates screen —
-     * Metrolist's changelog "show changes over all the versions". Returns
-     * (version, notes) for each published release, newest first. Public endpoint,
-     * no auth, no rate-limit drama for a public repo.
+     * Metrolist's changelog "show changes over all the versions". Returns a
+     * [ReleaseEntry] for each published release (version + notes + date), newest
+     * first. Public endpoint, no auth, no rate-limit drama for a public repo.
      */
-    suspend fun fetchAllReleases(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+    suspend fun fetchAllReleases(): List<ReleaseEntry> = withContext(Dispatchers.IO) {
         try {
             val conn = URL(RELEASES_FEED_URL).openConnection() as HttpURLConnection
             conn.connectTimeout = 10_000
@@ -199,13 +217,19 @@ class AppUpdateChecker(private val context: Context) {
             }
             conn.disconnect()
             val arr = org.json.JSONArray(body)
-            val out = ArrayList<Pair<String, String>>(arr.length())
+            val out = ArrayList<ReleaseEntry>(arr.length())
             for (i in 0 until arr.length()) {
                 val rel = arr.optJSONObject(i) ?: continue
                 if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
                 val version = rel.optString("tag_name", "").removePrefix("v")
                 if (version.isBlank()) continue
-                out.add(version to rel.optString("body", ""))
+                out.add(
+                    ReleaseEntry(
+                        version = version,
+                        notes = rel.optString("body", ""),
+                        publishedAt = rel.optString("published_at", "").ifBlank { null }
+                    )
+                )
             }
             out
         } catch (e: Exception) {

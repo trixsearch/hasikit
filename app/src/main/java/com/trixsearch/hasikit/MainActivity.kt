@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,6 +65,12 @@ val THEME_KEY = stringPreferencesKey("app_theme")
 val ACCENT_KEY = stringPreferencesKey("accent_tint")
 // v1.1.4: theme style — EXPRESSIVE (M3 spec, default) or GLASS (v1.1.3 look)
 val THEME_STYLE_KEY = stringPreferencesKey("theme_style")
+// v1.1.13 (Metrolist parity — "in the metrolist they have material you option, do the
+// same for me too"): Material You dynamic color from the wallpaper (Android 12+).
+val DYNAMIC_COLOR_KEY = booleanPreferencesKey("dynamic_color")
+// v1.1.13 (Metrolist parity — "they have changing of font optons, so I want that
+// too"): app-wide font family selection.
+val APP_FONT_KEY = stringPreferencesKey("app_font")
 
 // Fix NavController crash: popBackStack with stale destination ID
 // Use Screen.Home.route as the explicit popUpTo target instead of findStartDestination().id
@@ -118,10 +125,13 @@ class MainActivity : ComponentActivity() {
                 runCatching { AppTheme.valueOf(themeString) }.getOrDefault(AppTheme.DARK)
             }
 
-            // v1.1.3: selected accent tint ("Pixel Purple" default = the v1.1.2 look)
+            // v1.1.3: selected accent tint — v1.1.13: RANDOM is the DEFAULT (the
+            // request: "by default put Expressive M3 Random theme for anyone, than
+            // he can change accordingly") — every video rolls a hash-stable palette
+            // right out of the box; a stored explicit choice still wins.
             val accentString by themeDataStore.data
-                .map { it[ACCENT_KEY] ?: AccentTint.PURPLE.key }
-                .collectAsStateWithLifecycle(initialValue = AccentTint.PURPLE.key)
+                .map { it[ACCENT_KEY] ?: AccentTint.RANDOM.key }
+                .collectAsStateWithLifecycle(initialValue = AccentTint.RANDOM.key)
             val storedAccent = remember(accentString) { AccentTint.fromKey(accentString) }
             // v1.1.7 (issue #15 pt.18): RANDOM mode — the accent follows the
             // RandomThemeBus (rolled by every video that opens, hash-stable per
@@ -138,6 +148,16 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = ThemeStyle.EXPRESSIVE.key)
             val themeStyle = remember(styleString) { ThemeStyle.fromKey(styleString) }
 
+            // v1.1.13: Material You (Android 12+ wallpaper colors) + app-wide font —
+            // both live in the theme DataStore and are editable in Appearance.
+            val dynamicColor by themeDataStore.data
+                .map { it[DYNAMIC_COLOR_KEY] ?: false }
+                .collectAsStateWithLifecycle(initialValue = false)
+            val appFontName by themeDataStore.data
+                .map { it[APP_FONT_KEY] ?: com.trixsearch.hasikit.ui.theme.AppFont.SYSTEM.key }
+                .collectAsStateWithLifecycle(initialValue = com.trixsearch.hasikit.ui.theme.AppFont.SYSTEM.key)
+            val appFont = remember(appFontName) { com.trixsearch.hasikit.ui.theme.AppFont.fromKey(appFontName) }
+
             // v1.1.2: live in-app language — collected from the same DataStore the
             // Language screen writes, provided via CompositionLocal so translated
             // chrome re-renders INSTANTLY (previously nothing changed because every
@@ -149,7 +169,7 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AppLanguage.HINDI.code)
             val appLanguage = remember(appLanguageCode) { AppLanguage.fromCode(appLanguageCode) }
 
-            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle) {
+            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle, dynamicColor = dynamicColor, appFont = appFont) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage
                 ) {

@@ -27,8 +27,9 @@ android {
         // The updater reads the /releases/latest feed and ALWAYS offers the newest
         // release (users on ANY older version jump straight to whatever is latest —
         // the same always-latest logic, unchanged).
-        versionCode = 14
-        versionName = "1.1.12"
+        // v1.1.13 — versionCode 15 (strict increase over 1.1.12 code 14).
+        versionCode = 15
+        versionName = "1.1.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -156,6 +157,9 @@ dependencies {
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.datasource)
+    // v1.1.13 — Chromecast (media3-cast CastPlayer + MediaRouter chooser dialog)
+    implementation(libs.androidx.media3.cast)
+    implementation(libs.androidx.mediarouter)
 
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.documentfile:documentfile:1.0.1")

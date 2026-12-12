@@ -45,6 +45,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.map
@@ -71,11 +72,20 @@ object SubtitleAppearanceStore {
     val KEY_RADIUS = intPreferencesKey("subtitle_corner_radius")
     val KEY_SHOW_BORDER = booleanPreferencesKey("subtitle_show_border")
     val KEY_BORDER_WIDTH = intPreferencesKey("subtitle_border_width")
+    // v1.1.13 (request: "Subtitles Border color selection should be there"):
+    // -1 = AUTO — the outline picks the contrasting color itself (white text →
+    // black outline); any other value is the exact outline color the user picked.
+    val KEY_BORDER_COLOR = longPreferencesKey("subtitle_border_color")
     val KEY_USE_SHADOW = booleanPreferencesKey("subtitle_use_shadow")
     val KEY_TEXT_COLOR = longPreferencesKey("subtitle_text_color")
     val KEY_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
+    // v1.1.13 (VLC parity — "robust customisation of Subs in vlc, even changing
+    // font of subtitles should be there too"): subtitle FONT family + bold/italic.
+    val KEY_FONT_FAMILY = stringPreferencesKey("subtitle_font_family")
+    val KEY_BOLD = booleanPreferencesKey("subtitle_bold")
+    val KEY_ITALIC = booleanPreferencesKey("subtitle_italic")
 
-    /** The defaults reproduce the classic look: white text over black background. */
+    /** The defaults reproduce the classic look: white bold text over black background. */
     val DEFAULTS = SubtitleAppearance(
         showBackground = true,
         backgroundColor = 0xFF000000,
@@ -83,10 +93,17 @@ object SubtitleAppearanceStore {
         cornerRadiusDp = 2,
         showBorder = false,
         borderWidthDp = 1,
+        borderColor = AUTO_OUTLINE,
         useShadow = false,
         textColor = 0xFFFFFFFF,
-        fontScale = 1f
+        fontScale = 1f,
+        font = SubtitleFont.SANS,
+        bold = true,
+        italic = false
     )
+
+    /** Sentinel: -1 = auto-contrast outline color (dark text → white outline, light → black). */
+    const val AUTO_OUTLINE = -1L
 
     fun read(prefs: androidx.datastore.preferences.core.Preferences): SubtitleAppearance = SubtitleAppearance(
         showBackground = prefs[KEY_SHOW_BG] ?: DEFAULTS.showBackground,
@@ -95,10 +112,27 @@ object SubtitleAppearanceStore {
         cornerRadiusDp = prefs[KEY_RADIUS] ?: DEFAULTS.cornerRadiusDp,
         showBorder = prefs[KEY_SHOW_BORDER] ?: DEFAULTS.showBorder,
         borderWidthDp = prefs[KEY_BORDER_WIDTH] ?: DEFAULTS.borderWidthDp,
+        borderColor = prefs[KEY_BORDER_COLOR] ?: DEFAULTS.borderColor,
         useShadow = prefs[KEY_USE_SHADOW] ?: DEFAULTS.useShadow,
         textColor = prefs[KEY_TEXT_COLOR] ?: DEFAULTS.textColor,
-        fontScale = prefs[KEY_FONT_SCALE] ?: DEFAULTS.fontScale
+        fontScale = prefs[KEY_FONT_SCALE] ?: DEFAULTS.fontScale,
+        font = SubtitleFont.fromKey(prefs[KEY_FONT_FAMILY]),
+        bold = prefs[KEY_BOLD] ?: DEFAULTS.bold,
+        italic = prefs[KEY_ITALIC] ?: DEFAULTS.italic
     )
+}
+
+/** v1.1.13 (VLC parity): subtitle font families the picker offers. */
+enum class SubtitleFont(val key: String, val label: String, val family: androidx.compose.ui.text.font.FontFamily) {
+    SANS("sans", "Sans", androidx.compose.ui.text.font.FontFamily.SansSerif),
+    SERIF("serif", "Serif", androidx.compose.ui.text.font.FontFamily.Serif),
+    MONO("mono", "Monospace", androidx.compose.ui.text.font.FontFamily.Monospace),
+    CURSIVE("cursive", "Cursive", androidx.compose.ui.text.font.FontFamily.Cursive);
+
+    companion object {
+        fun fromKey(key: String?): SubtitleFont =
+            entries.firstOrNull { it.key == key } ?: SANS
+    }
 }
 
 data class SubtitleAppearance(
@@ -108,9 +142,14 @@ data class SubtitleAppearance(
     val cornerRadiusDp: Int,
     val showBorder: Boolean,
     val borderWidthDp: Int,
+    /** -1 = auto-contrast; otherwise the exact outline color. */
+    val borderColor: Long,
     val useShadow: Boolean,
     val textColor: Long,
-    val fontScale: Float
+    val fontScale: Float,
+    val font: SubtitleFont,
+    val bold: Boolean,
+    val italic: Boolean
 )
 
 /** Text color palette offered in the settings screen. */
@@ -123,6 +162,18 @@ val SUBTITLE_TEXT_COLORS = listOf(
     0xFFB39DDB to "Lavender",
     0xFF69F0AE to "Mint",
     0xFF000000 to "Black"
+)
+
+/** v1.1.13 (request: "Border color selection should be there"): outline palette. */
+val SUBTITLE_BORDER_COLORS = listOf(
+    0xFF000000 to "Black",
+    0xFFFFFFFF to "White",
+    0xFF808080 to "Grey",
+    0xFF2F4F4F to "Dark Slate",
+    0xFF8B0000 to "Dark Red",
+    0xFF1B5E20 to "Dark Green",
+    0xFF1A237E to "Indigo",
+    0xFF4E342E to "Brown"
 )
 
 /** Background palette (the opacity slider transparencies them live). */
@@ -141,13 +192,22 @@ val SUBTITLE_BG_COLORS = listOf(
  * (an outline STROKE drawn around the letters — v1.1.12 clarification: "Border
  * radius of subtitles doesn't mean background box border, that means border
  * around the text so the text is covering itself with a little bit thick border
- * with changing strength"), soft shadow instead of a background, text color and
- * font scale.
+ * with changing strength"), soft shadow instead of a background, text color,
+ * font scale, font family, bold and italic (v1.1.13 — VLC's robust subtitle
+ * customization).
+ *
+ * v1.1.13 ALIGNMENT FIX ("text and their radius are going too much in different
+ * direction, make them align over the text properly"): the outline layer and the
+ * fill layer used to carry the background+padding modifiers EACH — two
+ * independently-laid-out boxes whose backgrounds and radii could drift apart and
+ * double-draw. Now ONE container Box carries the background/radius/shadow/padding
+ * and BOTH text layers render inside it with IDENTICAL (empty) modifiers — the
+ * outline hugs the glyphs exactly, the background box wraps everything once, and
+ * nothing can drift.
  *
  * The stroke is drawn as a separate Text layer UNDER the filled text (Compose has
- * no fill+stroke text in one pass) — same layout, so the two layers align exactly.
- * The stroke color auto-contrasts with the text color (dark text → white outline,
- * light text → black outline) so the outline is always visible.
+ * no fill+stroke text in one pass). The outline color is user-selectable with an
+ * AUTO contrast option (dark text → white outline, light text → black outline).
  */
 @Composable
 fun SubtitleSurface(
@@ -162,8 +222,14 @@ fun SubtitleSurface(
     // Auto-contrast outline color — the "thick border" that covers the text itself.
     // Relative luminance (WCAG) — manual so no ui-graphics API version dependency.
     val lum = 0.2126f * textColor.red + 0.7152f * textColor.green + 0.0722f * textColor.blue
-    val outlineColor = if (lum > 0.5f) Color.Black else Color.White
-    val styled: Modifier = Modifier
+    val outlineColor = if (appearance.borderColor == SubtitleAppearanceStore.AUTO_OUTLINE) {
+        if (lum > 0.5f) Color.Black else Color.White
+    } else {
+        Color(appearance.borderColor)
+    }
+    val textWeight = if (appearance.bold) FontWeight.SemiBold else FontWeight.Normal
+    val textFontStyle = if (appearance.italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal
+    val container: Modifier = modifier
         .then(
             if (appearance.showBackground && !appearance.useShadow) {
                 Modifier.background(
@@ -175,7 +241,7 @@ fun SubtitleSurface(
         .then(if (appearance.useShadow) Modifier.shadow(6.dp, shape, clip = false) else Modifier)
         .padding(horizontal = 8.dp, vertical = 3.dp)
 
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Box(modifier = container, contentAlignment = Alignment.Center) {
         if (appearance.showBorder) {
             // STROKE layer — drawn first (underneath): the outline around each glyph,
             // width adjustable 1..6 dp ("its changing strength").
@@ -183,13 +249,14 @@ fun SubtitleSurface(
                 text = text,
                 color = outlineColor,
                 fontSize = fontSize * appearance.fontScale,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = textWeight,
+                fontStyle = textFontStyle,
+                fontFamily = appearance.font.family,
                 style = androidx.compose.ui.text.TextStyle(
                     drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(
                         width = with(density) { appearance.borderWidthDp.dp.toPx() }
                     )
-                ),
-                modifier = styled
+                )
             )
         }
         // FILL layer — the actual letters, rendered on top of the outline.
@@ -197,8 +264,9 @@ fun SubtitleSurface(
             text = text,
             color = textColor,
             fontSize = fontSize * appearance.fontScale,
-            fontWeight = FontWeight.SemiBold,
-            modifier = styled
+            fontWeight = textWeight,
+            fontStyle = textFontStyle,
+            fontFamily = appearance.font.family
         )
     }
 }
@@ -359,6 +427,47 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                             onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_BORDER_WIDTH] = v.toInt() } },
                             valueRange = 1f..6f
                         )
+                        // v1.1.13 (request: "Subtitles Border color selection should be
+                        // there"): the outline color palette + AUTO contrast option.
+                        Text("Outline Color", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            // AUTO swatch — contrast-picking outline.
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(36.dp)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                            listOf(Color.White, Color.Black)
+                                        ),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .border(
+                                        2.dp,
+                                        if (appearance.borderColor == SubtitleAppearanceStore.AUTO_OUTLINE) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickableNoIndication {
+                                        update { p -> p[SubtitleAppearanceStore.KEY_BORDER_COLOR] = SubtitleAppearanceStore.AUTO_OUTLINE }
+                                    }
+                            )
+                            SUBTITLE_BORDER_COLORS.forEach { (color, _) ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(36.dp)
+                                        .height(36.dp)
+                                        .background(Color(color), RoundedCornerShape(8.dp))
+                                        .border(
+                                            2.dp,
+                                            if (appearance.borderColor == color) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickableNoIndication {
+                                            update { p -> p[SubtitleAppearanceStore.KEY_BORDER_COLOR] = color }
+                                        }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -397,6 +506,41 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_FONT_SCALE] = v } },
                         valueRange = 0.75f..2f
                     )
+                }
+            }
+
+            // v1.1.13 (VLC parity — "even changing font of subtitles should be there
+            // too"): the subtitle FONT family picker + bold/italic, all previewed live.
+            item {
+                Column {
+                    Text("Font Family", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        SubtitleFont.entries.forEach { font ->
+                            androidx.compose.material3.FilterChip(
+                                selected = appearance.font == font,
+                                onClick = {
+                                    update { p -> p[SubtitleAppearanceStore.KEY_FONT_FAMILY] = font.key }
+                                },
+                                label = { Text(font.label, fontSize = 13.sp, fontFamily = font.family) }
+                            )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        ListItem(
+                            headlineContent = { Text("Bold") },
+                            trailingContent = {
+                                Switch(checked = appearance.bold, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_BOLD] = it } })
+                            }
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        ListItem(
+                            headlineContent = { Text("Italic", fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) },
+                            trailingContent = {
+                                Switch(checked = appearance.italic, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_ITALIC] = it } })
+                            }
+                        )
+                    }
                 }
             }
 

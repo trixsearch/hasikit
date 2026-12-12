@@ -200,9 +200,19 @@ fun NavGraph(
                 // FULL uri (content:// or file://) URL-encoded inside the videoId, so the
                 // PlayerScreen gets a real play URL instead of relying on the MainActivity
                 // pre-started playback (which died on any recomposition).
+                // v1.1.13 CRITICAL FIX (the "local videos never play" bug): the videoId
+                // handed to PlayerScreen used System.currentTimeMillis() — a NEW value on
+                // EVERY recomposition of this route — and PlayerScreen keys playback on
+                // videoId, so playback restarted in a rapid loop (the user log showed 10+
+                // [PLAY] entries within 200 ms), dying with Source error 2000. The id is
+                // computed ONCE per backstack entry now and stays stable for the whole
+                // player session.
                 val externalUri = videoId.removePrefix("external_")
+                val stableId = androidx.compose.runtime.remember(backStackEntry) {
+                    "external_${System.currentTimeMillis()}"
+                }
                 PlayerScreen(
-                    videoId = "external_${System.currentTimeMillis()}",
+                    videoId = stableId,
                     title = externalUri.substringAfterLast('/').substringBeforeLast('.')
                         .ifBlank { "Video" },
                     player = player,
@@ -240,15 +250,34 @@ fun NavGraph(
             // downloaded 88 MB episode re-STREAMED from Telegram and never loaded.
             // The video row in Room has the REAL localPath — a DB fallback resolves
             // it asynchronously, and downloaded videos play the local file instantly.
+            // v1.1.13 CRITICAL FIX (the "video is either deleted from the telegram or not
+            // exist" toast on every Library/History tap): the DB fallback lookup is
+            // ASYNCHRONOUS, but the old code rendered the unavailable-branch on the very
+            // FIRST frame (video == null while the lookup was still in flight), toasted
+            // "video no longer available" and popped back — before the row ever arrived.
+            // A tiny loading state renders until the lookup settles; only THEN, if the
+            // video truly can't be resolved, does the honest unavailable toast fire.
             var resolvedVideo by androidx.compose.runtime.remember(videoId) {
                 androidx.compose.runtime.mutableStateOf(videos.find { it.id == videoId })
             }
+            var lookupDone by androidx.compose.runtime.remember(videoId) { androidx.compose.runtime.mutableStateOf(resolvedVideo != null) }
             androidx.compose.runtime.LaunchedEffect(videoId) {
                 if (resolvedVideo == null) {
                     resolvedVideo = homeViewModel.videoById(videoId)
+                    lookupDone = true
                 }
             }
             val video = resolvedVideo
+            if (video == null && !lookupDone) {
+                // Still resolving from Room — show the loader, do NOT toast/pop yet.
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = androidx.compose.ui.Alignment.Center
+                ) {
+                    com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(42.dp))
+                }
+                return@composable
+            }
 
             // v1.1.8 (issue #17): "Use External Player" gate — when the setting is
             // ON, every video opens in the player app the user picked (or the

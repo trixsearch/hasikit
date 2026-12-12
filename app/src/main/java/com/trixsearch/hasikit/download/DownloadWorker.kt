@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 import kotlin.coroutines.resume
@@ -238,39 +239,58 @@ class DownloadWorker @AssistedInject constructor(
 
             when {
                 local.isDownloadingCompleted -> {
-                    // Copy file to permanent destination
-                    // v1.1.8 (issue #17): a null destPath means the copy failed —
-                    // RETRY honestly instead of recording the volatile TDLib cache
-                    // path (the root cause of "canceling E3-E5 deleted E1/E2").
-                    val destPath = copyToDestination(local.path, title, videoId, destDir)
-                    if (destPath == null) {
-                        Log.w(TAG, "downloadLoop copy failed videoId=$videoId — retrying")
-                        return retryOrFail("copy to destination failed")
-                    }
-                    Log.d(TAG, "downloadLoop COMPLETE videoId=$videoId path=$destPath")
-
-                    // W8 fix: stop 2x disk usage — delete the TDLib cache copy now that the
-                    // file lives at its destination (unless the "destination" IS the cache
-                    // file, i.e. the copy fell back to the source itself).
-                    if (destPath != local.path) {
-                        telegramClientService.send(TdApi.DeleteFile(fileId)) { result ->
-                            Log.d(TAG, "downloadLoop DeleteFile result=$result")
+                    // v1.1.13 CRITICAL FIX ("100% downloading it is showing in library
+                    // but it is not completing for a minute" + the pause/resume-from-25%
+                    // dance): the copy from TDLib's cache to the destination can take a
+                    // WHILE on big files. Three things now happen:
+                    //   1. the card flips to an honest indeterminate "Saving…" state
+                    //      BEFORE the copy (the old card sat at 98-99% "Downloading…"
+                    //      for the whole copy, looking exactly like a stuck download),
+                    //   2. the DB row marks progress 1.0,
+                    //   3. the WHOLE completion sequence runs under NonCancellable —
+                    //      a Pause mid-copy cancels the worker's coroutine, and the
+                    //      old code lost the finished file (the cancellation fired at
+                    //      the first suspension point AFTER the copy, before the
+                    //      COMPLETED row was written — the transfer then restarted from
+                    // TDLib's partial cache: the exact "resumes from 25%, then 33%,
+                    // 43%, 47%..." pattern). Now the finished file is recorded
+                    //      deterministically whatever the user taps.
+                    return withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                        saveTask(DownloadState.DOWNLOADING, 1f)
+                        runCatching { updateFinalizingNotification() }
+                        Log.d(TAG, "downloadLoop COMPLETE — finalizing (copying to destination) videoId=$videoId")
+                        val destPath = copyToDestination(local.path, title, videoId, destDir)
+                        if (destPath == null) {
+                            Log.w(TAG, "downloadLoop copy failed videoId=$videoId — retrying")
+                            return@withContext retryOrFail("copy to destination failed")
                         }
-                    }
+                        Log.d(TAG, "downloadLoop COMPLETE videoId=$videoId path=$destPath")
 
-                    // v1.1.11 (DRY): the one saveTask helper — preserves queuedAt/localPath
-                    saveTask(DownloadState.COMPLETED, 1f, destPath)
-                    // Update video row to reflect downloaded state
-                    repository.getVideoById(videoId)?.let { video ->
-                        repository.updateVideo(
-                            video.copy(isDownloaded = true, localPath = destPath, downloadProgress = 1f)
-                        )
+                        // W8 fix: stop 2x disk usage — delete the TDLib cache copy now that the
+                        // file lives at its destination (unless the "destination" IS the cache
+                        // file, i.e. the copy fell back to the source itself).
+                        if (destPath != local.path) {
+                            runCatching {
+                                telegramClientService.send(TdApi.DeleteFile(fileId)) { result ->
+                                    Log.d(TAG, "downloadLoop DeleteFile result=$result")
+                                }
+                            }
+                        }
+
+                        // v1.1.11 (DRY): the one saveTask helper — preserves queuedAt/localPath
+                        saveTask(DownloadState.COMPLETED, 1f, destPath)
+                        // Update video row to reflect downloaded state
+                        repository.getVideoById(videoId)?.let { video ->
+                            repository.updateVideo(
+                                video.copy(isDownloaded = true, localPath = destPath, downloadProgress = 1f)
+                            )
+                        }
+                        // v1.1.4: final state says DOWNLOADED, not "Downloading…"
+                        // v1.1.12: posts the completed card AND cancels the stuck
+                        // "Downloading 98-99%" progress slot — one card per video, final state shown.
+                        DownloadNotifs.postCompletedCard(context, videoId, title)
+                        Result.success(workDataOf(KEY_LOCAL_PATH to destPath))
                     }
-                    // v1.1.4: final state says DOWNLOADED, not "Downloading…"
-                    // v1.1.12: posts the completed card AND cancels the stuck
-                    // "Downloading 98-99%" progress slot — one card per video, final state shown.
-                    DownloadNotifs.postCompletedCard(context, videoId, title)
-                    return Result.success(workDataOf(KEY_LOCAL_PATH to destPath))
                 }
 
                 local.isDownloadingActive -> {
@@ -401,6 +421,41 @@ class DownloadWorker @AssistedInject constructor(
             setForeground(createForegroundInfo(title, pct))
         } catch (e: Exception) {
             Log.w(TAG, "foreground notification refresh failed: ${e.message}")
+        }
+    }
+
+    /**
+     * v1.1.13: the FINALIZING card — indeterminate "Saving…" while the completed
+     * file copies to its destination. The old card froze at the last progress tick
+     * (98-99% "Downloading…") for the whole copy duration, which looked exactly like
+     * a stuck download.
+     */
+    private suspend fun updateFinalizingNotification() {
+        try {
+            setForeground(createFinalizingInfo(title))
+        } catch (e: Exception) {
+            Log.w(TAG, "finalizing notification failed: ${e.message}")
+        }
+    }
+
+    private fun createFinalizingInfo(title: String): androidx.work.ForegroundInfo {
+        DownloadNotifs.ensureChannel(context)
+        val lang = DownloadNotifs.language(context)
+        val notification = NotificationCompat.Builder(context, DownloadNotifs.CHANNEL_ID)
+            .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
+            .setContentTitle(tStatic(lang, "notif_saving").replace("%1", title))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setProgress(0, 0, true)
+            .build()
+        val notifId = downloadNotificationId(videoId)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            androidx.work.ForegroundInfo(
+                notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            androidx.work.ForegroundInfo(notifId, notification)
         }
     }
 

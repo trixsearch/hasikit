@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -68,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import com.trixsearch.hasikit.util.t
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -174,6 +178,9 @@ fun PlayerScreen(
     // timer pauses while the user holds the progress bar ("it sometimes disappears
     // after a time so make it appear till the touch response").
     var isScrubbing by remember { mutableStateOf(false) }
+    // v1.1.13: true while ANY player overlay (AV/equalizer/speed/jump sheets) is open —
+    // pins the controls on screen so they never auto-hide mid-interaction.
+    var controlsPinned by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var fitMode by remember { mutableStateOf(VideoFitMode.FIT) }
     var fitOverlayText by remember { mutableStateOf<String?>(null) }
@@ -191,6 +198,15 @@ fun PlayerScreen(
     var showEndCountdown by remember { mutableStateOf(false) }
     // Black screen fix: tracks when player.initialize() has completed
     var playerInitialized by remember { mutableStateOf(false) }
+    // v1.1.13 CRITICAL FIX (the "resizing the player blinks / goes black a second"):
+    // the old update block re-attached the ExoPlayer to the PlayerView on EVERY
+    // recomposition while playerInitialized stayed true — every state change (fit
+    // mode, zoom, progress ticks, rotation) tore the surface down and rebuilt it,
+    // flashing black. The view now attaches the player instance exactly ONCE (or
+    // when the instance genuinely changes); resize/zoom changes only touch the view
+    // properties — the surface survives, so resizing looks like STRETCHING, not a
+    // black blink.
+    var surfaceAttached by remember { mutableStateOf(false) }
     // Shared duration holder — written by PositionBar's leaf poller (W10), read by the
     // gesture layer at gesture time without recomposing the whole screen.
     val durationState = remember { mutableLongStateOf(0L) }
@@ -208,11 +224,19 @@ fun PlayerScreen(
     // W9 fix: controls auto-hide after CONTROLS_HIDE_DELAY, reset by any interaction
     // (any tap toggles/re-shows controls, which restarts this effect).
     // v1.1.6 (issue #12): paused while scrubbing the progress bar (see isScrubbing).
-    LaunchedEffect(showControls, isLocked, isPlaying, isEnded, error, isScrubbing) {
-        if (showControls && !isLocked && !isScrubbing) {
+    // v1.1.13 (VLC parity): paused while ANY overlay is interacting with the user —
+    // "when someone interact with any items like equaliser or anything in the player,
+    // it should not disappear on that time" — sheets/dialogs PIN the controls open.
+    LaunchedEffect(showControls, isLocked, isPlaying, isEnded, error, isScrubbing, controlsPinned) {
+        if (showControls && !isLocked && !isScrubbing && !controlsPinned) {
             delay(CONTROLS_HIDE_DELAY)
             showControls = false
         }
+    }
+    // v1.1.13: showControls turns itself ON whenever an overlay pins the controls —
+    // the AV/equalizer/speed sheets must never sit over a hidden control set.
+    LaunchedEffect(controlsPinned) {
+        if (controlsPinned) showControls = true
     }
 
     // v1.1.6 (issue #12): IMMERSIVE full screen — "when player controls hide on the
@@ -583,12 +607,19 @@ fun PlayerScreen(
                 }
             },
             update = { view ->
+                // v1.1.13: attach ONCE (or when the instance really changes) — never
+                // on every recomposition. See the surfaceAttached comment above.
                 val instance = player.getPlayerInstance()
-                if (view.player !== instance || playerInitialized) {
-                    Log.d(TAG, "[RENDERER] re-attaching player to PlayerView surface playerInitialized=$playerInitialized")
-                    view.player = null
+                if (instance != null && view.player !== instance) {
+                    Log.d(TAG, "[RENDERER] attaching player instance to PlayerView surface")
                     view.player = instance
                     view.post { view.requestLayout(); view.invalidate() }
+                    surfaceAttached = true
+                } else if (!surfaceAttached && playerInitialized) {
+                    Log.d(TAG, "[RENDERER] post-init attach — player became ready after the view")
+                    view.player = player.getPlayerInstance()
+                    view.post { view.requestLayout(); view.invalidate() }
+                    surfaceAttached = view.player != null
                 }
                 view.resizeMode = fitMode.resizeMode
                 view.scaleX = videoScale
@@ -623,13 +654,13 @@ fun PlayerScreen(
         } else {
             // LOCKED — full-screen layer that swallows taps so they never reach the
             // AndroidView below. v1.1.6 (issue #12): a single touch ANYWHERE toggles the
-            // unlock button's visibility ("it should disappear automatically in 2
-            // seconds else if in locked screen I single touch elsewhere other than
-            // unlock button it should disappear or appear on click") — the 2 s
-            // auto-hide timer restarts each time it is re-shown.
-            // v1.1.8 (issue #17 — VLC parity): SWIPE TO UNLOCK — VLC's locked screen
-            // unlocks with a swipe; a horizontal drag of >110 dp on the locked layer
-            // unlocks straight away (no need to hit the small unlock button first).
+            // unlock bar's visibility; the bar re-reveals on tap.
+            // v1.1.13 (VLC parity — "Swipe to unlock player lock animation is not there,
+            // so make it perfect and should look like vlc player"): a real swipe-to-unlock
+            // SLIDER — a pill track with a draggable knob, exactly VLC's locked-screen
+            // unlock bar. Drag the knob to the right edge to unlock (haptic + smooth
+            // finish); release early and it springs back. Tap anywhere else to show/
+            // hide the bar.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -638,39 +669,22 @@ fun PlayerScreen(
                             showUnlockButton = !showUnlockButton
                         })
                     }
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val startX = down.position.x
-                            var unlocked = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull() ?: break
-                                if (!change.pressed) break
-                                if (!unlocked && kotlin.math.abs(change.position.x - startX) > SWIPE_UNLOCK_THRESHOLD_PX) {
-                                    unlocked = true
-                                    com.trixsearch.hasikit.util.Haptics.tap()
-                                    isLocked = false
-                                    showControls = true
-                                    showUnlockButton = false
-                                }
-                                if (unlocked) break
-                            }
-                        }
-                    }
             ) {
-                // v1.1.8: a subtle VLC-style hint while the unlock button is visible
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showUnlockButton,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
-                    Text(
-                        "swipe anywhere to unlock",
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(bottom = 108.dp)
+                    SwipeToUnlockBar(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(bottom = 28.dp),
+                        onUnlocked = {
+                            isLocked = false
+                            showControls = true
+                            showUnlockButton = false
+                        }
                     )
                 }
             }
@@ -692,10 +706,19 @@ fun PlayerScreen(
         // v1.1.6 (issue #12): subtitles render through the customizable overlay —
         // same styling widget as the settings' live preview (WYSIWYG); lifted above
         // the bottom bar while the controls are on screen.
+        // v1.1.13 CRITICAL FIX ("subtitles are showing at the TOP of the video, I want
+        // them in the bottom like VLC"): the overlay was never aligned to the parent
+        // Box — a wrap-content Box defaults to the TOP of the player. It now anchors
+        // to the bottom (zIndex keeps it above controls/gl layers), exactly the
+        // bottom-of-screen position VLC renders at, lifting over the control bar
+        // when the controls are visible.
         SubtitleOverlay(
             cues = cues,
             appearance = subtitleAppearance,
-            lifted = showControls
+            lifted = showControls,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(6f)
         )
 
         BufferingIndicator(
@@ -715,51 +738,9 @@ fun PlayerScreen(
             )
         }
 
-        // v1.1.5: LOCKED-STATE UNLOCK BUTTON — bottom centre, rendered LAST so it is
-        // the topmost (fully clickable) element. White fill + black border + grey
-        // shadow per the request. v1.1.6 (issue #12): it now AUTO-HIDES 2 s after
-        // locking and re-appears on any tap on the locked layer — no longer a
-        // permanently persistent control.
-        androidx.compose.animation.AnimatedVisibility(
-            visible = isLocked && showUnlockButton,
-            enter = androidx.compose.animation.scaleIn(
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-                )
-            ) + androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 24.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = CircleShape,
-                        ambientColor = Color(0xFF9E9E9E),
-                        spotColor = Color(0xFF6E6E6E)
-                    )
-                    .background(Color.White, CircleShape)
-                    .border(2.dp, Color.Black, CircleShape)
-                    .clickable {
-                        com.trixsearch.hasikit.util.Haptics.tap()
-                        isLocked = false
-                        showControls = true
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.LockOpen,
-                    contentDescription = "Unlock player",
-                    tint = Color.Black,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-        }
+        // v1.1.13 (VLC parity): the swipe-to-unlock BAR inside the locked layer ABOVE
+        // replaced the old unlock button — a draggable knob that unlocks at the end of
+        // the track, springs back when released early.
 
         if (error != null) {
             ErrorOverlay(
@@ -857,8 +838,59 @@ fun PlayerScreen(
                         seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) },
                         enabledControls = playerControlLayout.toSet(),
                         // v1.1.6 (issue #12): scrub keeps the controls alive (no auto-hide)
-                        onScrubbingChange = { isScrubbing = it }
+                        onScrubbingChange = { isScrubbing = it },
+                        // v1.1.13: sheets opened from the control bar pin the controls open
+                        onPinControls = { controlsPinned = it }
                     )
+            }
+        }
+
+        // v1.1.13 (Chromecast): the casting pill — visible while a Cast session carries
+        // the video; mirrors VLC's cast chip. Tap = disconnect and resume local playback.
+        val casting by player.isCasting.collectAsState()
+        var castHandled by remember { mutableStateOf(false) }
+        // Resolved at composition time (t() is composable — the LaunchedEffect body
+        // below is a plain coroutine and cannot call it).
+        val castNeedsDownloadMsg = t("cast_download_first")
+        // When the user picks a receiver in the route dialog, the session becomes
+        // available HERE — hand the current video to the receiver (relay for local
+        // files, direct URL for http sources).
+        LaunchedEffect(casting) {
+            if (casting && !castHandled) {
+                castHandled = true
+                val ok = runCatching { player.startCastPlayback(playUrl, title) }.getOrDefault(false)
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context, castNeedsDownloadMsg, android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    player.stopCasting()
+                }
+            } else if (!casting && castHandled) {
+                castHandled = false
+            }
+        }
+        if (casting) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 4.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .clickable {
+                        com.trixsearch.hasikit.util.Haptics.tap()
+                        player.stopCasting()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Cast,
+                    contentDescription = "Casting",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(t("cast_connected"), color = Color.White, fontSize = 11.sp, maxLines = 1)
             }
         }
 
