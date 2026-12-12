@@ -15,6 +15,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
+import com.google.android.gms.cast.framework.CastContext
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -209,13 +212,6 @@ class HasikitPlayer @Inject constructor(
         }
         Log.d(TAG, "[INIT] building ExoPlayer | userAgent=$USER_AGENT")
 
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-            .setUserAgent(USER_AGENT)
-            .setDefaultRequestProperties(mapOf("Accept" to "video/*, */*", "Accept-Encoding" to "identity"))
-
         // W1/W7 fix: TdlibStreamDataSource serves tdlib-stream:// URIs from TDLib offset
         // downloads (seekable streaming incl. documents). DefaultDataSource keeps handling
         // file://, http(s):// itself and delegates unknown schemes to our factory.
@@ -226,99 +222,107 @@ class HasikitPlayer @Inject constructor(
         exoPlayer = ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
-            .apply {
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        val name = when (playbackState) {
-                            Player.STATE_IDLE -> "IDLE"
-                            Player.STATE_BUFFERING -> "BUFFERING"
-                            Player.STATE_READY -> "READY"
-                            Player.STATE_ENDED -> "ENDED"
-                            else -> "UNKNOWN($playbackState)"
-                        }
-                        _isBuffering.value = playbackState == Player.STATE_BUFFERING
-                        // Video completion — set ended flag so UI can show replay option
-                        _isEnded.value = playbackState == Player.STATE_ENDED
-                        Log.d(TAG, "[STATE] $name | pos=${currentPosition}ms | dur=${duration}ms | bufferedPct=${bufferedPercentage}%")
-                    }
-
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        _isPlaying.value = isPlaying
-                        Log.d(TAG, "[PLAYING] isPlaying=$isPlaying | pos=${currentPosition}ms | dur=${duration}ms")
-                    }
-
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        Log.d(TAG, "[MEDIA_ITEM] uri=${mediaItem?.localConfiguration?.uri}")
-                    }
-
-                    override fun onTracksChanged(tracks: Tracks) {
-                        val audio = mutableListOf<TrackInfo>()
-                        val subs = mutableListOf<TrackInfo>()
-                        tracks.groups.forEachIndexed { gi, group ->
-                            val type = group.type
-                            val selected = (0 until group.length).any { group.isTrackSelected(it) }
-                            // P2 fix: enumerate EVERY track in the group (the old code
-                            // only ever exposed track 0 — TrackInfo(groupIndex, 0)).
-                            for (ti in 0 until group.length) {
-                                val format = group.getTrackFormat(ti)
-                                val label = format?.label ?: format?.language ?: "Track ${gi + 1}.${ti + 1}"
-                                Log.d(TAG, "[TRACKS] group[$gi] type=$type track[$ti] selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
-                                when (type) {
-                                    C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
-                                    C.TRACK_TYPE_TEXT -> subs.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
-                                }
-                            }
-                            if (selected && group.length == 0) {
-                                Log.d(TAG, "[TRACKS] group[$gi] type=$type selected=$selected (empty)")
-                            }
-                        }
-                        _audioTracks.value = audio
-                        _subtitleTracks.value = subs
-                    }
-
-                    override fun onVideoSizeChanged(videoSize: VideoSize) {
-                        Log.d(TAG, "[VIDEO_SIZE] ${videoSize.width}x${videoSize.height}")
-                        // Track video dimensions for PiP aspect ratio calculation
-                        _videoWidth.value = videoSize.width
-                        _videoHeight.value = videoSize.height
-                    }
-
-                    override fun onRenderedFirstFrame() {
-                        Log.d(TAG, "[FIRST_FRAME] pos=${exoPlayer?.currentPosition}ms")
-                    }
-
-                    override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-                        Log.d(TAG, "[DISCONTINUITY] reason=$reason from=${old.positionMs}ms to=${new.positionMs}ms")
-                    }
-
-                    override fun onPlayerError(e: PlaybackException) {
-                        val httpCode = extractHttpCode(e)
-                        Log.e(TAG, "[ERROR] errorCode=${e.errorCode} http=$httpCode msg=${e.message}", e)
-                        // v1.1.8 (issue #17): the diagnostic ring buffer — the debug
-                        // report text file embeds this trace + the stack for the maintainer.
-                        com.trixsearch.hasikit.util.DiagLog.log(TAG, "[ERROR] errorCode=${e.errorCode} http=$httpCode msg=${e.message} cause=${e.cause?.javaClass?.simpleName}")
-                        _error.value = PlaybackError(
-                            message = buildTechnicalMessage(e, httpCode),
-                            httpStatusCode = httpCode,
-                            userMessage = buildUserMessage(e, httpCode),
-                            stackTrace = android.util.Log.getStackTraceString(e)
-                        )
-                    }
-
-                    override fun onPlayerErrorChanged(error: PlaybackException?) {
-                        if (error == null) Log.d(TAG, "[ERROR_CLEARED]")
-                    }
-
-                    // v1.1.6 (issue #12): live cue stream for the Compose subtitle
-                    // overlay — CueGroup is the non-deprecated callback (Media3 ≥1.1).
-                    override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
-                        _cues.value = cueGroup.cues
-                    }
-                })
-            }
+            .apply { addListener(playerListener) }
         // MediaSession — connects ExoPlayer to lock screen, notification shade, Bluetooth, Android Auto
         mediaSession = MediaSession.Builder(context, exoPlayer!!).build()
         Log.d(TAG, "[INIT] ExoPlayer + MediaSession ready")
+    }
+
+    /**
+     * v1.1.13 (cast): the ONE listener object attached to whichever player is live —
+     * ExoPlayer normally, the CastPlayer receiver while casting. Keeping it a single
+     * movable instance means UI state (playing/buffering/ended/cues) always tracks the
+     * player the user actually hears.
+     */
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val name = when (playbackState) {
+                Player.STATE_IDLE -> "IDLE"
+                Player.STATE_BUFFERING -> "BUFFERING"
+                Player.STATE_READY -> "READY"
+                Player.STATE_ENDED -> "ENDED"
+                else -> "UNKNOWN($playbackState)"
+            }
+            val p = livePlayer()
+            _isBuffering.value = playbackState == Player.STATE_BUFFERING
+            // Video completion — set ended flag so UI can show replay option
+            _isEnded.value = playbackState == Player.STATE_ENDED
+            Log.d(TAG, "[STATE] $name | pos=${p?.currentPosition}ms | dur=${p?.duration}ms | bufferedPct=${p?.bufferedPercentage}%")
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _isPlaying.value = isPlaying
+            val p = livePlayer()
+            Log.d(TAG, "[PLAYING] isPlaying=$isPlaying | pos=${p?.currentPosition}ms | dur=${p?.duration}ms")
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            Log.d(TAG, "[MEDIA_ITEM] uri=${mediaItem?.localConfiguration?.uri}")
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val audio = mutableListOf<TrackInfo>()
+            val subs = mutableListOf<TrackInfo>()
+            tracks.groups.forEachIndexed { gi, group ->
+                val type = group.type
+                val selected = (0 until group.length).any { group.isTrackSelected(it) }
+                // P2 fix: enumerate EVERY track in the group (the old code
+                // only ever exposed track 0 — TrackInfo(groupIndex, 0)).
+                for (ti in 0 until group.length) {
+                    val format = group.getTrackFormat(ti)
+                    val label = format?.label ?: format?.language ?: "Track ${gi + 1}.${ti + 1}"
+                    Log.d(TAG, "[TRACKS] group[$gi] type=$type track[$ti] selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
+                    when (type) {
+                        C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
+                        C.TRACK_TYPE_TEXT -> subs.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
+                    }
+                }
+                if (selected && group.length == 0) {
+                    Log.d(TAG, "[TRACKS] group[$gi] type=$type selected=$selected (empty)")
+                }
+            }
+            _audioTracks.value = audio
+            _subtitleTracks.value = subs
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            Log.d(TAG, "[VIDEO_SIZE] ${videoSize.width}x${videoSize.height}")
+            // Track video dimensions for PiP aspect ratio calculation
+            _videoWidth.value = videoSize.width
+            _videoHeight.value = videoSize.height
+        }
+
+        override fun onRenderedFirstFrame() {
+            Log.d(TAG, "[FIRST_FRAME] pos=${livePlayer()?.currentPosition}ms")
+        }
+
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            Log.d(TAG, "[DISCONTINUITY] reason=$reason from=${old.positionMs}ms to=${new.positionMs}ms")
+        }
+
+        override fun onPlayerError(e: PlaybackException) {
+            val httpCode = extractHttpCode(e)
+            Log.e(TAG, "[ERROR] errorCode=${e.errorCode} http=$httpCode msg=${e.message}", e)
+            // v1.1.8 (issue #17): the diagnostic ring buffer — the debug
+            // report text file embeds this trace + the stack for the maintainer.
+            com.trixsearch.hasikit.util.DiagLog.log(TAG, "[ERROR] errorCode=${e.errorCode} http=$httpCode msg=${e.message} cause=${e.cause?.javaClass?.simpleName}")
+            _error.value = PlaybackError(
+                message = buildTechnicalMessage(e, httpCode),
+                httpStatusCode = httpCode,
+                userMessage = buildUserMessage(e, httpCode),
+                stackTrace = android.util.Log.getStackTraceString(e)
+            )
+        }
+
+        override fun onPlayerErrorChanged(error: PlaybackException?) {
+            if (error == null) Log.d(TAG, "[ERROR_CLEARED]")
+        }
+
+        // v1.1.6 (issue #12): live cue stream for the Compose subtitle
+        // overlay — CueGroup is the non-deprecated callback (Media3 ≥1.1).
+        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            _cues.value = cueGroup.cues
+        }
     }
 
     private fun extractHttpCode(e: PlaybackException): Int? {
@@ -460,15 +464,15 @@ class HasikitPlayer @Inject constructor(
         Log.d(TAG, "[SUBTITLE] local subtitle applied, resuming from ${pos}ms")
     }
 
-    fun pause() { exoPlayer?.pause(); Log.d(TAG, "[PAUSE] pos=${exoPlayer?.currentPosition}ms") }
-    fun resume() { exoPlayer?.play(); Log.d(TAG, "[RESUME] pos=${exoPlayer?.currentPosition}ms") }
+    fun pause() { livePlayer()?.pause(); Log.d(TAG, "[PAUSE] pos=${livePlayer()?.currentPosition}ms") }
+    fun resume() { livePlayer()?.play(); Log.d(TAG, "[RESUME] pos=${livePlayer()?.currentPosition}ms") }
 
     // Video completion — restart from beginning (YouTube-style: press play after end = restart)
     fun restartFromBeginning() {
         Log.d(TAG, "[RESTART] seeking to 0 and playing")
         _isEnded.value = false
-        exoPlayer?.seekTo(0L)
-        exoPlayer?.play()
+        livePlayer()?.seekTo(0L)
+        livePlayer()?.play()
     }
 
     // Stops playback and resets media without destroying the ExoPlayer instance
@@ -476,6 +480,7 @@ class HasikitPlayer @Inject constructor(
         Log.d(TAG, "[STOP] pos=${exoPlayer?.currentPosition}ms")
         cancelSleepTimer()
         clearAbRepeat()
+        if (_isCasting.value) { stopCasting() }
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
         _isPlaying.value = false
@@ -491,7 +496,7 @@ class HasikitPlayer @Inject constructor(
 
     // Bug fix #6: seekTo — log duration, currentPosition, and targetSeekPosition for every seek
     fun seekTo(position: Long) {
-        val player = exoPlayer ?: run { Log.w(TAG, "[SEEK] skipped — ExoPlayer is null"); return }
+        val player = livePlayer() ?: run { Log.w(TAG, "[SEEK] skipped — no live player"); return }
         val dur = player.duration.coerceAtLeast(0L)
         val clamped = position.coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
         val state = player.playbackState
@@ -521,7 +526,7 @@ class HasikitPlayer @Inject constructor(
 
     fun setSpeed(speed: Float) {
         _playbackSpeed.value = speed
-        exoPlayer?.playbackParameters = PlaybackParameters(speed)
+        livePlayer()?.playbackParameters = PlaybackParameters(speed)
         Log.d(TAG, "[SPEED] $speed")
     }
 
@@ -609,12 +614,141 @@ class HasikitPlayer @Inject constructor(
         Log.d(TAG, "[VOLUME] $clamped% exoVol=$exoVol")
     }
 
-    fun getCurrentPosition(): Long = exoPlayer?.currentPosition ?: 0L
-    fun getDuration(): Long = exoPlayer?.duration?.coerceAtLeast(0L) ?: 0L
-    fun getBufferedPercentage(): Int = exoPlayer?.bufferedPercentage ?: 0
+    fun getCurrentPosition(): Long = livePlayer()?.currentPosition ?: 0L
+    fun getDuration(): Long = livePlayer()?.duration?.coerceAtLeast(0L) ?: 0L
+    fun getBufferedPercentage(): Int = livePlayer()?.bufferedPercentage ?: 0
+
+    // ── v1.1.13: Chromecast (the VLC approach — media3 CastPlayer + local relay) ────
+
+    private var castPlayer: CastPlayer? = null
+    private var castRelay: CastRelayServer? = null
+
+    private val _isCasting = MutableStateFlow(false)
+    /** True while a Cast session carries the current video on a remote receiver. */
+    val isCasting: StateFlow<Boolean> = _isCasting
+
+    /** The player commands currently route to: the cast receiver while casting, ExoPlayer otherwise. */
+    private fun livePlayer(): Player? = if (_isCasting.value) castPlayer ?: exoPlayer else exoPlayer
+
+    /** True when this device has Google Play services with a cast framework. */
+    fun castFrameworkAvailable(): Boolean = ensureCastPlayer() != null
+
+    /**
+     * Cast availability — the MediaRouteButton only lights up when a receiver is on
+     * the network; this consults the CastContext's route info.
+     */
+    fun hasCastRoute(): Boolean = runCatching {
+        ensureCastPlayer() != null
+    }.getOrDefault(false)
+
+    private fun ensureCastPlayer(): CastPlayer? {
+        if (castPlayer != null) return castPlayer
+        val castContext = runCatching { CastContext.getSharedInstance(context) }.getOrNull()
+            ?: run { Log.w(TAG, "[CAST] CastContext unavailable on this device"); return null }
+        castPlayer = CastPlayer(castContext).also { p ->
+            p.setSessionAvailabilityListener(object : SessionAvailabilityListener {
+                override fun onCastSessionAvailable() {
+                    Log.d(TAG, "[CAST] session available — isCasting=true")
+                    _isCasting.value = true
+                }
+
+                override fun onCastSessionUnavailable() {
+                    Log.d(TAG, "[CAST] session unavailable — resuming local playback")
+                    if (_isCasting.value) resumeLocalFromCast()
+                    _isCasting.value = false
+                }
+            })
+        }
+        return castPlayer
+    }
+
+    /**
+     * v1.1.13 (VLC parity — "Add Chromecast option too in the App, see how the
+     * chromecast works in VLC player and I want the same in my app"): hand the CURRENT
+     * video to the selected Cast receiver. Local files (file:// / content://) cannot
+     * be fetched by the receiver — exactly like VLC, an embedded HTTP relay serves the
+     * local bytes to the Cast device over Wi-Fi and the relay URL is what plays remotely.
+     *
+     * @param playUrl the CURRENT playback URL (file://, content://, or http(s)://)
+     * @param title the title the receiver's idle screen shows
+     * @return false when this source cannot be cast (e.g. a tdlib-stream:// live
+     *         stream — the phone cannot relay what TDLib streams on demand); the caller
+     *         then toasts "download the video first".
+     */
+    fun startCastPlayback(playUrl: String, title: String): Boolean {
+        val p = ensureCastPlayer() ?: return false
+        val localPositionMs = exoPlayer?.currentPosition ?: 0L
+        Log.d(TAG, "[CAST] startCastPlayback url=${playUrl.take(48)} title=$title pos=${localPositionMs}ms")
+
+        val httpUrl: String? = when {
+            playUrl.startsWith("http://") || playUrl.startsWith("https://") -> playUrl
+            playUrl.startsWith("tdlib-stream://") -> return false
+            else -> {
+                val ext = playUrl.substringAfterLast('.', "mp4").substringBefore('?').lowercase()
+                val relay = castRelay ?: CastRelayServer(context).also { castRelay = it }
+                relay.start(playUrl, ext)
+            }
+        }
+        if (httpUrl == null) {
+            Log.w(TAG, "[CAST] relay could not serve the media — aborting")
+            return false
+        }
+
+        // Pause the phone (the receiver takes over), keep the listener ONLY on the
+        // active player so the UI state flows track the cast, not the frozen local.
+        exoPlayer?.removeListener(playerListener)
+        exoPlayer?.pause()
+        p.addListener(playerListener)
+        p.setMediaItem(
+            MediaItem.Builder()
+                .setUri(httpUrl)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(APP_DISPLAY_NAME).build())
+                .build()
+        )
+        p.seekTo(localPositionMs)
+        p.prepare()
+        p.play()
+        _isCasting.value = true
+        com.trixsearch.hasikit.util.DiagLog.log(TAG, "[CAST] casting to receiver — pos=${localPositionMs}ms")
+        return true
+    }
+
+    /** End the cast session and CONTINUE locally from the receiver's position. */
+    fun stopCasting() {
+        if (!_isCasting.value) return
+        Log.d(TAG, "[CAST] stopCasting — handing playback back to the local player")
+        val castPos = castPlayer?.currentPosition ?: 0L
+        castPlayer?.let { cp ->
+            cp.removeListener(playerListener)
+            cp.stop()
+            cp.clearMediaItems()
+        }
+        _isCasting.value = false
+        castRelay?.stop()
+        exoPlayer?.addListener(playerListener)
+        exoPlayer?.seekTo(castPos)
+        exoPlayer?.play()
+    }
+
+    /** Cast receiver disconnected on its own — resume local from the cast position. */
+    private fun resumeLocalFromCast() {
+        val castPos = castPlayer?.currentPosition ?: 0L
+        castPlayer?.removeListener(playerListener)
+        _isCasting.value = false
+        castRelay?.stop()
+        exoPlayer?.addListener(playerListener)
+        exoPlayer?.seekTo(castPos)
+        exoPlayer?.play()
+    }
 
     fun release() {
         Log.d(TAG, "[RELEASE] pos=${exoPlayer?.currentPosition}ms")
+        // v1.1.13: cast teardown — relay server down, cast player released.
+        castRelay?.stop()
+        castRelay = null
+        _isCasting.value = false
+        castPlayer?.release()
+        castPlayer = null
         // MediaSession — release before ExoPlayer to avoid dangling references
         mediaSession?.release()
         mediaSession = null

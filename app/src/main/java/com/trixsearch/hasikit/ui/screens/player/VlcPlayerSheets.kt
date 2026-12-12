@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
@@ -54,7 +57,15 @@ import com.trixsearch.hasikit.util.Haptics
 /**
  * v1.1.8 (issue #17 — VLC parity). VLC merged its separate Subtitle and Audio
  * buttons into ONE; Hasikit follows: a single top-bar button opens this sheet
- * with an Audio section and a Subtitles section. The old two dropdowns are gone.
+ * with an Audio section and a Subtitles section.
+ *
+ * v1.1.13 (VLC parity — "make audio and subtitles side by side colums not one over
+ * another, see how VLC player is doing it and do the exact same"): VLC's playback
+ * dialog places AUDIO and SUBTITLES as two equal, independently scrollable
+ * columns side by side. Hasikit now does exactly that — each column scrolls
+ * on its own, headers pinned, and the sheet STAYS OPEN while the user switches
+ * tracks in either column ("make it fix until that window disappear") — picking
+ * a track no longer auto-dismisses the sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,100 +77,151 @@ fun AudioSubtitlesSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF1A1A2E)) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 220.dp, max = 420.dp)
+                .padding(horizontal = 4.dp)
+        ) {
+            // ── AUDIO column ────────────────────────────────────────────────
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SheetHeader(Icons.Default.Audiotrack, "Audio", Modifier.padding(horizontal = 8.dp))
+                SheetRow(
+                    leading = { Icon(Icons.Default.Audiotrack, null, tint = Color.White) },
+                    label = "Original Audio",
+                    support = "Restore full volume and the default track",
+                    onClick = { Haptics.tap(); player.setVolume(100) }
+                )
+                SheetRow(
+                    leading = { Icon(Icons.Default.VolumeOff, null, tint = Color.White) },
+                    label = "Mute Audio",
+                    onClick = { Haptics.tap(); player.muteAudio() }
+                )
+                audioTracks.forEach { track ->
+                    SheetRow(
+                        leading = {
+                            Icon(Icons.Default.Audiotrack, null, tint = Color.White.copy(alpha = 0.8f))
+                        },
+                        label = track.label,
+                        selected = track.isSelected,
+                        trailing = {
+                            if (track.isSelected) Icon(
+                                Icons.Default.Check, null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        onClick = { Haptics.tap(); player.selectAudioTrack(track.groupIndex, track.trackIndex) }
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+            androidx.compose.material3.VerticalDivider(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .padding(vertical = 8.dp),
+                thickness = 0.75.dp,
+                color = Color.White.copy(alpha = 0.14f)
+            )
+            // ── SUBTITLES column ────────────────────────────────────────────
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SheetHeader(Icons.Default.ClosedCaption, "Subtitles", Modifier.padding(horizontal = 8.dp))
+                SheetRow(
+                    leading = { Icon(Icons.Default.ClosedCaption, null, tint = Color.White) },
+                    label = "Off",
+                    onClick = { Haptics.tap(); player.selectSubtitleTrack(null) }
+                )
+                subtitleTracks.forEach { track ->
+                    SheetRow(
+                        leading = {
+                            Icon(Icons.Default.ClosedCaption, null, tint = Color.White.copy(alpha = 0.8f))
+                        },
+                        label = track.label,
+                        selected = track.isSelected,
+                        trailing = {
+                            if (track.isSelected) Icon(
+                                Icons.Default.Check, null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        onClick = { Haptics.tap(); player.selectSubtitleTrack(track.groupIndex) }
+                    )
+                }
+                // v1.1.6 (issue #12) feature kept: pick any local subtitle file
+                SheetRow(
+                    leading = { Icon(Icons.Default.FolderOpen, null, tint = Color.White) },
+                    label = "Load Local Subtitle",
+                    support = "SRT / SSA / VTT — any subtitle file on the device",
+                    onClick = { Haptics.tap(); onPickLocalSubtitle() }
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
 
-            // ── AUDIO section ──────────────────────────────────────────────
-            item {
-                SheetHeader(Icons.Default.Audiotrack, "Audio")
-            }
-            item {
-                ListItem(
-                    headlineContent = { Text("Original Audio", fontWeight = FontWeight.Medium, color = Color.White) },
-                    supportingContent = { Text("Restore full volume and the default track", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp) },
-                    leadingContent = { Icon(Icons.Default.Audiotrack, null, tint = Color.White) },
-                    modifier = Modifier.clickable {
-                        com.trixsearch.hasikit.util.Haptics.tap()
-                        player.setVolume(100); onDismiss()
-                    }
-                )
-            }
-            item {
-                ListItem(
-                    headlineContent = { Text("Mute Audio", color = Color.White) },
-                    leadingContent = { Icon(Icons.Default.VolumeOff, null, tint = Color.White) },
-                    modifier = Modifier.clickable {
-                        com.trixsearch.hasikit.util.Haptics.tap()
-                        player.muteAudio(); onDismiss()
-                    }
-                )
-            }
-            items(audioTracks, key = { "a_${it.groupIndex}_${it.trackIndex}" }) { track ->
-                ListItem(
-                    headlineContent = {
-                        Text(
-                            track.label,
-                            fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (track.isSelected) MaterialTheme.colorScheme.primary else Color.White
-                        )
-                    },
-                    trailingContent = { if (track.isSelected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary) },
-                    modifier = Modifier.clickable {
-                        com.trixsearch.hasikit.util.Haptics.tap()
-                        player.selectAudioTrack(track.groupIndex, track.trackIndex)
-                    }
-                )
-            }
-
-            // ── SUBTITLES section ──────────────────────────────────────────
-            item {
-                SheetHeader(Icons.Default.ClosedCaption, "Subtitles")
-            }
-            item {
-                ListItem(
-                    headlineContent = { Text("Off", color = Color.White) },
-                    leadingContent = { Icon(Icons.Default.ClosedCaption, null, tint = Color.White) },
-                    modifier = Modifier.clickable {
-                        com.trixsearch.hasikit.util.Haptics.tap()
-                        player.selectSubtitleTrack(null); onDismiss()
-                    }
-                )
-            }
-            items(subtitleTracks, key = { "s_${it.groupIndex}_${it.trackIndex}" }) { track ->
-                ListItem(
-                    headlineContent = {
-                        Text(
-                            track.label,
-                            fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (track.isSelected) MaterialTheme.colorScheme.primary else Color.White
-                        )
-                    },
-                    trailingContent = { if (track.isSelected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary) },
-                    modifier = Modifier.clickable {
-                        Haptics.tap()
-                        player.selectSubtitleTrack(track.groupIndex)
-                    }
-                )
-            }
-            // v1.1.6 (issue #12) feature kept: pick any local subtitle file
-            item {
-                ListItem(
-                    headlineContent = { Text("Load Local Subtitle", color = Color.White) },
-                    supportingContent = { Text("SRT / SSA / VTT — any subtitle file on the device", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp) },
-                    leadingContent = { Icon(Icons.Default.FolderOpen, null, tint = Color.White) },
-                    modifier = Modifier.clickable {
-                        Haptics.tap()
-                        onPickLocalSubtitle()
-                    }
-                )
-            }
+/** v1.1.13 (DRY): the one row widget both sheet columns share. */
+@Composable
+private fun SheetRow(
+    leading: @Composable () -> Unit,
+    label: String,
+    selected: Boolean = false,
+    support: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            leading()
+            Spacer(Modifier.width(12.dp))
+            Text(
+                label,
+                color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 14.sp,
+                modifier = Modifier.weight(1f)
+            )
+            trailing?.invoke()
+        }
+        if (support != null) {
+            Text(
+                support,
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(start = 36.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun SheetHeader(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
+private fun SheetHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    modifier: Modifier = Modifier
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary)

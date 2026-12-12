@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +42,7 @@ import com.trixsearch.hasikit.ui.components.CurvyLoader
 import com.trixsearch.hasikit.ui.theme.AccentTint
 import com.trixsearch.hasikit.ui.theme.AccentPalette
 import com.trixsearch.hasikit.BuildConfig
+import coil.compose.AsyncImage
 import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.download.HasikitDownloadManager
 import com.trixsearch.hasikit.themeDataStore
@@ -140,6 +142,31 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             context.themeDataStore.edit { it[THEME_STYLE_KEY] = style.key }
             Log.d(TAG, "themeStyle=$style")
+        }
+    }
+
+    // v1.1.13 (Metrolist parity): Material You — wallpaper-derived dynamic color
+    // (Android 12+). Toggling it re-themes the app live like Metrolist's switch.
+    val dynamicColor: StateFlow<Boolean> = context.themeDataStore.data
+        .map { prefs -> prefs[com.trixsearch.hasikit.DYNAMIC_COLOR_KEY] ?: false }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun setDynamicColor(on: Boolean) {
+        viewModelScope.launch {
+            context.themeDataStore.edit { it[com.trixsearch.hasikit.DYNAMIC_COLOR_KEY] = on }
+            Log.d(TAG, "dynamicColor=$on")
+        }
+    }
+
+    // v1.1.13 (Metrolist parity): app-wide font family selection.
+    val appFont: StateFlow<com.trixsearch.hasikit.ui.theme.AppFont> = context.themeDataStore.data
+        .map { prefs -> com.trixsearch.hasikit.ui.theme.AppFont.fromKey(prefs[com.trixsearch.hasikit.APP_FONT_KEY]) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.trixsearch.hasikit.ui.theme.AppFont.SYSTEM)
+
+    fun setAppFont(font: com.trixsearch.hasikit.ui.theme.AppFont) {
+        viewModelScope.launch {
+            context.themeDataStore.edit { it[com.trixsearch.hasikit.APP_FONT_KEY] = font.key }
+            Log.d(TAG, "appFont=$font")
         }
     }
 
@@ -1473,82 +1500,215 @@ internal fun HapticsSection() {
 @Composable
 internal fun AboutSection(onOpenChat: () -> Unit) {
     val context = LocalContext.current
-    // v1.1.12 (Metrolist "About Metrolist" parity): the app card carries the CREATOR
-    // row — "trixsearch" — and tapping it opens the creator's GITHUB profile (the
-    // user's request; sponsor link intentionally absent until a sponsor page exists).
-    // The contact group below: Email, Website (trixsearch.github.io), the repo, and
-    // the in-app maintainer chat.
-    SettingsGroup(t("settings_about"), Icons.Default.Info) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+    // v1.1.13 (Metrolist AboutScreen parity — "the way they put about Metrolist, I
+    // want the same way"): the About page is now Metrolist's structure —
+    //   1. an APP HEADER CARD (logo in the primary container, the name, and the
+    //      version / release badges),
+    //   2. a COMMUNITY pill row (GitHub repo · Website · Email — Metrolist's
+    //      Discord/Telegram/GitHub pills; email = abhinuv@zohomail.in per request),
+    //   3. the CREATOR card — "trixsearch" with the GitHub avatar; tapping opens the
+    //      GitHub profile (Metrolist's clickable contributor card),
+    //   4. the slogan line where Metrolist says "We stand with Palestine":
+    //      Hasikit says "We support Sanatan Dharma",
+    //   5. the in-app maintainer chat row (Hasikit-specific).
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // ── 1. App header card (Metrolist AppHeaderCard) ────────────────────────
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp)
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {}
-                Icon(Icons.Default.PlayCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("Hasikit", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                Text(t("version_by").replace("%1", BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // Creator row — tap opens the creator's GitHub profile.
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.PlayCircle,
+                        contentDescription = "Hasikit",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(56.dp)
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
                 Text(
-                    t("by_developer"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/trixsearch"))) }
-                    }
+                    "Hasikit",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AboutInfoBadge("v" + BuildConfig.VERSION_NAME, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+                    AboutInfoBadge(t("about_release_badge"), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ── 2. Community pills (Metrolist CommunitySection) ────────────────────
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
+            AboutCommunityPill(
+                icon = Icons.Default.Code,
+                label = t("github_row"),
+                onClick = { openUrl(context, "https://github.com/trixsearch/hasikit") }
+            )
+            AboutCommunityPill(
+                icon = Icons.Default.Language,
+                label = t("website_row"),
+                onClick = { openUrl(context, "https://trixsearch.github.io") }
+            )
+            AboutCommunityPill(
+                icon = Icons.Default.Email,
+                label = t("email_row"),
+                onClick = { openUrl(context, "mailto:abhinuv@zohomail.in") }
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ── 3. Creator card (Metrolist CollaboratorsList lead) ────────────────
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+        ) {
+            Text(
+                t("about_creator_title"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { openUrl(context, "https://github.com/trixsearch") }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // The creator's GitHub avatar (Coil, same pipeline the feed uses).
+                coil.compose.AsyncImage(
+                    model = "https://github.com/trixsearch.png",
+                    contentDescription = "trixsearch",
+                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("trixsearch", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        t("about_creator"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    Icons.Default.ChevronRight,
+                    null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // ── Creator / contact rows (Metrolist structure) ────────────────────────
-        SettingsLinkRow(
-            icon = Icons.Default.Person,
-            title = t("about_creator"),
-            subtitle = "github.com/trixsearch",
-            url = "https://github.com/trixsearch"
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingsLinkRow(
-            icon = Icons.Default.Email,
-            title = t("email_row"),
-            subtitle = "inforatme@gmail.com",
-            url = "mailto:inforatme@gmail.com"
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingsLinkRow(
-            icon = Icons.Default.Code,
-            title = t("github_row"),
-            subtitle = "github.com/trixsearch/hasikit",
-            url = "https://github.com/trixsearch/hasikit"
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingsLinkRow(
-            icon = Icons.Default.Language,
-            title = t("website_row"),
-            subtitle = "trixsearch.github.io",
-            url = "https://trixsearch.github.io"
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        // v1.1.3: FULL IN-APP CHAT with @hasikit_m_bot — opens the chat screen
-        // (like Request a Movie) instead of leaving the app for a t.me link.
-        SettingsClickRow(
-            icon = Icons.Default.ChatBubble,
-            title = t("chat_maintainer"),
-            subtitle = t("chat_maintainer_hint"),
-            onClick = onOpenChat
+
+        Spacer(Modifier.height(14.dp))
+
+        // v1.1.3: FULL IN-APP CHAT with @hasikit_m_bot — kept under the creator
+        // card (the direct support channel).
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenChat() }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.ChatBubble, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(t("chat_maintainer"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Text(
+                        t("chat_maintainer_hint"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // ── 4. The slogan (Metrolist: "We stand with Palestine") ───────────────
+        Text(
+            t("about_support_slogan"),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
         )
     }
+}
+
+/** v1.1.13 (Metrolist InfoBadge): the small chip under the app name. */
+@Composable
+private fun AboutInfoBadge(label: String, container: Color, content: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(container)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = content)
+    }
+}
+
+/** v1.1.13 (Metrolist PlayerMenuPrimaryActions): the community pill buttons. */
+@Composable
+private fun AboutCommunityPill(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
+private fun openUrl(context: Context, url: String) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 }
 
 // ─── Reusable row components ──────────────────────────────────────────────────

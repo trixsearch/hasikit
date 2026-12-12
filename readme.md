@@ -21,7 +21,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - No server costs — Telegram is the backend
 - Works with public and private channels you already have access to
 - Full offline support — download once, watch anywhere
-- Advanced player with gesture controls, subtitle support, multi-audio, and PiP
+- Advanced player with gesture controls, subtitle support, multi-audio, PiP, and Chromecast
 - Clean Architecture with a maintainable, contributor-friendly codebase
 
 ---
@@ -87,8 +87,19 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | In-app Logs viewer (Advanced → Logs): browse, view tail, share, send to bot, clear (v1.1.12) | ✅ Done |
 | Timestamped log archives — `hasikitlogs<date><time>.zip` names show when the log was taken (v1.1.12) | ✅ Done |
 | Update-available system notification (optional, Updates toggle) (v1.1.12) | ✅ Done |
+| Local-video playback fixed at the root (external route stable id + no premature "deleted from Telegram" toast) (v1.1.13) | ✅ Done |
+| Player surface attach fix — resizing/zooming no longer black-blanks; the video visibly stretches (v1.1.13) | ✅ Done |
+| Subtitles render at the BOTTOM (VLC position) with the full VLC customization: outline color picker, font family, bold/italic (v1.1.13) | ✅ Done |
+| Audio & Subtitles picker: two side-by-side scrollable columns (VLC dialog layout), pinned open while switching tracks (v1.1.13) | ✅ Done |
+| VLC-style swipe-to-unlock slider with drag tracking + spring-back animation (v1.1.13) | ✅ Done |
+| Chromecast — MediaRoute button in the player + embedded HTTP relay serving local files to the receiver (the VLC approach) (v1.1.13) | ✅ Done |
+| Expressive M3 + Random per-video accent is the DEFAULT theme; Material You (wallpaper colors) and app-wide font options (v1.1.13) | ✅ Done |
+| Metrolist-style Updates screen: status row on top + changelog as a LIST — each release opens its own notes sheet (v1.1.13) | ✅ Done |
+| Metrolist-style About page: header card, community pills, creator card (trixsearch → GitHub), "We support Sanatan Dharma" (v1.1.13) | ✅ Done |
+| Force-update on x/y version jumps (1.1.x → 1.2.0 or 2.y.z is forced; z stays soft) (v1.1.13) | ✅ Done |
+| Download finalizing state — "Saving…" card while the completed file copies (no more stuck 98–99%) (v1.1.13) | ✅ Done |
+| Controls never auto-hide while equalizer/A-V/speed sheets are open (v1.1.13) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
-| Chromecast | 🔜 Planned |
 
 ---
 

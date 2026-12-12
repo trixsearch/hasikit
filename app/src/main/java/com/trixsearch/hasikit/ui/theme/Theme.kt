@@ -1,15 +1,19 @@
 package com.trixsearch.hasikit.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 enum class AppTheme { SYSTEM, LIGHT, DARK }
@@ -135,11 +139,54 @@ val ExpressiveShapes = Shapes(
     extraLarge = RoundedCornerShape(36.dp)
 )
 
+/**
+ * v1.1.13 (Metrolist parity): the app-wide font options ("they have changing of
+ * font optons, so I want that too"). SYSTEM follows whatever the device/theme
+ * typography already ships; the others override every text style's family.
+ */
+enum class AppFont(val key: String, val label: String, val family: androidx.compose.ui.text.font.FontFamily?) {
+    SYSTEM("system", "System", null),
+    SANS("sans", "Sans", androidx.compose.ui.text.font.FontFamily.SansSerif),
+    SERIF("serif", "Serif", androidx.compose.ui.text.font.FontFamily.Serif),
+    MONO("mono", "Monospace", androidx.compose.ui.text.font.FontFamily.Monospace),
+    CURSIVE("cursive", "Cursive", androidx.compose.ui.text.font.FontFamily.Cursive);
+
+    companion object {
+        fun fromKey(key: String?): AppFont = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
+/** v1.1.13: applies the selected app font across a typography (SYSTEM keeps it as-is). */
+private fun androidx.compose.material3.Typography.withAppFont(font: AppFont): androidx.compose.material3.Typography {
+    val family = font.family ?: return this
+    return androidx.compose.material3.Typography(
+        displayLarge = displayLarge.copy(fontFamily = family),
+        displayMedium = displayMedium.copy(fontFamily = family),
+        displaySmall = displaySmall.copy(fontFamily = family),
+        headlineLarge = headlineLarge.copy(fontFamily = family),
+        headlineMedium = headlineMedium.copy(fontFamily = family),
+        headlineSmall = headlineSmall.copy(fontFamily = family),
+        titleLarge = titleLarge.copy(fontFamily = family),
+        titleMedium = titleMedium.copy(fontFamily = family),
+        titleSmall = titleSmall.copy(fontFamily = family),
+        bodyLarge = bodyLarge.copy(fontFamily = family),
+        bodyMedium = bodyMedium.copy(fontFamily = family),
+        bodySmall = bodySmall.copy(fontFamily = family),
+        labelLarge = labelLarge.copy(fontFamily = family),
+        labelMedium = labelMedium.copy(fontFamily = family),
+        labelSmall = labelSmall.copy(fontFamily = family)
+    )
+}
+
 @Composable
 fun HasikitTheme(
     appTheme: AppTheme = AppTheme.DARK,
     accent: AccentTint = AccentTint.PURPLE,
     style: ThemeStyle = ThemeStyle.EXPRESSIVE,
+    // v1.1.13 (Metrolist parity): Material You wallpaper colors (Android 12+) and
+    // the app-wide font — both off by default, editable in Settings → Appearance.
+    dynamicColor: Boolean = false,
+    appFont: AppFont = AppFont.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val useDark = when (appTheme) {
@@ -147,13 +194,15 @@ fun HasikitTheme(
         AppTheme.LIGHT -> false
         AppTheme.SYSTEM -> isSystemInDarkTheme()
     }
-    val colorScheme = when (style) {
-        ThemeStyle.EXPRESSIVE ->
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val colorScheme = when {
+        useDynamic -> if (useDark) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)
+        style == ThemeStyle.EXPRESSIVE ->
             if (useDark) expressiveDarkScheme(accent) else expressiveLightScheme(accent)
-        ThemeStyle.GLASS ->
-            if (useDark) darkScheme(accent) else lightScheme(accent)
+        else -> if (useDark) darkScheme(accent) else lightScheme(accent)
     }
-    val typography = if (style == ThemeStyle.EXPRESSIVE) ExpressiveTypography else Typography
+    val baseTypography = if (style == ThemeStyle.EXPRESSIVE) ExpressiveTypography else Typography
+    val typography = baseTypography.withAppFont(appFont)
     val shapes = if (style == ThemeStyle.EXPRESSIVE) ExpressiveShapes else PixelShapes
     MaterialTheme(
         colorScheme = colorScheme,

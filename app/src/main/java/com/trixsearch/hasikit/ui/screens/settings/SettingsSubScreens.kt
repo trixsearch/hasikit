@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -246,6 +247,8 @@ fun AppearanceSettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val appTheme by viewModel.appTheme.collectAsState()
+    val dynamicColor by viewModel.dynamicColor.collectAsState()
+    val appFont by viewModel.appFont.collectAsState()
     var showThemeDialog by remember { mutableStateOf(false) }
     // open the picker straight away — the row on the main screen already tapped here
     LaunchedEffect(Unit) { showThemeDialog = true }
@@ -253,6 +256,69 @@ fun AppearanceSettingsScreen(
     SubScreenScaffold(t("settings_appearance"), navController) {
         Column {
             AppearanceSection(appTheme, onThemeClick = { showThemeDialog = true })
+            // v1.1.13 (Metrolist parity): MATERIAL YOU — the wallpaper-derived dynamic
+            // color toggle (Android 12+); like Metrolist, it overrides the accent tints
+            // while on and restores them when off.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                androidx.compose.material3.ListItem(
+                    headlineContent = { Text(t("material_you"), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(t("material_you_hint"), style = MaterialTheme.typography.bodySmall) },
+                    leadingContent = {
+                        Icon(
+                            androidx.compose.material.icons.Icons.Default.Palette,
+                            null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    trailingContent = {
+                        androidx.compose.material3.Switch(
+                            checked = dynamicColor,
+                            onCheckedChange = { on ->
+                                com.trixsearch.hasikit.util.Haptics.tap()
+                                viewModel.setDynamicColor(on)
+                            }
+                        )
+                    }
+                )
+            }
+            // v1.1.13 (Metrolist parity): FONT FAMILY — the app-wide font picker.
+            androidx.compose.material3.HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            androidx.compose.material3.ListItem(
+                headlineContent = { Text(t("app_font"), fontWeight = FontWeight.Medium) },
+                supportingContent = {
+                    Text(t("app_font_hint"), style = MaterialTheme.typography.bodySmall)
+                },
+                leadingContent = {
+                    Icon(
+                        Icons.Default.FontDownload,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            )
+            androidx.compose.foundation.layout.Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+            ) {
+                com.trixsearch.hasikit.ui.theme.AppFont.entries.forEach { font ->
+                    androidx.compose.material3.FilterChip(
+                        selected = appFont == font,
+                        onClick = {
+                            com.trixsearch.hasikit.util.Haptics.tap()
+                            viewModel.setAppFont(font)
+                        },
+                        label = { Text(font.label, fontFamily = font.family) }
+                    )
+                }
+            }
         }
     }
     if (showThemeDialog) {

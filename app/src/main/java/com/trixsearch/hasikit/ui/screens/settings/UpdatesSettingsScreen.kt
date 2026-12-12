@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,12 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Update
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -72,10 +74,12 @@ import androidx.navigation.NavController
 import com.trixsearch.hasikit.BuildConfig
 import com.trixsearch.hasikit.update.AppUpdate
 import com.trixsearch.hasikit.update.AppUpdateChecker
+import com.trixsearch.hasikit.update.ReleaseEntry
 import com.trixsearch.hasikit.update.UpdateDialog
 import com.trixsearch.hasikit.update.UpToDateDialog
 import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.t
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
@@ -86,22 +90,33 @@ import java.util.Locale
 private const val TAG = "UpdatesSettings"
 
 /**
- * v1.1.12 — the Metrolist-style Updates screen (structure copied from Metrolist's
- * "Check for updates" panel, adapted to Hasikit):
+ * v1.1.13 — the Updates screen, now the EXACT Metrolist structure (copied from
+ * MetrolistGroup/Metrolist androidApp's UpdatesScreen, adapted to Hasikit):
  *
- *  1. APP UPDATE on top: current version + animated "Check now" row (the icon
- *     spins while checking) + the last successful check timestamp.
- *  2. Update settings: automatic-check toggle, update-notification toggle, and a
- *     deep link into Android's notification settings for Hasikit.
- *  3. Changelog as a POP-UP (Metrolist does NOT dump the notes inline — the row
- *     opens a dialog listing every release; click to view).
- *  4. Share this APK (kept from v1.1.8).
+ *  1. APP UPDATE on top — the status row (Metrolist's statusItem): icon reacts to
+ *     state (Verified = current version · NewReleases = update pending · Error),
+ *     the icon SPINS while checking (Metrolist's check animation), and tapping the
+ *     row runs the check. The current version is right there in the description.
+ *  2. General — automatic-check toggle, update-notification toggle, Android's
+ *     notification settings deep link.
+ *  3. Share this APK (kept from v1.1.8).
+ *  4. CHANGELOG as a LIST of releases (Metrolist's "Changelogs" group) — the user's
+ *     report: "you put all changelogs into one pop up, see how metrolist is putting
+ *     a list of all changelogs and than clicking on each list it shows the
+ *     description". Each release is its own row (version + date); tapping ONE row
+ *     opens that release's notes in a bottom sheet (ReleaseNotesSheet) — never a
+ *     single dump of every version's notes.
  *
- * Crash-proof since v1.1.9: every network hop runs in runCatching + timeout; the
- * screen renders fully before any answer arrives.
+ * The last successful check timestamp ("last successful update check" — Metrolist)
+ * sits inside the status row.
+ *
+ * v1.1.13 crash fix: navigating away mid-fetch threw "The coroutine scope left the
+ * composition" into the failure handler which then wrote state after disposal —
+ * CancellationException is now rethrown (the effect simply ends) instead of being
+ * logged as a fetch failure.
  */
 
-/** v1.1.12: the Updates-screen toggles (DataStore-backed). */
+/** The Updates-screen toggles (DataStore-backed). */
 object UpdatePrefsStore {
     val KEY_AUTO_CHECK = booleanPreferencesKey("auto_check_updates")
     val KEY_NOTIFY_UPDATE = booleanPreferencesKey("notify_update_available")
@@ -124,10 +139,12 @@ fun UpdatesSettingsScreen(
     var update by remember { mutableStateOf<AppUpdate?>(null) }
     var checking by remember { mutableStateOf(false) }
     var upToDate by remember { mutableStateOf(false) }
-    var showChangelog by remember { mutableStateOf(false) }
-    // v1.1.12: releases load FRESH on entry (crash-proofed), shown in the pop-up.
-    var releases by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var fetchError by remember { mutableStateOf(false) }
+    // v1.1.13 (Metrolist): the changelog LIST — one row per release; tapping a row
+    // opens that release's notes (selectedRelease → ReleaseNotesSheet).
+    var releases by remember { mutableStateOf<List<ReleaseEntry>>(emptyList()) }
     var changelogLoading by remember { mutableStateOf(true) }
+    var selectedRelease by remember { mutableStateOf<ReleaseEntry?>(null) }
 
     // v1.1.12 (Metrolist parity): the toggles + their live values.
     val autoCheck by context.settingsDataStore.data
@@ -142,17 +159,24 @@ fun UpdatesSettingsScreen(
     // The all-version changelog loads on entry — ALWAYS fresh (sync), fully guarded.
     LaunchedEffect(Unit) {
         changelogLoading = true
-        releases = runCatching {
-            kotlinx.coroutines.withTimeout(20_000L) {
+        fetchError = false
+        try {
+            releases = kotlinx.coroutines.withTimeout(20_000L) {
                 checker?.fetchAllReleases() ?: emptyList()
             }
-        }.onFailure {
-            android.util.Log.w(TAG, "changelog fetch failed: ${it.message}")
-            com.trixsearch.hasikit.util.ContinuousLogger.log(TAG, "changelog fetch FAILED: ${it.message}")
-        }.getOrDefault(emptyList())
+        } catch (ce: CancellationException) {
+            // v1.1.13: leaving the composition mid-fetch is NOT a fetch failure —
+            // rethrow so the effect simply ends (writing state after disposal was the
+            // old crash path).
+            throw ce
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "changelog fetch failed: ${e.message}")
+            com.trixsearch.hasikit.util.ContinuousLogger.log(TAG, "changelog fetch FAILED: ${e.message}")
+            fetchError = true
+        }
         changelogLoading = false
         com.trixsearch.hasikit.util.ContinuousLogger.log(
-            TAG, "changelog synced: ${releases.size} releases loaded (latest=${releases.firstOrNull()?.first ?: "none"})"
+            TAG, "changelog synced: ${releases.size} releases loaded (latest=${releases.firstOrNull()?.version ?: "none"})"
         )
     }
 
@@ -178,20 +202,12 @@ fun UpdatesSettingsScreen(
 
     update?.let { u -> UpdateDialog(update = u, onDismiss = { update = null }) }
     if (upToDate) UpToDateDialog(onDismiss = { upToDate = false })
-    if (showChangelog) {
-        ChangelogPopup(
-            releases = releases,
-            loading = changelogLoading,
-            onDismiss = { showChangelog = false },
-            onRefresh = {
-                changelogLoading = true
-                scope.launch {
-                    releases = runCatching {
-                        kotlinx.coroutines.withTimeout(20_000L) { checker?.fetchAllReleases() ?: emptyList() }
-                    }.getOrDefault(emptyList())
-                    changelogLoading = false
-                }
-            }
+    // v1.1.13 (Metrolist): tapping one release row opens ITS notes sheet.
+    selectedRelease?.let { release ->
+        ReleaseNotesSheet(
+            release = release,
+            isCurrent = release.version == BuildConfig.VERSION_NAME,
+            onDismiss = { selectedRelease = null }
         )
     }
 
@@ -212,37 +228,47 @@ fun UpdatesSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ── 1. APP UPDATE (Metrolist: the update option sits ON TOP) ─────────
+            // ── 1. APP UPDATE — the status row ON TOP (Metrolist statusItem) ─────
             item {
                 SettingsGroup(t("settings_updates"), Icons.Default.Update) {
-                    SettingsInfoRow(Icons.Default.Check, t("current_version"), "v${BuildConfig.VERSION_NAME}")
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    // The animated check row — the icon SPINS while checking
-                    // (Metrolist's check animation).
                     val rotation = rememberInfiniteTransition(label = "updateSpin")
                     val angle by rotation.animateFloat(
                         initialValue = 0f,
                         targetValue = 360f,
                         animationSpec = infiniteRepeatable(
-                            tweenOf(1_200),
+                            tween(durationMillis = 1_200, easing = LinearEasing),
                             RepeatMode.Restart
                         ),
                         label = "updateSpinAngle"
                     )
+                    // Metrolist statusItem: the icon reflects the state.
+                    val statusIcon: ImageVector = when {
+                        update != null -> Icons.Default.NewReleases
+                        fetchError -> Icons.Default.Error
+                        else -> Icons.Default.Verified
+                    }
+                    val statusTint = when {
+                        update != null -> MaterialTheme.colorScheme.tertiary
+                        fetchError -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
+                    }
                     ListItem(
                         headlineContent = {
-                            val u = update
                             Text(
-                                if (checking) t("checking_updates")
-                                else if (u == null) t("update_check_now")
-                                else t("update_available_short").replace("%1", u.versionName),
-                                fontWeight = FontWeight.Medium,
-                                color = if (u != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                when {
+                                    checking -> t("checking_updates")
+                                    update != null -> t("updates_status_pending") + " · v" + update!!.versionName
+                                    else -> t("updates_status_current")
+                                },
+                                fontWeight = FontWeight.Medium
                             )
                         },
                         supportingContent = {
                             Column {
-                                Text(t("updates_hint"), style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "v${BuildConfig.VERSION_NAME} · ${t("update_check_now")}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                                 // v1.1.12 (Metrolist parity): the last successful
                                 // update check — "when did it last check?"
                                 Text(
@@ -261,8 +287,9 @@ fun UpdatesSettingsScreen(
                                 )
                             } else {
                                 Icon(
-                                    Icons.Default.Update, null,
-                                    tint = if (update != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    statusIcon, null,
+                                    tint = statusTint,
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                         },
@@ -271,7 +298,7 @@ fun UpdatesSettingsScreen(
                 }
             }
 
-            // ── 2. Update settings (auto-check / update notification / Android) ──
+            // ── 2. General (auto-check / update notification / Android) ──────────
             item {
                 SettingsGroup(t("update_settings_group"), Icons.Default.Notifications) {
                     ToggleRow(
@@ -307,31 +334,7 @@ fun UpdatesSettingsScreen(
                 }
             }
 
-            // ── 3. Changelog — POP-UP, not inline (Metrolist: click to view) ──────
-            item {
-                SettingsGroup(t("whats_new"), Icons.Default.NewReleases) {
-                    ListItem(
-                        headlineContent = { Text(t("view_changelog"), fontWeight = FontWeight.Medium) },
-                        supportingContent = {
-                            Text(
-                                if (changelogLoading) t("changelog_loading")
-                                else t("changelog_versions_loaded").replace("%1", releases.size.toString()),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        leadingContent = {
-                            if (changelogLoading) {
-                                com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary)
-                            }
-                        },
-                        modifier = Modifier.clickable { Haptics.tap(); showChangelog = true }
-                    )
-                }
-            }
-
-            // ── 4. Share this APK (Metrolist) ───────────────────────────────────
+            // ── 3. Share this APK (Metrolist) ───────────────────────────────────
             item {
                 SettingsGroup(t("share_this_apk"), Icons.Default.Share) {
                     ListItem(
@@ -350,14 +353,131 @@ fun UpdatesSettingsScreen(
                     )
                 }
             }
+
+            // ── 4. CHANGELOG — a LIST of releases (Metrolist Changelogs group). ──
+            item {
+                SettingsGroup(t("changelog_group"), Icons.Default.NewReleases) {
+                    when {
+                        changelogLoading -> ListItem(
+                            headlineContent = { Text(t("changelog_loading"), fontWeight = FontWeight.Medium) },
+                            leadingContent = {
+                                com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            }
+                        )
+                        releases.isEmpty() -> ListItem(
+                            headlineContent = { Text(t("changelog_empty"), fontWeight = FontWeight.Medium) },
+                            leadingContent = { Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary) }
+                        )
+                        else -> releases.forEach { release ->
+                            val isCurrent = release.version == BuildConfig.VERSION_NAME
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        "v${release.version}" + if (isCurrent) " · ${t("changelog_installed")}" else "",
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                supportingContent = {
+                                    // (nullable date → composable-in-lambda restriction)
+                                    val date = release.publishedAt
+                                    if (date != null) {
+                                        Text(prettyDate(date), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        if (isCurrent) Icons.Default.Check else Icons.Default.NewReleases,
+                                        null,
+                                        tint = if (isCurrent) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                // v1.1.13 (Metrolist): tapping ONE row opens THAT
+                                // release's notes — never a dump of all notes.
+                                modifier = Modifier.clickable {
+                                    Haptics.tap()
+                                    selectedRelease = release
+                                }
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
+                }
+            }
             item { Spacer(Modifier.height(12.dp)) }
         }
     }
 }
 
-/** Metrolist-style check animation spec helper (kept tiny — reuse everywhere). */
-private fun tweenOf(durationMillis: Int) =
-    androidx.compose.animation.core.tween<Float>(durationMillis = durationMillis, easing = LinearEasing)
+/**
+ * v1.1.13 (Metrolist ReleaseNotesSheet): the ONE-release notes sheet — tapping a
+ * changelog row opens exactly that version's notes, Metrolist's pattern (a
+ * ModalBottomSheet with the release headline + the notes + a Close button).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReleaseNotesSheet(
+    release: ReleaseEntry,
+    isCurrent: Boolean,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+        ) {
+            Text(
+                "${t("release_notes_title")} · v${release.version}",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            release.publishedAt?.let {
+                Text(
+                    prettyDate(it),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isCurrent) {
+                Spacer(Modifier.height(6.dp))
+                Card(
+                    shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Text(
+                        t("changelog_installed"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            // v1.1.10 CRASH FIX (kept): NO nested verticalScroll inside the sheet's
+            // own scrollable column — the notes render plainly, the sheet scrolls.
+            Text(
+                release.notes.ifBlank { "—" },
+                style = MaterialTheme.typography.bodyMedium,
+                lineHeight = 20.sp
+            )
+            Spacer(Modifier.height(20.dp))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(t("got_it")) }
+        }
+    }
+}
 
 /** "Last checked" — relative-ish formatting: never / today HH:mm / dd MMM yyyy.
  * @Composable because the "never" label goes through the translation layer. */
@@ -374,6 +494,16 @@ private fun formatLastCheck(epochMs: Long): String {
     }
 }
 
+/** "2026-12-01T10:00:00Z" → "01 Dec 2026" (raw string kept on parse failure). */
+private fun prettyDate(iso: String): String {
+    val raw = iso.substringBefore('T')
+    return try {
+        java.time.LocalDate.parse(raw).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy"))
+    } catch (e: Exception) {
+        raw
+    }
+}
+
 /** v1.1.12 (DRY): one toggle row used by the two Updates-screen switches. */
 @Composable
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
@@ -386,94 +516,6 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheck
                 Haptics.tap()
                 onChecked(it)
             })
-        }
-    )
-}
-
-/**
- * v1.1.12 (Metrolist): the changelog POP-UP — the releases are NOT dumped inline
- * on the screen; "View changelog" opens this dialog with every version's notes
- * in a scrollable list. Current version is highlighted.
- */
-@Composable
-private fun ChangelogPopup(
-    releases: List<Pair<String, String>>,
-    loading: Boolean,
-    onDismiss: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text(t("whats_new"), fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                when {
-                    loading -> Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(32.dp))
-                    }
-                    releases.isEmpty() -> Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(t("changelog_empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    else -> releases.forEach { (version, notes) ->
-                        val isCurrent = version == BuildConfig.VERSION_NAME
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "v$version",
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    if (isCurrent) {
-                                        Text(
-                                            "· ${t("changelog_installed")}",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                // v1.1.10 CRASH FIX (kept): NO nested verticalScroll
-                                // inside the dialog's scrollable column — the notes
-                                // render plainly, the dialog itself scrolls.
-                                Text(
-                                    notes.ifBlank { "—" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    lineHeight = 18.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(t("got_it")) } },
-        dismissButton = {
-            TextButton(onClick = {
-                Haptics.tap()
-                onRefresh()
-            }) { Text(t("changelog_refresh")) }
         }
     )
 }

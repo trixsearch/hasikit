@@ -141,7 +141,12 @@ fun BoxScope.PlayerControls(
     // v1.1.6 (issue #12): scrub state hoisted to PlayerScreen — keeps the controls
     // on screen while the user holds the progress bar ("it sometimes disappears after
     // a time so make it appear till the touch response")
-    onScrubbingChange: (Boolean) -> Unit = {}
+    onScrubbingChange: (Boolean) -> Unit = {},
+    // v1.1.13: pin callback — true while any overlay sheet from this control bar is
+    // open (AV / equalizer / jump-to-time / sleep) so PlayerScreen disables the
+    // controls auto-hide ("when someone interact with any items like equaliser or
+    // anything in the player, it should not disappear on that time").
+    onPinControls: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -150,6 +155,11 @@ fun BoxScope.PlayerControls(
     // v1.1.8 (issue #17 — VLC parity): jump-to-time dialog + equalizer sheet
     var showJumpToTime by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    // v1.1.13: hoisted sheet visibility — PlayerScreen pins the controls while any
+    // of them is open (the auto-hide must never swallow an interaction mid-use).
+    LaunchedEffect(showAvSheet, showSleepMenu, showJumpToTime, showEqualizer) {
+        onPinControls(showAvSheet || showSleepMenu || showJumpToTime || showEqualizer)
+    }
     // A-B repeat tap state: null → "A-" → "A-B" → cleared
     var abRepeatA by remember { mutableStateOf<Boolean?>(null) }
     var localSubtitleUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -209,6 +219,10 @@ fun BoxScope.PlayerControls(
                 Icon(Icons.Default.Audiotrack, "Audio & Subtitles", tint = Color.White)
             }
         }
+        // v1.1.13 (Chromecast — VLC parity): the Cast button. Selecting a receiver in
+        // the dialog hands the current video to the Cast session (PlayerScreen reacts
+        // to isCasting; local files flow through the embedded HTTP relay).
+        CastRouteButton(player = player)
         if (PlayerControl.ROTATE in enabledControls) {
             IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
         }
@@ -603,4 +617,29 @@ fun SpeedBottomSheet(
             }
         }
     }
+}
+
+/**
+ * v1.1.13 (Chromecast — VLC parity): the Cast route button for the player's top bar.
+ * A MediaRouteButton wired through CastButtonFactory — tapping it opens Google's
+ * device chooser; picking a receiver starts the Cast session, and HasikitPlayer's
+ * SessionAvailabilityListener flips isCasting, which hands the current video to the
+ * receiver (local files via the embedded HTTP relay, exactly VLC's approach).
+ * Devices without Play services simply never render a live route.
+ */
+@Composable
+fun CastRouteButton(
+    player: com.trixsearch.hasikit.player.HasikitPlayer,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            androidx.mediarouter.app.MediaRouteButton(ctx).apply {
+                runCatching {
+                    com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(ctx, this)
+                }.onFailure { Log.w("PlayerControls", "cast button setup unavailable: ${it.message}") }
+            }
+        },
+        modifier = modifier.size(44.dp)
+    )
 }
