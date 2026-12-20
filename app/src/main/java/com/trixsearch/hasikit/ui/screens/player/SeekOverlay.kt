@@ -108,7 +108,7 @@ fun EndCountdownOverlay(
             )
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = onCancel) {
-                Text("Cancel", color = MaterialTheme.colorScheme.primary)
+                Text(com.trixsearch.hasikit.util.t("action_cancel"), color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -203,13 +203,13 @@ fun ErrorOverlay(
         }
         Text(error.message, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors()) { Text("Retry") }
+        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors()) { Text(com.trixsearch.hasikit.util.t("action_retry")) }
         if (onSendFeedback != null) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onSendFeedback) {
                 Icon(Icons.Default.BugReport, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Send Feedback")
+                Text(com.trixsearch.hasikit.util.t("action_send_feedback"))
             }
         }
         if (onOpenInExternal != null) {
@@ -217,7 +217,7 @@ fun ErrorOverlay(
             OutlinedButton(onClick = onOpenInExternal) {
                 Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Open in (other app)")
+                Text(com.trixsearch.hasikit.util.t("action_open_in_other"))
             }
         }
     }

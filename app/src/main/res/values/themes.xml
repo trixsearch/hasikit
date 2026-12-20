@@ -1,5 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+      v1.1.14 (CRITICAL — the v1.1.13 player crash): the base theme must be
+      APPCOMPAT-based. androidx.mediarouter's MediaRouteButton (the Cast button
+      in the player top bar) resolves APPCOMPAT attributes (colorPrimary,
+      colorAccent) in its constructor and feeds them to
+      ColorUtils.calculateContrast, which THROWS
+      "IllegalArgumentException: background can not be translucent: #0" when the
+      attribute is undefined. The old framework parent
+      (android:Theme.Material.Light.NoActionBar) defines android:colorPrimary but
+      NOT androidx.appcompat's colorPrimary — every player open crashed.
+      All colors are opaque (calculateContrast rejects translucent backgrounds).
+    -->
+    <style name="Theme.Hasikit" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#FF2AABEE</item>
+        <item name="colorPrimaryDark">#FF027EAC</item>
+        <item name="colorAccent">#FF2AABEE</item>
+        <item name="android:colorBackground">#FF10141A</item>
+        <item name="android:windowBackground">#FF10141A</item>
+        <!-- Cast: the MediaRouter chooser/controller dialogs theme themselves from
+             this attribute — give them the library's own (AppCompat-based) theme
+             so they never inherit a translucent window. -->
+        <item name="mediaRouteTheme">@style/Theme.Hasikit.Cast</item>
+    </style>
 
-    <style name="Theme.Hasikit" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Dedicated theme for every MediaRouter surface (button context + dialogs).
+         Parent = the library's own dialog-capable theme; window background is
+         always opaque so MediaRouterThemeHelper.getNonTranslucentColor passes. -->
+    <style name="Theme.Hasikit.Cast" parent="@style/Theme.MediaRouter">
+        <item name="colorPrimary">#FF2AABEE</item>
+        <item name="colorPrimaryDark">#FF027EAC</item>
+        <item name="colorAccent">#FF2AABEE</item>
+        <item name="android:colorBackground">#FF161B22</item>
+        <item name="android:windowBackground">#FF161B22</item>
+    </style>
 </resources>

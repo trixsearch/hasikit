@@ -620,12 +620,22 @@ fun SpeedBottomSheet(
 }
 
 /**
- * v1.1.13 (Chromecast — VLC parity): the Cast route button for the player's top bar.
- * A MediaRouteButton wired through CastButtonFactory — tapping it opens Google's
- * device chooser; picking a receiver starts the Cast session, and HasikitPlayer's
- * SessionAvailabilityListener flips isCasting, which hands the current video to the
- * receiver (local files via the embedded HTTP relay, exactly VLC's approach).
- * Devices without Play services simply never render a live route.
+ * v1.1.14 (CRITICAL crash fix): the Cast route button for the player's top bar.
+ *
+ * v1.1.13 shipped this with the RAW Compose context — MediaRouteButton's
+ * constructor resolves AppCompat's colorPrimary through the ACTIVITY theme, and
+ * the old framework-only theme never defined it, so ColorUtils.calculateContrast
+ * threw "background can not be translucent: #0" and EVERY player open crashed
+ * (22 crash entries in the user's log, all this one signature).
+ *
+ * The button now gets a ContextThemeWrapper around the dedicated Cast theme
+ * (AppCompat-based, opaque colors — see res/values/themes.xml), and the whole
+ * factory is wrapped so that even on exotic OEM ROMs a cast-setup failure can
+ * never take the player down: the button simply doesn't render. Tapping it opens
+ * Google's device chooser; picking a receiver starts the Cast session and
+ * HasikitPlayer hands the current video to the receiver (local files via the
+ * embedded HTTP relay, VLC's approach). Devices without Play services never
+ * render a live route.
  */
 @Composable
 fun CastRouteButton(
@@ -633,12 +643,18 @@ fun CastRouteButton(
     modifier: Modifier = Modifier
 ) {
     androidx.compose.ui.viewinterop.AndroidView(
-        factory = { ctx ->
-            androidx.mediarouter.app.MediaRouteButton(ctx).apply {
-                runCatching {
-                    com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(ctx, this)
-                }.onFailure { Log.w("PlayerControls", "cast button setup unavailable: ${it.message}") }
+        factory = { rawCtx ->
+            val castCtx = android.view.ContextThemeWrapper(
+                rawCtx, com.trixsearch.hasikit.R.style.Theme_Hasikit_Cast
+            )
+            val button = androidx.mediarouter.app.MediaRouteButton(castCtx)
+            runCatching {
+                com.google.android.gms.cast.framework.CastButtonFactory
+                    .setUpMediaRouteButton(castCtx, button)
+            }.onFailure {
+                android.util.Log.w("PlayerControls", "cast button setup unavailable: ${it.message}")
             }
+            button
         },
         modifier = modifier.size(44.dp)
     )

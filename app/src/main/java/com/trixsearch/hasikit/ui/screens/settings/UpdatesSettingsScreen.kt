@@ -124,8 +124,10 @@ object UpdatePrefsStore {
     fun autoCheck(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
         prefs[KEY_AUTO_CHECK] ?: true
 
+    // v1.1.14 (user request): update notifications are ON by default — "update
+    // notification is by default true, user can make it false".
     fun notifyUpdate(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
-        prefs[KEY_NOTIFY_UPDATE] ?: false
+        prefs[KEY_NOTIFY_UPDATE] ?: true
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

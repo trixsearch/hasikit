@@ -104,13 +104,17 @@ private val KEY_AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next_video")
 // P2 ControlLayout: persisted user layout (comma-separated PlayerControl ids)
 val KEY_PLAYER_CONTROL_LAYOUT = androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
 
-enum class VideoFitMode(val label: String, val resizeMode: Int) {
-    FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
-    FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_FILL),
-    ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
-    FIXED_WIDTH("16:9", AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH),
-    FIXED_HEIGHT("4:3", AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT),
-    STRETCH("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL),
+// v1.1.14 (language gaps — "aspect ratios name" not translating): each mode
+// carries an i18n KEY resolved through t() at display time instead of a
+// hardcoded English label (the old "Fit"/"Fill"/… labels stayed English in
+// every language).
+enum class VideoFitMode(val labelKey: String, val resizeMode: Int) {
+    FIT("aspect_fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
+    FILL("aspect_fill", AspectRatioFrameLayout.RESIZE_MODE_FILL),
+    ZOOM("aspect_zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    FIXED_WIDTH("aspect_169", AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH),
+    FIXED_HEIGHT("aspect_43", AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT),
+    STRETCH("aspect_stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL),
 }
 
 val FIT_CYCLE = listOf(
@@ -184,6 +188,9 @@ fun PlayerScreen(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var fitMode by remember { mutableStateOf(VideoFitMode.FIT) }
     var fitOverlayText by remember { mutableStateOf<String?>(null) }
+    // v1.1.14: localized aspect labels resolved IN COMPOSITION (t() is composable);
+    // the cycle callback is a plain lambda, so it reads from this map instead.
+    val fitLabels = VideoFitMode.entries.associateWith { mode -> com.trixsearch.hasikit.util.t(mode.labelKey) }
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     var volumeFeedback by remember { mutableStateOf<String?>(null) }
     var brightnessFeedback by remember { mutableStateOf<String?>(null) }
@@ -822,7 +829,7 @@ fun PlayerScreen(
                         onCycleFitMode = {
                             val idx = FIT_CYCLE.indexOf(fitMode)
                             fitMode = FIT_CYCLE[(idx + 1) % FIT_CYCLE.size]
-                            fitOverlayText = fitMode.label
+                            fitOverlayText = fitLabels[fitMode]
                             controlsScope.launch { delay(2000); fitOverlayText = null }
                         },
                         onLock = { isLocked = true; showControls = false },

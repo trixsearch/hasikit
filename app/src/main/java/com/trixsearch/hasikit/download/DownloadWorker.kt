@@ -103,6 +103,26 @@ class DownloadWorker @AssistedInject constructor(
         if (videoId.isBlank() || fileId == 0) return Result.failure()
         Log.d(TAG, "doWork START videoId=$videoId fileId=$fileId attempt=$runAttemptCount")
 
+        // v1.1.14 (PHANTOM-TRANSFER PRE-FLIGHT — the heal-vs-worker fight): a
+        // worker must never START a transfer for a video whose DB row already
+        // says downloaded with the file present on disk. v1.1.13 healed such
+        // rows repeatedly while the worker kept re-marking them DOWNLOADING —
+        // the Library flickered (videos hiding and reappearing) and the phantom
+        // transfer burned bandwidth for nothing. If the file is already there,
+        // record the completion honestly and exit WITHOUT touching TDLib.
+        if (videoAlreadyDownloaded()) {
+            Log.w(TAG, "doWork — videoId=$videoId already downloaded — completing without transfer")
+            val video = repository.getVideoById(videoId)
+            val destPath = video?.localPath
+            if (destPath != null) {
+                saveTask(DownloadState.COMPLETED, 1f, destPath)
+            } else {
+                runCatching { repository.deleteDownload(videoId) }
+            }
+            DownloadNotifs.cancelSlots(context, videoId)
+            return Result.success(workDataOf(KEY_LOCAL_PATH to (destPath ?: "")))
+        }
+
         // v1.1.2 sequential mode: stay QUEUED while waiting for the download slot so the
         // UI shows an honest "Queued…" state instead of a phantom active transfer.
         saveTask(DownloadState.QUEUED, 0f)
@@ -124,22 +144,45 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     /**
+     * v1.1.14: true when the video row already says downloaded AND the file is
+     * present at a PERMANENT location (not TDLib's volatile cache). Used as the
+     * worker's pre-flight guard so a phantom transfer never starts.
+     */
+    private suspend fun videoAlreadyDownloaded(): Boolean {
+        val video = runCatching { repository.getVideoById(videoId) }.getOrNull() ?: return false
+        val path = video.localPath ?: return false
+        if (!video.isDownloaded || path.isBlank()) return false
+        if (path.startsWith(context.filesDir.resolve("tdlib").absolutePath)) return false
+        if (path.startsWith("content://")) return true
+        return java.io.File(path).exists()
+    }
+
+    /**
      * v1.1.11 (DRY + queuedAt fix): the ONE task-write helper. Every worker write
      * previously constructed a FRESH DownloadTask with the default queuedAt=0 — the
      * REPLACE insert wiped the enqueue timestamp, the Library's stable-order sort
      * degraded to videoId order and the downloading list visibly reshuffled on every
      * progress tick. All writes now MERGE onto the existing row (queuedAt and
      * localPath survive state/progress updates).
+     *
+     * v1.1.14 (NO RESURRECTION — "after deleting the download the glitches keep
+     * coming"): if the task row is GONE (user deleted the download while the
+     * worker was mid-flight) the worker must NOT re-insert it — the old upsert
+     * resurrected the deleted row on every progress tick, so a deleted download
+     * kept reappearing in the Downloading section forever. A deleted row means a
+     * deleted download; writes into it are dropped. A COMPLETED row is likewise
+     * never downgraded (a finished download always wins).
      */
     private suspend fun saveTask(state: DownloadState, progress: Float, localPath: String? = null) {
-        val existing = runCatching { repository.getDownload(videoId) }.getOrNull()
+        val existing = runCatching { repository.getDownload(videoId) }.getOrNull() ?: return
+        if (existing.state == DownloadState.COMPLETED && state != DownloadState.COMPLETED) return
         repository.saveDownload(
             DownloadTask(
                 videoId = videoId,
                 state = state,
                 progress = progress,
-                localPath = localPath ?: existing?.localPath,
-                queuedAt = existing?.queuedAt ?: System.currentTimeMillis()
+                localPath = localPath ?: existing.localPath,
+                queuedAt = existing.queuedAt
             )
         )
     }
@@ -266,6 +309,20 @@ class DownloadWorker @AssistedInject constructor(
                         }
                         Log.d(TAG, "downloadLoop COMPLETE videoId=$videoId path=$destPath")
 
+                        // v1.1.14 (DELETED-DURING-COPY GUARD): if the user deleted or
+                        // stopped the download while the copy was running, the task row
+                        // is gone — the copy result is discarded (file removed, nothing
+                        // recorded) instead of resurrecting a download the user
+                        // explicitly removed.
+                        if (runCatching { repository.getDownload(videoId) }.getOrNull() == null) {
+                            Log.w(TAG, "downloadLoop — task row deleted during copy videoId=$videoId — discarding result")
+                            if (!destPath.startsWith("content://")) {
+                                runCatching { java.io.File(destPath).takeIf { it.isFile }?.delete() }
+                            }
+                            DownloadNotifs.cancelSlots(context, videoId)
+                            return@withContext Result.success(workDataOf(KEY_LOCAL_PATH to ""))
+                        }
+
                         // W8 fix: stop 2x disk usage — delete the TDLib cache copy now that the
                         // file lives at its destination (unless the "destination" IS the cache
                         // file, i.e. the copy fell back to the source itself).
@@ -285,10 +342,12 @@ class DownloadWorker @AssistedInject constructor(
                                 video.copy(isDownloaded = true, localPath = destPath, downloadProgress = 1f)
                             )
                         }
-                        // v1.1.4: final state says DOWNLOADED, not "Downloading…"
-                        // v1.1.12: posts the completed card AND cancels the stuck
-                        // "Downloading 98-99%" progress slot — one card per video, final state shown.
-                        DownloadNotifs.postCompletedCard(context, videoId, title)
+                        // v1.1.14 (Metrolist parity — "their notification vanish after
+                        // the file is downloaded"): no completed card is posted anymore;
+                        // every slot for this video is cleared a beat after the worker
+                        // finishes, so the WorkManager FGS teardown cannot re-post the
+                        // last progress card. The shade simply ends up clean.
+                        DownloadNotifs.vanishOnComplete(context, videoId)
                         Result.success(workDataOf(KEY_LOCAL_PATH to destPath))
                     }
                 }
@@ -320,6 +379,28 @@ class DownloadWorker @AssistedInject constructor(
                 }
 
                 else -> {
+                    // v1.1.14 SELF-HEAL ("downloading is not completing / glitches"):
+                    // the transfer dropped without completing — TDLib downloads are
+                    // FILE-level, so the player's windowed streaming of the same file
+                    // CANCELS this transfer on close; network switches and FLOOD_WAIT
+                    // do the same. The old code just counted a stall and retried the
+                    // whole worker with a 30 s backoff — downloads sat "not completing
+                    // for a long time". The transfer is now re-issued immediately
+                    // (TDLib resumes from its partial cache, never from zero) and
+                    // only a PERSISTENT failure escalates to retry/backoff. A pause/
+                    // stop landing in the microseconds between the isStopped check
+                    // and the re-issue is detected and undone so a cancelled worker
+                    // can never leave a headless TDLib transfer running.
+                    if (!isStopped) {
+                        Log.w(TAG, "downloadLoop transfer inactive videoId=$videoId — re-issuing DownloadFile")
+                        runCatching { startTdlibDownload(fileId) }
+                        if (isStopped) {
+                            runCatching {
+                                telegramClientService.send(TdApi.CancelDownloadFile(fileId, false)) { }
+                            }
+                            return Result.failure(workDataOf(KEY_ERROR to "cancelled"))
+                        }
+                    }
                     stallCount++
                     if (stallCount >= STALL_THRESHOLD) {
                         Log.w(TAG, "downloadLoop STALLED videoId=$videoId after $stallCount silent periods")
@@ -405,14 +486,7 @@ class DownloadWorker @AssistedInject constructor(
             // (addAction per action — NotificationCompat.Builder has no List variant)
             .apply { actionButtons().forEach { addAction(it) } }
             .build()
-        val notifId = downloadNotificationId(videoId)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            androidx.work.ForegroundInfo(
-                notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            androidx.work.ForegroundInfo(notifId, notification)
-        }
+        return foregroundInfo(notification)
     }
 
     private suspend fun updateForegroundNotification(progress: Float) {
@@ -449,6 +523,15 @@ class DownloadWorker @AssistedInject constructor(
             .setSilent(true)
             .setProgress(0, 0, true)
             .build()
+        return foregroundInfo(notification)
+    }
+
+    /**
+     * v1.1.14 (DRY): the ONE ForegroundInfo wrapper — the per-SDK type flag and
+     * the per-video notification slot were previously copy-pasted in both
+     * createForegroundInfo and createFinalizingInfo.
+     */
+    private fun foregroundInfo(notification: android.app.Notification): androidx.work.ForegroundInfo {
         val notifId = downloadNotificationId(videoId)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             androidx.work.ForegroundInfo(

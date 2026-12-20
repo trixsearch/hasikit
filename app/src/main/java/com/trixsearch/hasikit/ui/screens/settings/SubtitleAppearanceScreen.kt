@@ -286,7 +286,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Subtitle Appearance", fontWeight = FontWeight.Bold) },
+                title = { Text(com.trixsearch.hasikit.util.t("subtitle_appearance"), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -310,7 +310,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             // current styling applied to a sample line, updating on EVERY change.
             item {
                 Column {
-                    Text("Live Preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(com.trixsearch.hasikit.util.t("sub_live_preview"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
@@ -341,7 +341,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             item {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Background", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(com.trixsearch.hasikit.util.t("sub_background"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Switch(checked = appearance.showBackground && !appearance.useShadow, onCheckedChange = {
                             update { p ->
                                 p[SubtitleAppearanceStore.KEY_SHOW_BG] = it
@@ -350,13 +350,13 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         })
                     }
                     if (appearance.showBackground && !appearance.useShadow) {
-                        Text("Opacity — ${"%.0f".format(appearance.backgroundOpacity * 100)}%", style = MaterialTheme.typography.labelMedium)
+                        Text(com.trixsearch.hasikit.util.t("sub_opacity").replace("%1", "%.0f".format(appearance.backgroundOpacity * 100)), style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = appearance.backgroundOpacity,
                             onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_BG_OPACITY] = v } },
                             valueRange = 0.05f..1f
                         )
-                        Text("Background Color", style = MaterialTheme.typography.labelMedium)
+                        Text(com.trixsearch.hasikit.util.t("sub_background_color"), style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             SUBTITLE_BG_COLORS.forEach { (color, _) ->
                                 Box(
@@ -386,8 +386,8 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             // will not cover the content"
             item {
                 ListItem(
-                    headlineContent = { Text("Shadow Instead of Background", fontWeight = FontWeight.Medium) },
-                    supportingContent = { Text("Soft drop shadow — nothing covers the video content") },
+                    headlineContent = { Text(com.trixsearch.hasikit.util.t("sub_shadow_instead"), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(com.trixsearch.hasikit.util.t("sub_shadow_hint")) },
                     trailingContent = {
                         Switch(checked = appearance.useShadow, onCheckedChange = {
                             update { p ->
@@ -402,7 +402,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             // Corner radius
             item {
                 Column {
-                    Text("Corner Radius — ${appearance.cornerRadiusDp}dp", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(com.trixsearch.hasikit.util.t("sub_corner_radius").replace("%1", "${appearance.cornerRadiusDp}"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Slider(
                         value = appearance.cornerRadiusDp.toFloat(),
                         onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_RADIUS] = v.toInt() } },
@@ -416,12 +416,12 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             item {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Text Border (Outline)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(com.trixsearch.hasikit.util.t("sub_text_border"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Switch(checked = appearance.showBorder, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_SHOW_BORDER] = it } })
                     }
                     if (appearance.showBorder) {
-                        Text("The letters cover themselves with a thick outline — strength adjustable", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Outline Strength — ${appearance.borderWidthDp}dp", style = MaterialTheme.typography.labelMedium)
+                        Text(com.trixsearch.hasikit.util.t("sub_border_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(com.trixsearch.hasikit.util.t("sub_outline_strength").replace("%1", "${appearance.borderWidthDp}"), style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = appearance.borderWidthDp.toFloat(),
                             onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_BORDER_WIDTH] = v.toInt() } },
@@ -429,7 +429,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         )
                         // v1.1.13 (request: "Subtitles Border color selection should be
                         // there"): the outline color palette + AUTO contrast option.
-                        Text("Outline Color", style = MaterialTheme.typography.labelMedium)
+                        Text(com.trixsearch.hasikit.util.t("sub_outline_color"), style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             // AUTO swatch — contrast-picking outline.
                             Box(
@@ -475,7 +475,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             // Text color
             item {
                 Column {
-                    Text("Text Color", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(com.trixsearch.hasikit.util.t("sub_text_color"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         SUBTITLE_TEXT_COLORS.forEach { (color, _) ->
                             Box(
@@ -500,7 +500,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             // Font scale
             item {
                 Column {
-                    Text("Font Size — ${"%.0f".format(appearance.fontScale * 100)}%", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(com.trixsearch.hasikit.util.t("sub_font_size").replace("%1", "%.0f".format(appearance.fontScale * 100)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Slider(
                         value = appearance.fontScale,
                         onValueChange = { v -> update { p -> p[SubtitleAppearanceStore.KEY_FONT_SCALE] = v } },
@@ -513,7 +513,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             // too"): the subtitle FONT family picker + bold/italic, all previewed live.
             item {
                 Column {
-                    Text("Font Family", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(com.trixsearch.hasikit.util.t("sub_font_family"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         SubtitleFont.entries.forEach { font ->
                             androidx.compose.material3.FilterChip(
@@ -527,7 +527,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     }
                     Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                         ListItem(
-                            headlineContent = { Text("Bold") },
+                            headlineContent = { Text(com.trixsearch.hasikit.util.t("sub_bold")) },
                             trailingContent = {
                                 Switch(checked = appearance.bold, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_BOLD] = it } })
                             }
@@ -535,7 +535,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     }
                     Row(modifier = Modifier.fillMaxWidth()) {
                         ListItem(
-                            headlineContent = { Text("Italic", fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) },
+                            headlineContent = { Text(com.trixsearch.hasikit.util.t("sub_italic"), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) },
                             trailingContent = {
                                 Switch(checked = appearance.italic, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_ITALIC] = it } })
                             }
@@ -545,7 +545,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
             }
 
             item {
-                TextButton(onClick = { update { it.clear() } }) { Text("Reset to Defaults") }
+                TextButton(onClick = { update { it.clear() } }) { Text(com.trixsearch.hasikit.util.t("sub_reset_defaults")) }
             }
         }
     }

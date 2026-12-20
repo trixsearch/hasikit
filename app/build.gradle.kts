@@ -28,8 +28,11 @@ android {
         // release (users on ANY older version jump straight to whatever is latest —
         // the same always-latest logic, unchanged).
         // v1.1.13 — versionCode 15 (strict increase over 1.1.12 code 14).
-        versionCode = 15
-        versionName = "1.1.13"
+        // v1.1.14 — versionCode 16 (strict increase over 1.1.13 code 15). The
+        // updater FORCES this update: the crash fix for the v1.1.13 player crash
+        // must reach every device.
+        versionCode = 16
+        versionName = "1.1.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -160,6 +163,8 @@ dependencies {
     // v1.1.13 — Chromecast (media3-cast CastPlayer + MediaRouter chooser dialog)
     implementation(libs.androidx.media3.cast)
     implementation(libs.androidx.mediarouter)
+    // v1.1.14 — AppCompat base theme (MediaRouter dialogs resolve appcompat attrs)
+    implementation(libs.androidx.appcompat)
 
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.documentfile:documentfile:1.0.1")

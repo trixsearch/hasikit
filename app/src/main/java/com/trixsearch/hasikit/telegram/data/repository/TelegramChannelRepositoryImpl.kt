@@ -20,6 +20,15 @@ import kotlin.coroutines.resume
 
 private const val TAG = "TelegramChannelRepo"
 
+/**
+ * v1.1.14: how far getChannelMedia looks BACK (older) past a page edge for the
+ * info post that sits above the page's oldest videos. One extra TDLib call,
+ * bounded — the user's pattern is an info block a few messages above its video
+ * variants, so 12 comfortably covers it without attaching a different movie's
+ * info block.
+ */
+private const val LOOKBACK_MESSAGES = 12
+
 // Extracted from searchChannelMedia local scope to avoid duplicate JVM class name in suspend function
 private data class SearchBatchResult(val media: List<TelegramMedia>, val nextFromMessageId: Long)
 
@@ -263,53 +272,92 @@ class TelegramChannelRepositoryImpl @Inject constructor(
 
     // ── Media loading ─────────────────────────────────────────────────────────
 
+    /**
+     * v1.1.14 (info-BEFORE-video — user request: "The IMDB or video information
+     * you are taking is from the chat after the videos, take it from the chat
+     * BEFORE the videos because I am putting the information as chat before the
+     * videos").
+     *
+     * GetChatHistory yields messages newest→oldest. The info post the user writes
+     * sits ABOVE its videos in the channel feed — ABOVE means OLDER, so in
+     * iteration order the videos come FIRST and the info post that owns them is
+     * reached afterwards. The attachment direction is therefore reversed from
+     * v1.1.2: videos are buffered while iterating, and when an info post is
+     * reached it is attached to every video buffered since the previous info
+     * post (= every video posted directly below it in the feed — the user's
+     * "info block then quality variants" pattern).
+     *
+     * Page-edge leftovers: videos at the oldest edge of a page whose owning info
+     * post lives in the NEXT (older) page get their info from a short lookback
+     * fetch, so pagination never loses the attachment.
+     */
     override suspend fun getChannelMedia(
         chatId: Long,
         offsetMessageId: Long,
         limit: Int
     ): Result<Pair<List<TelegramMedia>, Int>> {
         Log.d(TAG, "getChannelMedia chatId=$chatId offset=$offsetMessageId limit=$limit")
-        return suspendCancellableCoroutine { cont ->
+        val page = fetchHistoryPage(chatId, offsetMessageId, limit)
+            ?: return Result.failure(Exception("getChatHistory failed"))
+        if (page.messages.isEmpty()) {
+            return Result.success(Pair(emptyList(), 0))
+        }
+
+        val media = mutableListOf<TelegramMedia>()
+        var pendingVideos = mutableListOf<Pair<TdApi.Message, TelegramMedia>>()
+        page.messages.forEach { msg ->
+            val info = extractInfoFromMessage(msg)
+            if (info != null) {
+                // This info post is OLDER than everything buffered — it was
+                // posted before them, i.e. it sits right above them in the feed.
+                pendingVideos.forEach { (_, m) ->
+                    media += m.copy(infoText = info.first, infoUrl = info.second)
+                }
+                pendingVideos = mutableListOf()
+            } else {
+                msg.toTelegramMedia(chatId)?.let { m -> pendingVideos += msg to m }
+            }
+        }
+        // Videos at the oldest edge with no info post inside this page: look a
+        // short distance further back for the info post right above them.
+        if (pendingVideos.isNotEmpty()) {
+            val lookback = fetchHistoryPage(chatId, page.messages.last().id, LOOKBACK_MESSAGES)
+            val info = lookback?.messages
+                ?.firstNotNullOfOrNull { extractInfoFromMessage(it) }
+            pendingVideos.forEach { (_, m) ->
+                media += m.copy(infoText = info?.first, infoUrl = info?.second)
+            }
+        }
+
+        // rawCount: actual messages returned by TDLib before video filter
+        // hasMore must be based on rawCount so non-video messages don't stop pagination
+        val rawCount = page.messages.size
+        Log.d(TAG, "getChannelMedia total=${page.totalCount} raw=$rawCount media=${media.size} infoAttached=${media.count { it.infoText != null }} offsetId=$offsetMessageId")
+        return Result.success(Pair(media, rawCount))
+    }
+
+    /**
+     * v1.1.14 (DRY): the ONE GetChatHistory wrapper — a page of chat history
+     * (newest→oldest) or null on error. getChannelMedia uses it for both the
+     * main page and the info lookback, instead of duplicating the
+     * suspendCancellableCoroutine plumbing.
+     */
+    private suspend fun fetchHistoryPage(chatId: Long, fromMessageId: Long, limit: Int): TdApi.Messages? =
+        suspendCancellableCoroutine { cont ->
             clientService.send(
-                TdApi.GetChatHistory(chatId, offsetMessageId, 0, limit, false)
+                TdApi.GetChatHistory(chatId, fromMessageId, 0, limit, false)
             ) { result ->
                 when (result) {
-                    is TdApi.Messages -> {
-                        // v1.1.2 info-above-file: GetChatHistory yields messages newest→oldest,
-                        // so a text post processed BEFORE a file message is the info message
-                        // that sits ABOVE it. It stays attached to every file below it until
-                        // a NEW info message replaces it (channels post one info block above
-                        // several quality variants of the same movie).
-                        var pendingInfo: Pair<String, String?>? = null
-                        val media = mutableListOf<TelegramMedia>()
-                        result.messages.forEach { msg ->
-                            val info = extractInfoFromMessage(msg)
-                            if (info != null) {
-                                pendingInfo = info
-                                return@forEach
-                            }
-                            val m = msg.toTelegramMedia(chatId) ?: return@forEach
-                            media += m.copy(
-                                infoText = pendingInfo?.first,
-                                infoUrl = pendingInfo?.second
-                            )
-                        }
-                        // rawCount: actual messages returned by TDLib before video filter
-                        // hasMore must be based on rawCount so non-video messages don't stop pagination
-                        val rawCount = result.messages.size
-                        Log.d(TAG, "getChannelMedia total=${result.totalCount} raw=$rawCount media=${media.size} infoAttached=${media.count { it.infoText != null }} offsetId=$offsetMessageId")
-                        cont.resume(Result.success(Pair(media, rawCount)))
-                    }
+                    is TdApi.Messages -> cont.resume(result)
                     is TdApi.Error -> {
-                        Log.e(TAG, "getChannelMedia error ${result.code}: ${result.message}")
-                        cont.resume(Result.failure(Exception("${result.code}: ${result.message}")))
+                        Log.e(TAG, "fetchHistoryPage error ${result.code}: ${result.message}")
+                        cont.resume(null)
                     }
-                    else -> cont.resume(Result.failure(Exception("Unexpected: $result")))
+                    else -> cont.resume(null)
                 }
             }
             cont.invokeOnCancellation {}
         }
-    }
 
     // Smart Search V4: searchChannelMedia now accepts a list of query variants produced by
     // SearchEngine.parseIntent().toTelegramQueryVariants(). Each variant is sent as a separate
