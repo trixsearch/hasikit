@@ -37,6 +37,9 @@ object InfoMatcher {
         """(?i)\bS\d{1,2}[\s._-]*EP?(?:ISODE)?\d{1,4}\b|\bEP?(?:ISODE)?\s?\d{1,4}\b"""
     )
 
+    /** Standalone season markers ("S01") — an info post says "season", never "s01". */
+    private val SEASON_ONLY_TOKEN = Regex("""(?i)\bS\d{1,2}\b""")
+
     private val WORD_SPLIT = Regex("[^\\p{L}\\p{N}]+")
 
     /**
@@ -49,7 +52,9 @@ object InfoMatcher {
             ?: title?.takeIf { it.isNotBlank() }
             ?: return emptyList()
         val noExt = raw.substringBeforeLast('.')
-        val noEpisode = EPISODE_TOKEN.replace(noExt, " ")
+        // Episode markers first, then any leftover standalone season ("S01") —
+        // neither identifies the movie, so neither is required in the info text.
+        val noEpisode = SEASON_ONLY_TOKEN.replace(EPISODE_TOKEN.replace(noExt, " "), " ")
         return noEpisode.split(WORD_SPLIT)
             .map { it.trim().lowercase() }
             .filter { it.length >= 3 && it !in STOPWORDS && it !in QUALITY_TOKENS }
