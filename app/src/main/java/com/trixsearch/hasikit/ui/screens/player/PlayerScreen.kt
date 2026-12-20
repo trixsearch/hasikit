@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -681,18 +682,21 @@ fun PlayerScreen(
                     surfaceAttached = view.player != null
                 }
                 // v1.1.15: a CUSTOM ratio (Player Settings) stretches the frame to
-                // the user's W:H; built-ins keep their resize mode. The frame's
-                // aspectRatio is reset from the live video size when leaving a
-                // custom stop so the content's own ratio is restored.
+                // the user's W:H; built-ins keep their resize mode. media3's
+                // PlayerView only forwards resizeMode — the aspectRatio itself
+                // lives on its INNER AspectRatioFrameLayout (child 0), so that is
+                // what gets the override, and it is reset from the live video size
+                // when leaving a custom stop.
+                val contentFrame = view.getChildAt(0) as? AspectRatioFrameLayout
                 val ratio = customRatioSpec?.let { parseAspectRatio(it) }
                 if (ratio != null) {
                     view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
-                    view.aspectRatio = ratio
+                    contentFrame?.aspectRatio = ratio
                 } else {
                     view.resizeMode = fitMode.resizeMode
                     val vw = player.getVideoWidth()
                     val vh = player.getVideoHeight()
-                    if (vw > 0 && vh > 0) view.aspectRatio = vw.toFloat() / vh
+                    if (vw > 0 && vh > 0) contentFrame?.aspectRatio = vw.toFloat() / vh
                 }
                 view.scaleX = videoScale
                 view.scaleY = videoScale
@@ -836,7 +840,7 @@ fun PlayerScreen(
             }
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { grantLostUri = null },
-                icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.FolderOpen, null) },
+                icon = { androidx.compose.material3.Icon(Icons.Default.FolderOpen, null) },
                 title = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_title"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
                 text = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_lost"), style = androidx.compose.material3.MaterialTheme.typography.bodySmall) },
                 confirmButton = {

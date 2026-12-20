@@ -95,8 +95,10 @@ import kotlinx.coroutines.launch
 private fun SubScreenScaffold(
     title: String,
     navController: NavController,
-    content: @Composable () -> Unit,
-    bottomContent: (@Composable () -> Unit)? = null
+    // v1.1.15: deliberately BEFORE content — every existing caller passes the
+    // screen body as the TRAILING lambda, so content must stay the last param.
+    bottomContent: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
 ) {
     Scaffold(
         topBar = {
