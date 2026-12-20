@@ -838,7 +838,7 @@ fun PlayerScreen(
                 onDismissRequest = { grantLostUri = null },
                 icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.FolderOpen, null) },
                 title = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_title"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
-                text = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_lost"), style = MaterialTheme.typography.bodySmall) },
+                text = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_lost"), style = androidx.compose.material3.MaterialTheme.typography.bodySmall) },
                 confirmButton = {
                     androidx.compose.material3.Button(onClick = {
                         val perm = if (android.os.Build.VERSION.SDK_INT >= 33)
