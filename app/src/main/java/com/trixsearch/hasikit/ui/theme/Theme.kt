@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -141,24 +142,66 @@ val ExpressiveShapes = Shapes(
 
 /**
  * v1.1.13 (Metrolist parity): the app-wide font options ("they have changing of
- * font optons, so I want that too"). SYSTEM follows whatever the device/theme
- * typography already ships; the others override every text style's family.
+ * font options, so I want that too").
+ *
+ * v1.1.14 ("changing of fonts is not working"): the v1.1.13 picker offered only
+ * Android's generic families (SansSerif IS Roboto — the system default — so
+ * picking "Sans" changed nothing at all, and "Cursive" falls back to the default
+ * on most devices). The picker now offers REAL bundled faces — Inter, Poppins,
+ * Manrope, Nunito (all SIL OFL, files in res/font, licenses in
+ * app/FONT-LICENSES.md) — every one visibly different from the system font, in
+ * every weight (variable fonts; Poppins ships Regular + SemiBold files). Plus
+ * LOCAL: a .ttf/.otf imported from device storage (see Settings → Appearance).
  */
 enum class AppFont(val key: String, val label: String, val family: androidx.compose.ui.text.font.FontFamily?) {
     SYSTEM("system", "System", null),
-    SANS("sans", "Sans", androidx.compose.ui.text.font.FontFamily.SansSerif),
-    SERIF("serif", "Serif", androidx.compose.ui.text.font.FontFamily.Serif),
-    MONO("mono", "Monospace", androidx.compose.ui.text.font.FontFamily.Monospace),
-    CURSIVE("cursive", "Cursive", androidx.compose.ui.text.font.FontFamily.Cursive);
+    INTER("inter", "Inter", androidx.compose.ui.text.font.FontFamily(
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.inter, androidx.compose.ui.text.font.FontWeight.Normal),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.inter, androidx.compose.ui.text.font.FontWeight.Medium),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.inter, androidx.compose.ui.text.font.FontWeight.SemiBold),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.inter, androidx.compose.ui.text.font.FontWeight.Bold)
+    )),
+    POPPINS("poppins", "Poppins", androidx.compose.ui.text.font.FontFamily(
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.poppins, androidx.compose.ui.text.font.FontWeight.Normal),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.poppins_semibold, androidx.compose.ui.text.font.FontWeight.SemiBold),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.poppins_semibold, androidx.compose.ui.text.font.FontWeight.Bold)
+    )),
+    MANROPE("manrope", "Manrope", androidx.compose.ui.text.font.FontFamily(
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.manrope, androidx.compose.ui.text.font.FontWeight.Normal),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.manrope, androidx.compose.ui.text.font.FontWeight.Medium),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.manrope, androidx.compose.ui.text.font.FontWeight.SemiBold),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.manrope, androidx.compose.ui.text.font.FontWeight.Bold)
+    )),
+    NUNITO("nunito", "Nunito", androidx.compose.ui.text.font.FontFamily(
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.nunito, androidx.compose.ui.text.font.FontWeight.Normal),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.nunito, androidx.compose.ui.text.font.FontWeight.Medium),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.nunito, androidx.compose.ui.text.font.FontWeight.SemiBold),
+        androidx.compose.ui.text.font.Font(com.trixsearch.hasikit.R.font.nunito, androidx.compose.ui.text.font.FontWeight.Bold)
+    )),
+    // v1.1.14: a font imported from device storage — the family resolves at
+    // runtime from the copied file (HasikitTheme localFontFile parameter);
+    // null here means "fall back to system" when no valid file is present.
+    LOCAL("local", "Imported font", null);
 
     companion object {
         fun fromKey(key: String?): AppFont = entries.firstOrNull { it.key == key } ?: SYSTEM
     }
 }
 
-/** v1.1.13: applies the selected app font across a typography (SYSTEM keeps it as-is). */
-private fun androidx.compose.material3.Typography.withAppFont(font: AppFont): androidx.compose.material3.Typography {
-    val family = font.family ?: return this
+/**
+ * v1.1.13: applies the selected app font across a typography (SYSTEM keeps as-is).
+ * v1.1.14: LOCAL fonts resolve at runtime — [localFontFamily] (built from the
+ * imported file) takes precedence for the LOCAL selection; a missing/invalid
+ * file falls back to the untouched system typography.
+ */
+private fun androidx.compose.material3.Typography.withAppFont(
+    font: AppFont,
+    localFontFamily: androidx.compose.ui.text.font.FontFamily? = null
+): androidx.compose.material3.Typography {
+    val family = when (font) {
+        AppFont.LOCAL -> localFontFamily ?: return this
+        else -> font.family ?: return this
+    }
     return androidx.compose.material3.Typography(
         displayLarge = displayLarge.copy(fontFamily = family),
         displayMedium = displayMedium.copy(fontFamily = family),
@@ -178,6 +221,20 @@ private fun androidx.compose.material3.Typography.withAppFont(font: AppFont): an
     )
 }
 
+/**
+ * v1.1.14: the FontFamily for a user-imported font file (Settings → Appearance
+ * → Font → Import from device). Compose's Font(File) loads any .ttf/.otf from
+ * app storage; an unreadable/missing file yields null (system fallback).
+ */
+fun importedFontFamily(file: java.io.File?): androidx.compose.ui.text.font.FontFamily? {
+    if (file == null || !file.exists() || file.length() == 0L) return null
+    return runCatching {
+        androidx.compose.ui.text.font.FontFamily(
+            androidx.compose.ui.text.font.Font(file)
+        )
+    }.getOrNull()
+}
+
 @Composable
 fun HasikitTheme(
     appTheme: AppTheme = AppTheme.DARK,
@@ -187,6 +244,9 @@ fun HasikitTheme(
     // the app-wide font — both off by default, editable in Settings → Appearance.
     dynamicColor: Boolean = false,
     appFont: AppFont = AppFont.SYSTEM,
+    // v1.1.14: the imported-font file backing the LOCAL selection (Settings →
+    // Appearance → Font → Import from device). Null = system fallback.
+    localFontFile: java.io.File? = null,
     content: @Composable () -> Unit
 ) {
     val useDark = when (appTheme) {
@@ -202,7 +262,10 @@ fun HasikitTheme(
         else -> if (useDark) darkScheme(accent) else lightScheme(accent)
     }
     val baseTypography = if (style == ThemeStyle.EXPRESSIVE) ExpressiveTypography else Typography
-    val typography = baseTypography.withAppFont(appFont)
+    // v1.1.14: remember the imported family so a LOCAL selection re-resolves only
+    // when the file actually changes (new import), not on every recomposition.
+    val localFamily = remember(localFontFile?.absolutePath) { importedFontFamily(localFontFile) }
+    val typography = baseTypography.withAppFont(appFont, localFamily)
     val shapes = if (style == ThemeStyle.EXPRESSIVE) ExpressiveShapes else PixelShapes
     MaterialTheme(
         colorScheme = colorScheme,

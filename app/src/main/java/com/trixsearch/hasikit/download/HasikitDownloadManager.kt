@@ -165,6 +165,21 @@ class HasikitDownloadManager @Inject constructor(
     private fun tdlibCacheDir(): String =
         File(context.filesDir, "tdlib").absolutePath
 
+    /**
+     * v1.1.14 (DRY): cancel the WorkManager job AND the TDLib transfer for a
+     * video — the pair every pause/stop/delete/heal/resume path needs. Errors
+     * are swallowed on purpose: every caller treats an already-dead transfer as
+     * success (idempotent cleanup).
+     */
+    private fun killTransfer(videoId: String, telegramFileId: String?) {
+        runCatching { workManager.cancelUniqueWork(DownloadWorker.workName(videoId)) }
+        telegramFileId?.toLongOrNull()?.let { fileId ->
+            runCatching {
+                telegramClientService.send(TdApi.CancelDownloadFile(fileId.toInt(), false)) { }
+            }
+        }
+    }
+
     /** True when a stored download path is live on disk (plain path or SAF URI). */
     private fun fileExists(path: String): Boolean = runCatching {
         if (path.startsWith("content://")) {
@@ -186,6 +201,16 @@ class HasikitDownloadManager @Inject constructor(
      *   - the Library "Downloading" section stops showing a phantom "0%" card,
      *   - the video stays exactly once, in "Downloaded",
      *   - the queue stops feeding the phantom worker transfer bandwidth.
+     *
+     * v1.1.14 (the heal-vs-worker FIGHT — "library glitch / videos hide and
+     * reappear"): the user's log showed this heal firing every ~500 ms forever.
+     * Root cause: the heal flipped the row to COMPLETED but LEFT the phantom
+     * worker alive — the worker's next throttled progress write flipped it back to
+     * DOWNLOADING, the heal flipped it again, and the Library list flickered
+     * between the sections (the item "hiding" and reappearing) while a dead-weight
+     * TDLib transfer ran in the background. The heal now KILLS the phantom first:
+     * WorkManager job cancelled, TDLib transfer cancelled, notification slots
+     * cleared — THEN the row is healed. The fight is structurally impossible now.
      */
     private suspend fun healStaleTasksAgainstVideoRows(tasks: List<DownloadTask>) {
         for (task in tasks) {
@@ -196,8 +221,12 @@ class HasikitDownloadManager @Inject constructor(
             // The file IS on disk — the non-terminal task row is a phantom.
             Log.w(
                 TAG, "healStaleTasks — task state=${task.state} but video already " +
-                    "downloaded videoId=${task.videoId} — healing task to COMPLETED"
+                    "downloaded videoId=${task.videoId} — killing phantom worker and healing task to COMPLETED"
             )
+            // v1.1.14: kill the phantom worker BEFORE healing the row, so no live
+            // progress write can flip it back (the flicker loop).
+            killTransfer(task.videoId, video.telegramFileId)
+            DownloadNotifs.cancelSlots(context, task.videoId)
             repository.saveDownload(
                 task.copy(state = DownloadState.COMPLETED, progress = 1f, localPath = video.localPath)
             )
@@ -327,53 +356,60 @@ class HasikitDownloadManager @Inject constructor(
             return
         }
         Log.d(TAG, "startDownload videoId=${video.id} fileId=$fileId title='${video.title}'")
+        scope.launch { startDownloadInner(video, fileId) }
+    }
 
-        scope.launch {
-            // v1.1.11 ALREADY-DOWNLOADED GUARD: the passed `video` is a UI snapshot
-            // (catalog/search card) that can be STALE — the DB row may already say
-            // downloaded+file-exists. Re-downloading a finished video re-enqueued a
-            // phantom "0%" transfer (the duplicate card in the user's recording) and
-            // threw away the completed file's TDLib cache. The DB-fresh row decides.
-            val fresh = runCatching { repository.getVideoById(video.id) }.getOrNull() ?: video
-            if (fresh.isDownloaded && !fresh.localPath.isNullOrBlank() && fileExists(fresh.localPath)) {
-                Log.w(TAG, "startDownload — videoId=${video.id} already downloaded (${fresh.localPath}) — no-op")
-                // Any stale task row is healed by the collector's
-                // healStaleTasksAgainstVideoRows (the DB write below re-triggers it).
-                return@launch
-            }
-
-            // Trash restore: if deleteFilesOnDelete=false and a matching file exists in trash,
-            // restore it immediately instead of downloading again
-            val restoredPath = if (!deleteFilesOnDelete.value) restoreFromTrash(video.title) else null
-            if (restoredPath != null) {
-                Log.d(TAG, "startDownload restored from trash videoId=${video.id} path=$restoredPath")
-                repository.insertVideo(video)
-                repository.saveDownload(
-                    DownloadTask(videoId = video.id, state = DownloadState.COMPLETED, progress = 1f, localPath = restoredPath)
-                )
-                repository.updateVideo(video.copy(isDownloaded = true, localPath = restoredPath, downloadProgress = 1f))
-                return@launch
-            }
-
-            repository.saveDownload(
-                // v1.1.7 (issue #15 pt.2): queuedAt = selection order — the Library
-                // download list sorts by this so rows KEEP their position and the
-                // app "knows which file I selected first to download".
-                DownloadTask(
-                    videoId = video.id,
-                    state = DownloadState.QUEUED,
-                    progress = 0f,
-                    queuedAt = System.currentTimeMillis()
-                )
-            )
-            repository.insertVideo(video)
-
-            // Bug fix #12: read current customDownloadPath at enqueue time — never cache old path
-            // v1.1.10 (DRY): single enqueue helper, KEEP policy (no duplicate live worker).
-            Log.d(TAG, "[DOWNLOAD_PATH] startDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
-            enqueueDownloadWork(video, ExistingWorkPolicy.KEEP)
-            Log.d(TAG, "startDownload enqueued WorkManager job for videoId=${video.id} (wifiOnly=${wifiOnly.value})")
+    /**
+     * v1.1.14: the ONE suspend start path (DRY) — startDownload and retryDownload
+     * previously each launched their OWN coroutine, so retry's row-delete could
+     * land AFTER start's fresh-row save and wipe it, leaving the enqueued worker
+     * headless (nothing to write progress into). Sequential in one coroutine now.
+     */
+    private suspend fun startDownloadInner(video: Video, fileId: Long) {
+        // v1.1.11 ALREADY-DOWNLOADED GUARD: the passed `video` is a UI snapshot
+        // (catalog/search card) that can be STALE — the DB row may already say
+        // downloaded+file-exists. Re-downloading a finished video re-enqueued a
+        // phantom "0%" transfer (the duplicate card in the user's recording) and
+        // threw away the completed file's TDLib cache. The DB-fresh row decides.
+        val fresh = runCatching { repository.getVideoById(video.id) }.getOrNull() ?: video
+        if (fresh.isDownloaded && !fresh.localPath.isNullOrBlank() && fileExists(fresh.localPath)) {
+            Log.w(TAG, "startDownload — videoId=${video.id} already downloaded (${fresh.localPath}) — no-op")
+            // Any stale task row is healed by the collector's
+            // healStaleTasksAgainstVideoRows (the DB write below re-triggers it).
+            return
         }
+
+        // Trash restore: if deleteFilesOnDelete=false and a matching file exists in trash,
+        // restore it immediately instead of downloading again
+        val restoredPath = if (!deleteFilesOnDelete.value) restoreFromTrash(video.title) else null
+        if (restoredPath != null) {
+            Log.d(TAG, "startDownload restored from trash videoId=${video.id} path=$restoredPath")
+            repository.insertVideo(video)
+            repository.saveDownload(
+                DownloadTask(videoId = video.id, state = DownloadState.COMPLETED, progress = 1f, localPath = restoredPath)
+            )
+            repository.updateVideo(video.copy(isDownloaded = true, localPath = restoredPath, downloadProgress = 1f))
+            return
+        }
+
+        repository.saveDownload(
+            // v1.1.7 (issue #15 pt.2): queuedAt = selection order — the Library
+            // download list sorts by this so rows KEEP their position and the
+            // app "knows which file I selected first to download".
+            DownloadTask(
+                videoId = video.id,
+                state = DownloadState.QUEUED,
+                progress = 0f,
+                queuedAt = System.currentTimeMillis()
+            )
+        )
+        repository.insertVideo(video)
+
+        // Bug fix #12: read current customDownloadPath at enqueue time — never cache old path
+        // v1.1.10 (DRY): single enqueue helper, KEEP policy (no duplicate live worker).
+        Log.d(TAG, "[DOWNLOAD_PATH] startDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
+        enqueueDownloadWork(video, ExistingWorkPolicy.KEEP)
+        Log.d(TAG, "startDownload enqueued WorkManager job for videoId=${video.id} (wifiOnly=${wifiOnly.value})")
     }
 
     /** P1: honours the Wi-Fi only setting — UNMETERED + battery-not-low when enabled. */
@@ -395,17 +431,24 @@ class HasikitDownloadManager @Inject constructor(
             if (task.state != DownloadState.DOWNLOADING && task.state != DownloadState.QUEUED) return@launch
             Log.d(TAG, "pauseDownload videoId=$videoId")
 
-            // Cancel the WorkManager worker first
-            workManager.cancelUniqueWork(DownloadWorker.workName(videoId))
-
-            // Cancel TDLib download to stop network usage
+            // Cancel the WorkManager worker and the TDLib transfer (DRY helper)
             val video = repository.getVideoById(videoId)
-            video?.telegramFileId?.toLongOrNull()?.let { fileId ->
-                telegramClientService.send(TdApi.CancelDownloadFile(fileId.toInt(), false)) {}
-            }
+            killTransfer(videoId, video?.telegramFileId)
 
-            // Mark as PAUSED in DB
-            repository.saveDownload(task.copy(state = DownloadState.PAUSED))
+            // v1.1.14 (pause/completion race): the task row is RE-READ after the
+            // cancel — between the guard above and this write the worker may have
+            // finished (the v1.1.13 NonCancellable completion sequence). The old
+            // code wrote the STALE snapshot, flipping a just-COMPLETED row back to
+            // PAUSED: the notification then offered Resume on a finished video and
+            // the next resume re-downloaded an already-present file from zero (the
+            // "pause/resume restarts the whole download" report). A completed
+            // download is never downgraded; its slots simply show the final state.
+            val fresh = repository.getDownload(videoId)
+            if (fresh == null || fresh.state == DownloadState.COMPLETED) {
+                Log.w(TAG, "pauseDownload — task finished during pause videoId=$videoId — keeping COMPLETED")
+                return@launch
+            }
+            repository.saveDownload(fresh.copy(state = DownloadState.PAUSED))
 
             // v1.1.12: the worker is cancelled, its foreground service dies with it and
             // the shade would keep a dead "Downloading…" card. Replace it IN PLACE with
@@ -413,35 +456,59 @@ class HasikitDownloadManager @Inject constructor(
             // report: "pause and stop is not working in the same notification").
             DownloadNotifs.postPausedCard(
                 context, videoId, video?.title ?: videoId,
-                (task.progress * 100).toInt().coerceIn(0, 99)
+                (fresh.progress * 100).toInt().coerceIn(0, 99)
             )
         }
     }
 
-    // Resume — re-enqueues the WorkManager worker from current TDLib progress
+    // Resume — re-enqueues the WorkManager worker from current TDLib progress.
+    // v1.1.14 ("downloading is not resuming"): accepts ANY non-terminal state.
+    // The old PAUSED-only guard made Resume a dead button exactly when users
+    // needed it — rows left DOWNLOADING/QUEUED with a dead worker (process death,
+    // the healed phantom fight) failed the guard silently and nothing happened.
+    // Any non-terminal row is now resumable: stale work is cancelled, the row is
+    // promoted and a fresh worker REPLACE-enqueued.
     fun resumeDownload(video: Video) {
         scope.launch {
             val task = repository.getDownload(video.id) ?: return@launch
-            if (task.state != DownloadState.PAUSED) return@launch
-            Log.d(TAG, "resumeDownload videoId=${video.id}")
+            if (task.state == DownloadState.COMPLETED) {
+                Log.w(TAG, "resumeDownload — already COMPLETED videoId=${video.id} — no-op")
+                return@launch
+            }
+            Log.d(TAG, "resumeDownload videoId=${video.id} fromState=${task.state}")
+
+            // Kill any zombie worker for this video first (REPLACE would too, but
+            // being explicit also covers workers stuck BEFORE the unique name).
+            killTransfer(video.id, video.telegramFileId)
 
             // Update state to DOWNLOADING before re-enqueuing
             repository.saveDownload(task.copy(state = DownloadState.DOWNLOADING))
-        }
 
-        // v1.1.12: clear the Paused card — the re-enqueued worker posts its own
-        // foreground progress card on the same slot when the slot is acquired.
-        DownloadNotifs.cancelSlots(context, video.id)
-        // Bug fix #12: read current customDownloadPath at resume time — user may have changed folder
-        // v1.1.10 (DRY): single enqueue helper; REPLACE cancels any stale worker first.
-        Log.d(TAG, "[DOWNLOAD_PATH] resumeDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
-        enqueueDownloadWork(video, ExistingWorkPolicy.REPLACE)
-        Log.d(TAG, "resumeDownload re-enqueued WorkManager job for videoId=${video.id}")
+            // v1.1.12: clear the Paused card — the re-enqueued worker posts its own
+            // foreground progress card on the same slot when the slot is acquired.
+            DownloadNotifs.cancelSlots(context, video.id)
+            // Bug fix #12: read current customDownloadPath at resume time — user may have changed folder
+            // v1.1.10 (DRY): single enqueue helper; REPLACE cancels any stale worker first.
+            Log.d(TAG, "[DOWNLOAD_PATH] resumeDownload videoId=${video.id} destDir=${customDownloadPath.value.takeIf { it.isNotBlank() }}")
+            enqueueDownloadWork(video, ExistingWorkPolicy.REPLACE)
+            Log.d(TAG, "resumeDownload re-enqueued WorkManager job for videoId=${video.id}")
+        }
     }
 
     fun retryDownload(video: Video) {
-        scope.launch { repository.deleteDownload(video.id) }
-        startDownload(video)
+        // v1.1.14: delete + restart SEQUENTIALLY in one coroutine (the old shape
+        // raced its own delete against startDownload's fresh-row save — see
+        // startDownloadInner).
+        scope.launch {
+            killTransfer(video.id, video.telegramFileId)
+            repository.deleteDownload(video.id)
+            val fileId = video.telegramFileId.toLongOrNull()
+            if (fileId == null || fileId == 0L) {
+                Log.e(TAG, "retryDownload — no valid telegramFileId for videoId=${video.id}")
+            } else {
+                startDownloadInner(video, fileId)
+            }
+        }
     }
 
     // v1.1.4: RESUME by videoId only — used by the notification action receiver
@@ -471,13 +538,9 @@ class HasikitDownloadManager @Inject constructor(
                 return@launch
             }
 
-            workManager.cancelUniqueWork(DownloadWorker.workName(videoId))
+            killTransfer(videoId, video?.telegramFileId)
             // v1.1.12: whatever card (progress / paused / completed) is showing leaves.
             DownloadNotifs.cancelSlots(context, videoId)
-
-            video?.telegramFileId?.toLongOrNull()?.let { fileId ->
-                telegramClientService.send(TdApi.CancelDownloadFile(fileId.toInt(), false)) {}
-            }
 
             repository.deleteDownload(videoId)
             video?.let {
@@ -504,13 +567,8 @@ class HasikitDownloadManager @Inject constructor(
             val video = repository.getVideoById(videoId)
             Log.d(TAG, "deleteDownload videoId=$videoId localPath=${video?.localPath} taskPath=${task?.localPath} deleteImmediate=${deleteFilesOnDelete.value}")
 
-            // Cancel WorkManager worker if running
-            workManager.cancelUniqueWork(DownloadWorker.workName(videoId))
-
-            // Cancel TDLib download to stop any active network transfer
-            video?.telegramFileId?.toLongOrNull()?.let { fileId ->
-                telegramClientService.send(TdApi.CancelDownloadFile(fileId.toInt(), false)) {}
-            }
+            // Cancel WorkManager worker and the TDLib transfer (DRY helper)
+            killTransfer(videoId, video?.telegramFileId)
 
             // Collect all physical file paths to handle
             val paths = buildSet {

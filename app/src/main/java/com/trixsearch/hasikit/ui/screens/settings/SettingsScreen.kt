@@ -170,6 +170,44 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * v1.1.14 ("put the option to apply fonts from local"): imports a .ttf/.otf
+     * the user picked from device storage into the app's private fonts dir,
+     * records it as the LOCAL font and selects it. The file is COPIED (not
+     * referenced) so it keeps working after the source is moved/deleted and
+     * after reboot — SAF read permission would not survive that. The copy runs
+     * on Dispatchers.IO; the outcome is published on [fontImportFailed] (one-shot)
+     * so the picker can toast on failure and stay on the previous font.
+     */
+    private val _fontImportFailed = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val fontImportFailed: kotlinx.coroutines.flow.StateFlow<Boolean> = _fontImportFailed
+
+    fun consumeFontImportResult() { _fontImportFailed.value = false }
+
+    fun importLocalFont(uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val fontsDir = java.io.File(context.filesDir, "fonts").also { it.mkdirs() }
+            val dest = java.io.File(fontsDir, "imported_font.ttf")
+            val copied = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } != null && dest.length() > 0
+            }.getOrDefault(false)
+            if (!copied) {
+                Log.e(TAG, "importLocalFont — copy failed for $uri")
+                dest.delete()
+                _fontImportFailed.value = true
+                return@launch
+            }
+            context.themeDataStore.edit {
+                it[com.trixsearch.hasikit.LOCAL_FONT_PATH_KEY] = "fonts/imported_font.ttf"
+                it[com.trixsearch.hasikit.APP_FONT_KEY] =
+                    com.trixsearch.hasikit.ui.theme.AppFont.LOCAL.key
+            }
+            Log.d(TAG, "importLocalFont — copied to ${dest.absolutePath} and selected LOCAL")
+        }
+    }
+
     // Settings
     val wifiOnly: StateFlow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_WIFI_ONLY] ?: false }
@@ -1508,7 +1546,7 @@ internal fun AboutSection(onOpenChat: () -> Unit) {
     //      Discord/Telegram/GitHub pills; email = abhinuv@zohomail.in per request),
     //   3. the CREATOR card — "trixsearch" with the GitHub avatar; tapping opens the
     //      GitHub profile (Metrolist's clickable contributor card),
-    //   4. the slogan line where Metrolist says "We stand with Palestine":
+    //   4. the slogan line (Metrolist shows one too):
     //      Hasikit says "We support Sanatan Dharma",
     //   5. the in-app maintainer chat row (Hasikit-specific).
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1661,7 +1699,7 @@ internal fun AboutSection(onOpenChat: () -> Unit) {
 
         Spacer(Modifier.height(18.dp))
 
-        // ── 4. The slogan (Metrolist: "We stand with Palestine") ───────────────
+        // ── 4. The slogan ───────────────────────────────────────────────────────────
         Text(
             t("about_support_slogan"),
             style = MaterialTheme.typography.labelLarge,

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
@@ -253,6 +254,29 @@ fun AppearanceSettingsScreen(
     // open the picker straight away — the row on the main screen already tapped here
     LaunchedEffect(Unit) { showThemeDialog = true }
 
+    // v1.1.14 ("put the option to apply fonts from local"): the SAF picker that
+    // imports a .ttf/.otf from device storage; the copy happens in the ViewModel
+    // on Dispatchers.IO and the Imported font is selected automatically.
+    val fontPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importLocalFont(uri)
+    }
+    // One-shot failure feedback — a failed import keeps the previous font.
+    // (The message is resolved in composition — t() is composable — the
+    // LaunchedEffect body itself is not a composable context.)
+    val fontImportFailed by viewModel.fontImportFailed.collectAsState()
+    val importFailedMessage = t("app_font_import_failed")
+    val toastContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(fontImportFailed) {
+        if (fontImportFailed) {
+            android.widget.Toast.makeText(
+                toastContext, importFailedMessage, android.widget.Toast.LENGTH_SHORT
+            ).show()
+            viewModel.consumeFontImportResult()
+        }
+    }
+
     SubScreenScaffold(t("settings_appearance"), navController) {
         Column {
             AppearanceSection(appTheme, onThemeClick = { showThemeDialog = true })
@@ -308,6 +332,10 @@ fun AppearanceSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
             ) {
+                // v1.1.14: every bundled face previews in its own font (Inter,
+                // Poppins, Manrope, Nunito — the v1.1.13 generic Android families
+                // looked identical to the system font, which is exactly why
+                // "changing of fonts is not working" felt true).
                 com.trixsearch.hasikit.ui.theme.AppFont.entries.forEach { font ->
                     androidx.compose.material3.FilterChip(
                         selected = appFont == font,
@@ -318,6 +346,30 @@ fun AppearanceSettingsScreen(
                         label = { Text(font.label, fontFamily = font.family) }
                     )
                 }
+                // v1.1.14 ("put the option to apply fonts from local"): import a
+                // .ttf/.otf from device storage — the file is copied into the app
+                // and becomes the Imported font selection.
+                androidx.compose.material3.FilterChip(
+                    selected = false,
+                    onClick = {
+                        com.trixsearch.hasikit.util.Haptics.tap()
+                        fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream"))
+                    },
+                    label = {
+                        Text(
+                            t("app_font_import"),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.FileUpload,
+                            null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
             }
         }
     }

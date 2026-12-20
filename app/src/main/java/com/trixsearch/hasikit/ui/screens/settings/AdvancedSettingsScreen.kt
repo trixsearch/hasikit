@@ -53,7 +53,9 @@ fun AdvancedSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Advanced Settings", fontWeight = FontWeight.Bold) },
+                // v1.1.14 (language gap): was a hardcoded English "Advanced Settings"
+                // — the key exists in every dictionary, it was simply never used here.
+                title = { Text(com.trixsearch.hasikit.util.t("settings_advanced"), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -91,9 +93,9 @@ fun AdvancedSettingsScreen(
                 val limit = historyLimit ?: com.trixsearch.hasikit.search.SearchHistoryManager.DEFAULT_LIMIT
                 SettingsGroup("Search History", Icons.Default.History) {
                     ListItem(
-                        headlineContent = { Text("Recent Searches Shown", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("adv_recent_searches_shown"), fontWeight = FontWeight.Medium) },
                         supportingContent = {
-                            Text("$limit entries (3 to 25) — shown under the Home search bar", style = MaterialTheme.typography.bodySmall)
+                            Text(com.trixsearch.hasikit.util.t("adv_recent_searches_hint").replace("%1", "$limit"), style = MaterialTheme.typography.bodySmall)
                         },
                         leadingContent = { Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary) },
                         trailingContent = { Text("$limit", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
@@ -215,8 +217,8 @@ fun AdvancedSettingsScreen(
                 SettingsGroup("Custom Aspect Ratios", Icons.Default.AspectRatio) {
                     if (customAspectRatios.isEmpty()) {
                         ListItem(
-                            headlineContent = { Text("No custom ratios added", style = MaterialTheme.typography.bodyMedium) },
-                            supportingContent = { Text("Add ratios like 16:10, 18:9, 2.20:1", style = MaterialTheme.typography.bodySmall) },
+                            headlineContent = { Text(com.trixsearch.hasikit.util.t("adv_no_custom_ratios"), style = MaterialTheme.typography.bodyMedium) },
+                            supportingContent = { Text(com.trixsearch.hasikit.util.t("adv_no_custom_ratios_hint"), style = MaterialTheme.typography.bodySmall) },
                             leadingContent = { Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -236,8 +238,8 @@ fun AdvancedSettingsScreen(
                     }
                     // Add custom ratio button
                     ListItem(
-                        headlineContent = { Text("Add Custom Ratio", fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text("e.g. 16:10, 18:9, 2.20:1", style = MaterialTheme.typography.bodySmall) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("adv_add_custom_ratio"), fontWeight = FontWeight.Medium) },
+                        supportingContent = { Text(com.trixsearch.hasikit.util.t("adv_add_custom_ratio_hint"), style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary) },
                         trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                         modifier = Modifier.clickable { showAddRatioDialog = true }
@@ -258,15 +260,15 @@ fun AdvancedSettingsScreen(
         AlertDialog(
             onDismissRequest = { showAddRatioDialog = false; newRatioInput = "" },
             icon = { Icon(Icons.Default.AspectRatio, null) },
-            title = { Text("Add Custom Aspect Ratio") },
+            title = { Text(com.trixsearch.hasikit.util.t("adv_add_ratio_dialog")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter a ratio in W:H format.", style = MaterialTheme.typography.bodySmall)
+                    Text(com.trixsearch.hasikit.util.t("adv_add_ratio_format"), style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = newRatioInput,
                         onValueChange = { newRatioInput = it },
-                        label = { Text("Ratio") },
-                        placeholder = { Text("e.g. 16:10") },
+                        label = { Text(com.trixsearch.hasikit.util.t("adv_ratio_label")) },
+                        placeholder = { Text(com.trixsearch.hasikit.util.t("adv_ratio_example")) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp)
@@ -289,9 +291,9 @@ fun AdvancedSettingsScreen(
                         }
                     },
                     enabled = newRatioInput.isNotBlank()
-                ) { Text("Add") }
+                ) { Text(com.trixsearch.hasikit.util.t("action_add")) }
             },
-            dismissButton = { TextButton(onClick = { showAddRatioDialog = false; newRatioInput = "" }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showAddRatioDialog = false; newRatioInput = "" }) { Text(com.trixsearch.hasikit.util.t("action_cancel")) } }
         )
     }
 }

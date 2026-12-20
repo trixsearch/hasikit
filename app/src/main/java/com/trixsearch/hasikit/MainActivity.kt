@@ -71,6 +71,10 @@ val DYNAMIC_COLOR_KEY = booleanPreferencesKey("dynamic_color")
 // v1.1.13 (Metrolist parity — "they have changing of font optons, so I want that
 // too"): app-wide font family selection.
 val APP_FONT_KEY = stringPreferencesKey("app_font")
+// v1.1.14 ("put the option to apply fonts from local"): the app-relative path of
+// the font file the user imported from device storage (Settings → Appearance →
+// Font → Import from device). Backs the AppFont.LOCAL selection.
+val LOCAL_FONT_PATH_KEY = stringPreferencesKey("local_font_path")
 
 // Fix NavController crash: popBackStack with stale destination ID
 // Use Screen.Home.route as the explicit popUpTo target instead of findStartDestination().id
@@ -157,6 +161,17 @@ class MainActivity : ComponentActivity() {
                 .map { it[APP_FONT_KEY] ?: com.trixsearch.hasikit.ui.theme.AppFont.SYSTEM.key }
                 .collectAsStateWithLifecycle(initialValue = com.trixsearch.hasikit.ui.theme.AppFont.SYSTEM.key)
             val appFont = remember(appFontName) { com.trixsearch.hasikit.ui.theme.AppFont.fromKey(appFontName) }
+            // v1.1.14: the imported font file backing the LOCAL selection. Read as
+            // an app-relative path so the file survives direct-boot/backup restores;
+            // a missing file simply falls back to the system font (importedFontFamily
+            // returns null).
+            val localFontPath by themeDataStore.data
+                .map { it[LOCAL_FONT_PATH_KEY] ?: "" }
+                .collectAsStateWithLifecycle(initialValue = "")
+            val localFontFile = remember(localFontPath) {
+                localFontPath.takeIf { it.isNotBlank() }
+                    ?.let { java.io.File(filesDir, it) }
+            }
 
             // v1.1.2: live in-app language — collected from the same DataStore the
             // Language screen writes, provided via CompositionLocal so translated
@@ -169,7 +184,7 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AppLanguage.HINDI.code)
             val appLanguage = remember(appLanguageCode) { AppLanguage.fromCode(appLanguageCode) }
 
-            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle, dynamicColor = dynamicColor, appFont = appFont) {
+            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle, dynamicColor = dynamicColor, appFont = appFont, localFontFile = localFontFile) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage
                 ) {

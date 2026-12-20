@@ -23,12 +23,14 @@ import com.trixsearch.hasikit.util.tStatic
  *     buttons did nothing (no Resume entry point).
  *
  * Every card now posts on the SAME per-video slot so the shade always shows
- * ONE card per video whose state flips Downloading → Paused → Downloaded:
+ * ONE card per video while a transfer is live (Downloading → Paused):
  *   [postProgressCard]   — ongoing, Pause + Stop actions (posted via ForegroundInfo)
  *   [postPausedCard]     — replaces the foreground card when the worker is
  *                          cancelled, carries Resume + Stop (NOT ongoing — it must
  *                          outlive the foreground service teardown)
- *   [postCompletedCard]  — the final "Downloaded" state
+ *   [vanishOnComplete]   — v1.1.14 Metrolist parity: on completion NOTHING is
+ *                          posted — every slot is cleared so the notification
+ *                          simply vanishes once the file is downloaded
  *   [cancelSlots]        — clears everything for a video
  */
 internal object DownloadNotifs {
@@ -101,28 +103,20 @@ internal object DownloadNotifs {
     }
 
     /**
-     * The COMPLETED card (v1.1.12 moved here from DownloadWorker): final state on
-     * its own slot, AND the stuck foreground "Downloading…" slot is cancelled right
-     * after — the "downloaded but the shade still says downloading" bug.
+     * v1.1.14 (Metrolist parity — "their notification vanish after the file is
+     * downloaded"): NO completed card is posted anymore. When a transfer
+     * finishes, every slot for the video is cleared a beat after the worker
+     * returns — the 400 ms delay exists purely so the WorkManager foreground-
+     * service teardown (which re-posts the last progress notification) cannot
+     * resurrect a "Downloading 98-99%" ghost after our cancel. The shade ends
+     * up clean, exactly like Metrolist: progress while downloading, nothing
+     * when done.
      */
-    fun postCompletedCard(context: Context, videoId: String, title: String) {
-        ensureChannel(context)
-        val lang = language(context)
+    fun vanishOnComplete(context: Context, videoId: String) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val card = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(com.trixsearch.hasikit.R.drawable.hasikitsmico)
-            .setContentTitle(tStatic(lang, "notif_download_complete"))
-            .setContentText(tStatic(lang, "notif_downloaded").replace("%1", title))
-            .setAutoCancel(true)
-            .setSilent(true)
-            .setOngoing(false)
-            .build()
-        // Post the completed card; then clear the progress slot (a beat later so
-        // the WorkManager FGS teardown cannot re-post the last progress card
-        // after our cancel — the v1.1.7 race, now won deterministically).
         mainHandler.postDelayed({
-            runCatching { nm.notify(downloadCompletedNotificationId(videoId), card) }
             runCatching { nm.cancel(downloadNotificationId(videoId)) }
+            runCatching { nm.cancel(downloadCompletedNotificationId(videoId)) }
         }, 400L)
     }
 

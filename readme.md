@@ -28,7 +28,24 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 
 ## Screenshots
 
-> *Screenshots coming soon.*
+| Home | Library | Settings |
+|---|---|---|
+| ![Home](screenshots/home.jpg) | ![Library](screenshots/library.jpg) | ![Settings](screenshots/settings.jpg) |
+
+| Updates | Checking Updates | App Theme |
+|---|---|---|
+| ![Updates](screenshots/updates.jpg) | ![Checking Updates](screenshots/checkingupdates.jpg) | ![App Theme](screenshots/apptheme.jpg) |
+
+| Language | Player Settings | Telegram Sources |
+|---|---|---|
+| ![Language](screenshots/language.jpg) | ![Player Settings](screenshots/playersettings.jpg) | ![Telegram Sources](screenshots/telegramsourcessettings.jpg) |
+
+| Storage Management | Local Videos — Add & Play |
+|---|---|
+| ![Storage Management](screenshots/storagemanagementsettings.jpg) | ![Local Videos](screenshots/localvidoesaddandplay.jpg) |
+
+> The images live in the [`screenshots/`](screenshots/) folder with fixed names —
+> drop in the JPGs and this table renders them automatically.
 
 ---
 
@@ -99,6 +116,16 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Force-update on x/y version jumps (1.1.x → 1.2.0 or 2.y.z is forced; z stays soft) (v1.1.13) | ✅ Done |
 | Download finalizing state — "Saving…" card while the completed file copies (no more stuck 98–99%) (v1.1.13) | ✅ Done |
 | Controls never auto-hide while equalizer/A-V/speed sheets are open (v1.1.13) | ✅ Done |
+| Player crash fixed at the ROOT — AppCompat-based Cast theme; the v1.1.13 `background can not be translucent` crash on every player open is gone (v1.1.14) | ✅ Done |
+| Download heal-vs-worker fight ended — phantom transfers are killed at birth (pre-flight guard) AND at heal time; Library no longer flickers/hides videos (v1.1.14) | ✅ Done |
+| Worker writes never resurrect a deleted download — deleting a video now truly clears it, glitches stop (v1.1.14) | ✅ Done |
+| Self-healing transfers — dropped TDLib downloads re-issue instantly from the partial cache (player streaming / network switches no longer stall downloads) (v1.1.14) | ✅ Done |
+| Pause can never downgrade a completed download; Resume works from ANY non-terminal state (v1.1.14) | ✅ Done |
+| Metrolist-style completion — the download notification VANISHES when the file is ready (no lingering card) (v1.1.14) | ✅ Done |
+| IMDB / video info is taken from the chat message BEFORE the videos (info-above blocks, page-edge lookback) (v1.1.14) | ✅ Done |
+| REAL app fonts — Inter, Poppins, Manrope, Nunito bundled + import any .ttf/.otf from device storage (v1.1.14) | ✅ Done |
+| Language gaps closed — Advanced Settings, aspect ratios, subtitle appearance and player overlays fully translate (v1.1.14) | ✅ Done |
+| Update notifications ON by default, user can turn them off (v1.1.14) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---
