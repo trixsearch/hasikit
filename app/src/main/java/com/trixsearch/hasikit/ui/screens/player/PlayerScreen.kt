@@ -687,16 +687,19 @@ fun PlayerScreen(
                 // lives on its INNER AspectRatioFrameLayout (child 0), so that is
                 // what gets the override, and it is reset from the live video size
                 // when leaving a custom stop.
+                // media3's AspectRatioFrameLayout exposes setAspectRatio() but NO
+                // getter, so Kotlin cannot synthesize an `aspectRatio` property —
+                // the setter is called directly.
                 val contentFrame = view.getChildAt(0) as? AspectRatioFrameLayout
                 val ratio = customRatioSpec?.let { parseAspectRatio(it) }
                 if (ratio != null) {
                     view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
-                    contentFrame?.aspectRatio = ratio
+                    contentFrame?.setAspectRatio(ratio)
                 } else {
                     view.resizeMode = fitMode.resizeMode
                     val vw = player.getVideoWidth()
                     val vh = player.getVideoHeight()
-                    if (vw > 0 && vh > 0) contentFrame?.aspectRatio = vw.toFloat() / vh
+                    if (vw > 0 && vh > 0) contentFrame?.setAspectRatio(vw.toFloat() / vh)
                 }
                 view.scaleX = videoScale
                 view.scaleY = videoScale
