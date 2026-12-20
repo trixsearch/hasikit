@@ -126,6 +126,18 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | REAL app fonts — Inter, Poppins, Manrope, Nunito bundled + import any .ttf/.otf from device storage (v1.1.14) | ✅ Done |
 | Language gaps closed — Advanced Settings, aspect ratios, subtitle appearance and player overlays fully translate (v1.1.14) | ✅ Done |
 | Update notifications ON by default, user can turn them off (v1.1.14) | ✅ Done |
+| Info posts are NAME-GATED — only a text message above that actually names the file becomes its info; "season 1" over "files.mkv" shows nothing (v1.1.15) | ✅ Done |
+| समूह Samuh (cluster) — files that differ only by episode number collapse into ONE folder with a file count; OFF by default, toggle in Advanced Settings (v1.1.15) | ✅ Done |
+| Chromecast crash fixed (FragmentActivity host) + moved behind a BETA opt-in in Player Settings (v1.1.15) | ✅ Done |
+| Local (SAF) videos play again — lost grants auto-repair via the MediaStore twin, with a grant/re-select recovery dialog (v1.1.15) | ✅ Done |
+| Audio & subtitle tracks show LANGUAGE names (VLC-style), not raw codes/file names (v1.1.15) | ✅ Done |
+| One-tap update (Metrolist) — Update downloads, installs and RELAUNCHES the app automatically (v1.1.15) | ✅ Done |
+| Watched progress is a thin straight LINE; only downloads keep a (now smaller) wave (v1.1.15) | ✅ Done |
+| Library duration sort + long-press duration fixed — document files get their REAL duration probed at download completion (v1.1.15) | ✅ Done |
+| Channel rows show the REAL channel name (TDLib-resolved title), and the info sheet's Telegram link opens the app (v1.1.15) | ✅ Done |
+| Custom aspect ratios moved to Player Settings and WIRED INTO the player's aspect cycle (v1.1.15) | ✅ Done |
+| About: "Sanatan Dharma" in bold orange at the bottom of the screen; version badges open Updates settings (v1.1.15) | ✅ Done |
+| Vibration: निम्न (nimna) / मध्यम (madhyam) / उच्च (uchcha) with real-time response (v1.1.15) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---
@@ -542,13 +554,14 @@ To control whether users can add their own sources, set `ALLOW_USER_SOURCES=true
 - ✅ Gallery / external video playback
 
 ### Planned
-- 🔜 Chromecast support
-- 🔜 Custom subtitle font import (.ttf)
-- 🔜 Equalizer / bass enhancement / audio presets
 - 🔜 Firebase Remote Config (version checking, force updates)
 - 🔜 Smart recommendations
 - 🔜 Adaptive streaming quality selection
 - 🔜 Desktop / Linux / Web support
+
+> Chromecast support, custom subtitle font import (.ttf) and the
+> equalizer / bass / presets shipped in v1.1.13–v1.1.15 (Chromecast is a
+> beta opt-in: Player Settings → Chromecast).
 
 ---
 

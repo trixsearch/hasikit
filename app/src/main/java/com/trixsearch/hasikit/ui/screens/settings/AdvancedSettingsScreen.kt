@@ -34,7 +34,6 @@ fun AdvancedSettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val cacheSize by viewModel.cacheSize.collectAsState()
-    val customAspectRatios by viewModel.customAspectRatios.collectAsState()
     // P2 ControlLayout: persisted player control layout (Advanced Settings editor)
     val context = androidx.compose.ui.platform.LocalContext.current
     val playerControlLayoutRaw by context.settingsDataStore.data
@@ -43,10 +42,8 @@ fun AdvancedSettingsScreen(
     val playerControlLayout = com.trixsearch.hasikit.player.ControlLayout.parse(playerControlLayoutRaw)
     val editorScope = rememberCoroutineScope()
 
-    // PDF merge: all clear/confirm dialogs now live ONLY on the Storage Management screen.
-    // Added custom aspect ratio dialog state
-    var showAddRatioDialog by remember { mutableStateOf(false) }
-    var newRatioInput by remember { mutableStateOf("") }
+    // v1.1.15: the custom aspect ratio group + its dialog MOVED to Player
+    // Settings (request) — state included; this screen no longer holds it.
 
     LaunchedEffect(Unit) { viewModel.refreshStorageStats() }
 
@@ -183,9 +180,41 @@ fun AdvancedSettingsScreen(
                 }
             }
 
+            // v1.1.15 समूह (Samuh — cluster): OFF by default, enabled here only.
+            // "similar files cluster into ONE folder so the list stays clean" —
+            // files whose whole name matches except the episode digits collapse
+            // into a single collapsible folder row everywhere videos are listed.
+            item {
+                var samuh by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    context.settingsDataStore.data.collect { prefs ->
+                        if (samuh == null) samuh = com.trixsearch.hasikit.util.SamuhStore.enabled(prefs)
+                    }
+                }
+                val samuhEnabled = samuh ?: false
+                SettingsGroup(t("samuh_title"), Icons.Default.Folder) {
+                    ListItem(
+                        headlineContent = { Text(t("samuh_title"), fontWeight = FontWeight.Medium) },
+                        supportingContent = { Text(t("samuh_hint"), style = MaterialTheme.typography.bodySmall) },
+                        leadingContent = { Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = {
+                            Switch(
+                                checked = samuhEnabled,
+                                onCheckedChange = { on ->
+                                    samuh = on
+                                    editorScope.launch {
+                                        com.trixsearch.hasikit.util.SamuhStore.setEnabled(context, on)
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+
             // v1.1.12 (request: "Move touch vibration settings to Advanced settings"):
             // the whole-app haptics block — toggle + Sanskrit intensity levels
-            // निम्न/मध्यम/उच्च/अति-उच्च — now lives HERE (it left the main settings list).
+            // निम्न (nimna) / मध्यम (madhyam) / उच्च (uchcha) — lives HERE.
             item {
                 HapticsSection()
             }
@@ -212,40 +241,10 @@ fun AdvancedSettingsScreen(
                 }
             }
 
-            // Added custom aspect ratios group — user-defined ratios included in player cycling
-            item {
-                SettingsGroup("Custom Aspect Ratios", Icons.Default.AspectRatio) {
-                    if (customAspectRatios.isEmpty()) {
-                        ListItem(
-                            headlineContent = { Text(com.trixsearch.hasikit.util.t("adv_no_custom_ratios"), style = MaterialTheme.typography.bodyMedium) },
-                            supportingContent = { Text(com.trixsearch.hasikit.util.t("adv_no_custom_ratios_hint"), style = MaterialTheme.typography.bodySmall) },
-                            leadingContent = { Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    } else {
-                        customAspectRatios.forEach { ratio ->
-                            ListItem(
-                                headlineContent = { Text(ratio, fontWeight = FontWeight.Medium) },
-                                leadingContent = { Icon(Icons.Default.AspectRatio, null, tint = MaterialTheme.colorScheme.primary) },
-                                trailingContent = {
-                                    IconButton(onClick = { viewModel.removeCustomAspectRatio(ratio) }, modifier = Modifier.size(36.dp)) {
-                                        Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        }
-                    }
-                    // Add custom ratio button
-                    ListItem(
-                        headlineContent = { Text(com.trixsearch.hasikit.util.t("adv_add_custom_ratio"), fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text(com.trixsearch.hasikit.util.t("adv_add_custom_ratio_hint"), style = MaterialTheme.typography.bodySmall) },
-                        leadingContent = { Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable { showAddRatioDialog = true }
-                    )
-                }
-            }
+            // v1.1.15: the custom aspect ratios group + input dialog MOVED to
+            // Player Settings (request: "advance settings custom aspect ratio
+            // settings should be moved to player settings") — see
+            // CustomAspectRatiosSection in SettingsSubScreens.kt.
 
             // v1.1.9: the Player Controls editor MOVED to Player settings
             // (PlayerControlsSection) — request: "All player controls settings goes
@@ -253,47 +252,5 @@ fun AdvancedSettingsScreen(
 
             item { Spacer(Modifier.height(8.dp)) }
         }
-    }
-
-    // Added custom aspect ratio input dialog
-    if (showAddRatioDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddRatioDialog = false; newRatioInput = "" },
-            icon = { Icon(Icons.Default.AspectRatio, null) },
-            title = { Text(com.trixsearch.hasikit.util.t("adv_add_ratio_dialog")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(com.trixsearch.hasikit.util.t("adv_add_ratio_format"), style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = newRatioInput,
-                        onValueChange = { newRatioInput = it },
-                        label = { Text(com.trixsearch.hasikit.util.t("adv_ratio_label")) },
-                        placeholder = { Text(com.trixsearch.hasikit.util.t("adv_ratio_example")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    // Show preset suggestions
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("16:10", "18:9", "2.20:1", "21:9").forEach { preset ->
-                            SuggestionChip(onClick = { newRatioInput = preset }, label = { Text(preset, style = MaterialTheme.typography.labelSmall) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newRatioInput.isNotBlank()) {
-                            viewModel.addCustomAspectRatio(newRatioInput)
-                            showAddRatioDialog = false
-                            newRatioInput = ""
-                        }
-                    },
-                    enabled = newRatioInput.isNotBlank()
-                ) { Text(com.trixsearch.hasikit.util.t("action_add")) }
-            },
-            dismissButton = { TextButton(onClick = { showAddRatioDialog = false; newRatioInput = "" }) { Text(com.trixsearch.hasikit.util.t("action_cancel")) } }
-        )
     }
 }

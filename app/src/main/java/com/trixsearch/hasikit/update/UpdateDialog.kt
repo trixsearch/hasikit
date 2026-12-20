@@ -107,6 +107,15 @@ fun UpdateDialog(
         }
     }
 
+    // v1.1.15 (Metrolist one-tap — "just clicking in update will automatically
+    // update the app and close and open the updated app automatically"): when the
+    // download completes the install starts BY ITSELF; no second button press.
+    // PackageInstaller replaces the package (the OS closes the app) and the
+    // receiver relaunches the updated build — UpdateInstallReceiver.
+    LaunchedEffect(status) {
+        if (status is DownloadState.Finished && !installing) doInstall()
+    }
+
     AlertDialog(
         onDismissRequest = { if (!update.isForce && !installing) onDismiss() },
         icon = { Icon(Icons.Default.Update, null, tint = MaterialTheme.colorScheme.primary) },
@@ -200,6 +209,10 @@ fun UpdateDialog(
             }
         },
         confirmButton = {
+            // v1.1.15 (Metrolist one-tap): ONE "Update" button does everything —
+            // download → auto-install → the app relaunches on the new version.
+            // The old Download/Install two-step (the "update now or later" dance)
+            // is gone.
             when {
                 installing -> Text(t("installing"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 status is DownloadState.Running -> Text(
@@ -208,8 +221,7 @@ fun UpdateDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 status is DownloadState.Failed -> Button(onClick = { primaryAction() }) { Text(t("retry")) }
-                status is DownloadState.Finished || alreadyDownloaded -> Button(onClick = { primaryAction() }) { Text(t("install")) }
-                else -> Button(onClick = { primaryAction() }) { Text(t("download_now")) }
+                else -> Button(onClick = { primaryAction() }) { Text(t("update_action")) }
             }
         },
         dismissButton = {

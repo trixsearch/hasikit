@@ -206,8 +206,9 @@ data class DownloadPoll(
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            Log.i(TAG, "app replaced — cleaning stale update APKs")
+            Log.i(TAG, "app replaced — cleaning stale update APKs and relaunching")
             UpdateApkManager.cleanupStaleApks(context)
+            relaunchApp(context)
             return
         }
         if (intent.action == UpdateApkManager.ACTION_INSTALL_RESULT) {
@@ -233,9 +234,29 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                         UpdateInstallBroker.report(sessionId, "Installer did not provide a confirm prompt")
                     }
                 }
-                PackageInstaller.STATUS_SUCCESS -> UpdateInstallBroker.report(sessionId, null)
+                // v1.1.15 (Metrolist parity): relaunch the app right after a
+                // successful in-app install — the user asked for "close and open
+                // the updated app automatically".
+                PackageInstaller.STATUS_SUCCESS -> {
+                    UpdateInstallBroker.report(sessionId, null)
+                    relaunchApp(context)
+                }
                 else -> UpdateInstallBroker.report(sessionId, message ?: "Install failed (status $status)")
             }
         }
+    }
+
+    /**
+     * v1.1.15: relaunch the app on its new version — fires after
+     * MY_PACKAGE_REPLACED and after a successful PackageInstaller session
+     * ("close and open the updated app automatically").
+     */
+    private fun relaunchApp(context: Context) {
+        runCatching {
+            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            context.startActivity(launch)
+            Log.i(TAG, "relaunching updated app")
+        }.onFailure { Log.w(TAG, "relaunch failed: ${it.message}") }
     }
 }

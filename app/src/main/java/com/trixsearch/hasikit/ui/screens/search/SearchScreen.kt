@@ -70,6 +70,17 @@ class SearchViewModel @Inject constructor(
     // Cache resolved chat IDs per source identifier
     private val chatIdCache = mutableMapOf<String, Long>()
 
+    // v1.1.15: resolved chat TITLES per source — the search results' sourceLabel
+    // shows the channel's actual name, not the configured placeholder.
+    private val chatTitleCache = mutableMapOf<String, String>()
+
+    private suspend fun chatTitleFor(source: TelegramSource, chatId: Long): String? {
+        chatTitleCache[source.identifier]?.let { return it }
+        val title = channelRepository.getChatTitle(chatId).getOrNull()
+        if (!title.isNullOrBlank()) chatTitleCache[source.identifier] = title
+        return title
+    }
+
     // Stage 1 results — local cache hits shown immediately
     private val _localResults = MutableStateFlow<List<Video>>(emptyList())
     val localResults: StateFlow<List<Video>> = _localResults
@@ -165,9 +176,10 @@ class SearchViewModel @Inject constructor(
                             filteredSources.map { source ->
                                 async {
                                     val chatId = resolveChatId(source) ?: return@async emptyList<Video>()
+                                    val chatTitle = chatTitleFor(source, chatId)
                                     channelRepository.searchChannelMedia(chatId, q)
                                         .getOrNull()
-                                        ?.map { it.toVideo(source) }
+                                        ?.map { it.toVideo(source, chatTitle) }
                                         ?: emptyList()
                                 }
                             }.awaitAll().flatten()
@@ -196,7 +208,10 @@ class SearchViewModel @Inject constructor(
     }
 }
 
-private fun TelegramMedia.toVideo(source: TelegramSource) = Video(
+// v1.1.15: [chatTitle] is the REAL channel name resolved via TDLib GetChat —
+// the info sheet / card labels must never show the placeholder config name
+// ("Test hasikit channel which is for testing purpose") again.
+private fun TelegramMedia.toVideo(source: TelegramSource, chatTitle: String? = null) = Video(
     id = "${channelId}_${messageId}",
     title = title.ifBlank { fileName },
     thumbnail = null,
@@ -204,7 +219,7 @@ private fun TelegramMedia.toVideo(source: TelegramSource) = Video(
     telegramFileId = fileId.toString(),
     duration = duration.toLong() * 1000L,
     size = size,
-    sourceLabel = source.displayName,
+    sourceLabel = chatTitle?.takeIf { it.isNotBlank() } ?: source.displayName,
     // Streamability logic — passed from TelegramMedia
     isStreamable = isStreamable
 )
@@ -321,6 +336,48 @@ fun SearchScreen(
             }
             else -> {
                 val searchListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                // v1.1.15 समूह (Samuh): OFF by default (Advanced Settings → Samuh);
+                // when on, near-identical files ("whole name same except the episode
+                // digits") collapse into one folder row so results stay clean.
+                val samuhEnabled by com.trixsearch.hasikit.util.SamuhStore.flow(context)
+                    .collectAsState(initial = false)
+                var samuhExpanded by androidx.compose.runtime.saveable.rememberSaveable {
+                    androidx.compose.runtime.mutableStateOf(setOf<String>())
+                }
+                val entries = androidx.compose.runtime.remember(results, samuhEnabled) {
+                    if (samuhEnabled) com.trixsearch.hasikit.util.Samuh.group(results) { v ->
+                        v.fileName.ifBlank { v.title }
+                    } else results.map { com.trixsearch.hasikit.util.Samuh.Entry.Single(it) }
+                }
+                // DRY: the one result-row renderer (plain rows + Samuh members).
+                val renderRow: @Composable (com.trixsearch.hasikit.domain.model.Video) -> Unit = { video ->
+                    HorizontalVideoCard(
+                        video = video,
+                        // v1.1.7 (issue #15 pt.3): "only open those files only
+                        // which have streaming capacity … then only enable click
+                        // to stream only on those files only" — non-streamable
+                        // rows (or rows with no file id) show a hint instead of
+                        // opening a player that can never start, and the download
+                        // button stays the way in.
+                        onClick = {
+                            Haptics.tap()
+                            val playable = video.isStreamable || video.isDownloaded
+                            if (playable) {
+                                navController.navigate(Screen.Player.createRoute(video.id))
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    notStreamableHint,
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onDownloadClick = {
+                            Haptics.tap()
+                            homeViewModel.startDownload(video)
+                        }
+                    )
+                }
                 // Fast scroller wraps search results for quick navigation through long result lists
                 FastScrollerBox(listState = searchListState) {
                 LazyColumn(
@@ -328,33 +385,30 @@ fun SearchScreen(
                     modifier = Modifier.padding(padding),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
-                    items(results, key = { "search_${it.id}" }) { video ->
-                        HorizontalVideoCard(
-                            video = video,
-                            // v1.1.7 (issue #15 pt.3): "only open those files only
-                            // which have streaming capacity … then only enable click
-                            // to stream only on those files only" — non-streamable
-                            // rows (or rows with no file id) show a hint instead of
-                            // opening a player that can never start, and the download
-                            // button stays the way in.
-                            onClick = {
-                                Haptics.tap()
-                                val playable = video.isStreamable || video.isDownloaded
-                                if (playable) {
-                                    navController.navigate(Screen.Player.createRoute(video.id))
-                                } else {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        notStreamableHint,
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
+                    items(entries.size, key = { i ->
+                        when (val e = entries[i]) {
+                            is com.trixsearch.hasikit.util.Samuh.Entry.Single -> "search_${e.item.id}"
+                            is com.trixsearch.hasikit.util.Samuh.Entry.Folder -> "samuh_search_${e.key}"
+                        }
+                    }) { i ->
+                        when (val e = entries[i]) {
+                            is com.trixsearch.hasikit.util.Samuh.Entry.Single -> renderRow(e.item)
+                            is com.trixsearch.hasikit.util.Samuh.Entry.Folder -> {
+                                com.trixsearch.hasikit.ui.components.SamuhFolderRow(
+                                    displayName = e.displayName,
+                                    fileCount = e.items.size,
+                                    expanded = e.key in samuhExpanded,
+                                    onToggle = {
+                                        samuhExpanded =
+                                            if (e.key in samuhExpanded) samuhExpanded - e.key
+                                            else samuhExpanded + e.key
+                                    }
+                                )
+                                androidx.compose.animation.AnimatedVisibility(visible = e.key in samuhExpanded) {
+                                    Column { e.items.forEach { member -> renderRow(member) } }
                                 }
-                            },
-                            onDownloadClick = {
-                                Haptics.tap()
-                                homeViewModel.startDownload(video)
                             }
-                        )
+                        }
                     }
                 }
                 } // end FastScrollerBox

@@ -211,10 +211,18 @@ fun NavGraph(
                 val stableId = androidx.compose.runtime.remember(backStackEntry) {
                     "external_${System.currentTimeMillis()}"
                 }
+                // v1.1.15: content URIs end in "/document/msf:123" — query the real
+                // display name ("Attack on titans S01E01.mkv") for the player title
+                // instead of the raw document id.
+                val externalTitle = androidx.compose.runtime.remember(externalUri) {
+                    val uri = android.net.Uri.parse(externalUri)
+                    val name = com.trixsearch.hasikit.util.LocalMedia.displayName(context, uri)
+                    name?.substringBeforeLast('.')?.ifBlank { null }
+                        ?: externalUri.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Video" }
+                }
                 PlayerScreen(
                     videoId = stableId,
-                    title = externalUri.substringAfterLast('/').substringBeforeLast('.')
-                        .ifBlank { "Video" },
+                    title = externalTitle,
                     player = player,
                     videoUrl = externalUri,
                     localPath = null,

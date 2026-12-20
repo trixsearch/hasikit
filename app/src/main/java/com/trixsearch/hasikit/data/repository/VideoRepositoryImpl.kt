@@ -58,7 +58,17 @@ class VideoRepositoryImpl @Inject constructor(
             caption = if (newRow.caption.isBlank()) existing.caption else newRow.caption,
             uploadDate = if (newRow.uploadDate != 0) newRow.uploadDate else existing.uploadDate,
             thumbnail = newRow.thumbnail ?: existing.thumbnail,
-            videoUrl = if (newRow.videoUrl.isNotBlank()) newRow.videoUrl else existing.videoUrl
+            videoUrl = if (newRow.videoUrl.isNotBlank()) newRow.videoUrl else existing.videoUrl,
+            // v1.1.15: never wipe DB-only facts on re-index —
+            //  - duration: a probed real duration (documents index as 0) survives;
+            //  - infoText/infoUrl: the name-gated channel info survives a page that
+            //    no longer carries it (info only rides the feed once);
+            //  - sourceLabel: an incoming RESOLVED chat title wins over the stored
+            //    placeholder, and a blank incoming value keeps the stored one.
+            duration = if (newRow.duration > 0) newRow.duration else existing.duration,
+            infoText = newRow.infoText ?: existing.infoText,
+            infoUrl = newRow.infoUrl ?: existing.infoUrl,
+            sourceLabel = if (newRow.sourceLabel.isNotBlank()) newRow.sourceLabel else existing.sourceLabel
         )
     }
 

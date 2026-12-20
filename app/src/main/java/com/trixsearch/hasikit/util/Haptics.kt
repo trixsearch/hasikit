@@ -9,7 +9,6 @@ import android.util.Log
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Circle
-import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -50,17 +49,22 @@ enum class HapticLevel(
     /** One-shot duration in ms. */
     val durationMs: Long
 ) {
-    NIMNA("nimna", "निम्न", "Nimna", Icons.Default.Bedtime, 48, 14),
-    MADHYAM("madhyam", "मध्यम", "Madhyam", Icons.Default.Circle, 118, 22),
-    UCHCH("uchch", "उच्च", "Uchch", Icons.Default.WbSunny, 190, 30),
-    ATI_UCHCH("ati_uchch", "अति-उच्च", "Ati-uccha", Icons.Default.LocalFireDepartment, 255, 44);
+    // v1.1.15 (request): THREE levels — निम्न (nimna) / मध्यम (madhyam) / उच्च
+    // (uchcha) — the actual name in Devanagari first, the same name in English
+    // second. Selection answers with exactly that much vibration, real time.
+    NIMNA("nimna", "निम्न", "nimna", Icons.Default.Bedtime, 48, 14),
+    MADHYAM("madhyam", "मध्यम", "madhyam", Icons.Default.Circle, 118, 22),
+    UCHCH("uchch", "उच्च", "uchcha", Icons.Default.WbSunny, 190, 30);
 
-    /** "निम्न (Nimna)" — Devanagari first, transliteration second (Sanskrit names always kept). */
+    /** "निम्न (nimna)" — Devanagari first, transliteration second (Sanskrit names always kept). */
     val label: String get() = "$devanagari ($latin)"
 
     companion object {
-        fun fromKey(key: String?): HapticLevel =
-            entries.firstOrNull { it.key == key } ?: NIMNA
+        fun fromKey(key: String?): HapticLevel = when (key) {
+            // v1.1.15: the retired 4th level (अति-उच्च) upgrades to उच्च.
+            "ati_uchch" -> UCHCH
+            else -> entries.firstOrNull { it.key == key } ?: NIMNA
+        }
     }
 }
 

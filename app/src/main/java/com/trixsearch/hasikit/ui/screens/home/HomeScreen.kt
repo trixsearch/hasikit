@@ -61,6 +61,9 @@ import com.trixsearch.hasikit.domain.repository.VideoRepository
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
 import com.trixsearch.hasikit.update.UpdateDialog
 import com.trixsearch.hasikit.ui.components.FastScrollerBox
+import com.trixsearch.hasikit.ui.components.SamuhFolderRow
+import com.trixsearch.hasikit.util.Samuh
+import com.trixsearch.hasikit.util.SamuhStore
 import com.trixsearch.hasikit.ui.components.FeedSkeletonLoader
 import com.trixsearch.hasikit.ui.components.ShimmerBox
 import com.trixsearch.hasikit.ui.navigation.Screen
@@ -165,6 +168,48 @@ fun HomeScreen(
     }
     // P1 visual: hero/featured rail — top feed item as a full-width 16:9 banner
     val heroVideo = remember(videos) { videos.firstOrNull() }
+
+    // ── v1.1.15 समूह (Samuh — cluster) ─────────────────────────────────────────
+    // OFF by default; enabled per-user from Advanced Settings → Samuh. Groups
+    // files whose whole name matches except the episode digits into one
+    // collapsible folder row ("Attack on titans 720p S01E01… · 12 files").
+    val samuhEnabled by SamuhStore.flow(context).collectAsState(initial = false)
+    var samuhExpanded by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(setOf<String>())
+    }
+    fun samuhToggle(key: String) {
+        samuhExpanded = if (key in samuhExpanded) samuhExpanded - key else samuhExpanded + key
+    }
+    val samuhNameOf: (Video) -> String = { v -> v.fileName.ifBlank { v.title } }
+    fun samuhEntries(list: List<Video>): List<Samuh.Entry<Video>> =
+        if (samuhEnabled) Samuh.group(list, samuhNameOf)
+        else list.map { Samuh.Entry.Single(it) }
+    val searchEntries = remember(displayVideos, samuhEnabled) { samuhEntries(displayVideos) }
+    val allEntries = remember(videos, samuhEnabled) { samuhEntries(videos) }
+
+    // DRY (v1.1.15): the ONE full-card renderer for this screen — search results,
+    // the All-Videos list and expanded Samuh folder members all used to copy-paste
+    // the same HorizontalVideoCard wiring (three places to forget a callback).
+    val renderVideoRow: @Composable (Video) -> Unit = { video ->
+        val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
+        HorizontalVideoCard(
+            video = video,
+            onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
+            onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
+            onPauseDownload = { viewModel.pauseDownload(video.id) },
+            onResumeDownload = { viewModel.resumeDownload(video.id) },
+            onDeleteDownload = { viewModel.deleteDownload(video.id) },
+            onStopDownload = { viewModel.stopDownload(video.id) },
+            downloadState = dlTask?.state,
+            // v1.1.6: रक्षणम् (Save For Later) — one toggle
+            isSaved = video.id in savedIds,
+            onToggleSaved = { viewModel.toggleSaveForLater(video) },
+            // v1.1.2: info-above-file dialog, forward, save-to-gallery
+            onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
+            onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
+            onSaveToGallery = { saveVideoToGallery(context, video) }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -547,25 +592,27 @@ fun HomeScreen(
                             }
                         }
                     } else {
-                        items(displayVideos, key = { "search_${it.id}" }) { video ->
-                            val dlTask = viewModel.downloadTasks.collectAsState().value[video.id]
-                            HorizontalVideoCard(
-                                video = video,
-                                onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
-                                onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
-                                onPauseDownload = { viewModel.pauseDownload(video.id) },
-                                onResumeDownload = { viewModel.resumeDownload(video.id) },
-                                onDeleteDownload = { viewModel.deleteDownload(video.id) },
-                                onStopDownload = { viewModel.stopDownload(video.id) },
-                                downloadState = dlTask?.state,
-                                // v1.1.6: रक्षणम् (Save For Later) — one toggle
-                                isSaved = video.id in savedIds,
-                                onToggleSaved = { viewModel.toggleSaveForLater(video) },
-                                // v1.1.2: info-above-file dialog, forward, save-to-gallery
-                                onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
-                                onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
-                                onSaveToGallery = { saveVideoToGallery(context, video) }
-                            )
+                        // v1.1.15 (Samuh): near-identical files collapse into folders
+                        items(searchEntries.size, key = { i ->
+                            when (val e = searchEntries[i]) {
+                                is Samuh.Entry.Single -> "search_${e.item.id}"
+                                is Samuh.Entry.Folder -> "samuh_search_${e.key}"
+                            }
+                        }) { i ->
+                            when (val e = searchEntries[i]) {
+                                is Samuh.Entry.Single -> renderVideoRow(e.item)
+                                is Samuh.Entry.Folder -> {
+                                    SamuhFolderRow(
+                                        displayName = e.displayName,
+                                        fileCount = e.items.size,
+                                        expanded = e.key in samuhExpanded,
+                                        onToggle = { samuhToggle(e.key) }
+                                    )
+                                    androidx.compose.animation.AnimatedVisibility(visible = e.key in samuhExpanded) {
+                                        Column { e.items.forEach { member -> renderVideoRow(member) } }
+                                    }
+                                }
+                            }
                         }
                     }
                     return@LazyColumn
@@ -651,27 +698,29 @@ fun HomeScreen(
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
-                } else items(videos, key = { "all_${it.id}" }) { video ->
-                    // Pass download state and controls to all-videos cards
-                    // W11 fix: keyed selector flow instead of whole-map collectAsState per item
-                    val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
-                    HorizontalVideoCard(
-                        video = video,
-                        onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
-                        onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
-                        onPauseDownload = { viewModel.pauseDownload(video.id) },
-                        onResumeDownload = { viewModel.resumeDownload(video.id) },
-                        onDeleteDownload = { viewModel.deleteDownload(video.id) },
-                        onStopDownload = { viewModel.stopDownload(video.id) },
-                        downloadState = dlTask?.state,
-                        // v1.1.6: रक्षणम् (Save For Later) — one toggle
-                        isSaved = video.id in savedIds,
-                        onToggleSaved = { viewModel.toggleSaveForLater(video) },
-                        // v1.1.2: info-above-file dialog, forward, save-to-gallery
-                        onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
-                        onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
-                        onSaveToGallery = { saveVideoToGallery(context, video) }
-                    )
+                } else {
+                    // v1.1.15 (Samuh): near-identical files collapse into folders
+                    items(allEntries.size, key = { i ->
+                        when (val e = allEntries[i]) {
+                            is Samuh.Entry.Single -> "all_${e.item.id}"
+                            is Samuh.Entry.Folder -> "samuh_all_${e.key}"
+                        }
+                    }) { i ->
+                        when (val e = allEntries[i]) {
+                            is Samuh.Entry.Single -> renderVideoRow(e.item)
+                            is Samuh.Entry.Folder -> {
+                                SamuhFolderRow(
+                                    displayName = e.displayName,
+                                    fileCount = e.items.size,
+                                    expanded = e.key in samuhExpanded,
+                                    onToggle = { samuhToggle(e.key) }
+                                )
+                                androidx.compose.animation.AnimatedVisibility(visible = e.key in samuhExpanded) {
+                                    Column { e.items.forEach { member -> renderVideoRow(member) } }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Bottom loader — shown while fetching next page, removed when complete
@@ -822,11 +871,13 @@ fun GalleryVideoCard(
                 }
                 if (video.duration <= 0L) {
                     // small progress line while downloading — v1.1.4: LinearWavy
+                    // v1.1.15: "make the curves little smaller" — amplitude 0.35.
                     if (downloadState == DownloadState.DOWNLOADING && video.downloadProgress > 0f) {
                         LinearWavyProgressIndicator(
                             progress = { video.downloadProgress },
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                            stroke = 3.dp
+                            stroke = 3.dp,
+                            amplitude = 0.35f
                         )
                     }
                 }
@@ -903,7 +954,7 @@ fun VideoInfoDialog(
                     ) {
                         CurvyLoader(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Fetching channel info…", style = MaterialTheme.typography.bodySmall)
+                        Text(t("info_fetching"), style = MaterialTheme.typography.bodySmall)
                     }
                     info != null -> {
                         Surface(
@@ -927,19 +978,35 @@ fun VideoInfoDialog(
                     else -> {}
                 }
                 @Composable
-                fun InfoRow(label: String, value: String) {
+                fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
                     if (value.isBlank()) return
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
-                        Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        if (onClick != null) {
+                            // v1.1.15: the Telegram location is a real hyperlink now —
+                            // tap → ACTION_VIEW → the Telegram app opens the message.
+                            Text(
+                                value,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                modifier = Modifier.weight(1f).clickable { Haptics.tap(); onClick() }
+                            )
+                        } else {
+                            Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        }
                     }
                 }
-                InfoRow("Channel", video.sourceLabel)
-                InfoRow("Size", if (video.size > 0) formatBytes(video.size) else "—")
-                InfoRow("Duration", if (video.duration > 0) formatTime(video.duration) else "—")
-                if (!video.caption.isNullOrBlank() && info == null) InfoRow("Caption", video.caption)
-                if (!video.localPath.isNullOrBlank()) InfoRow("Local Path", video.localPath)
-                if (!video.telegramLink.isNullOrBlank()) InfoRow("Telegram", video.telegramLink)
+                InfoRow(t("info_channel"), video.sourceLabel)
+                InfoRow(t("info_size"), if (video.size > 0) formatBytes(video.size) else "—")
+                InfoRow(t("info_duration"), if (video.duration > 0) formatTime(video.duration) else "—")
+                if (!video.caption.isNullOrBlank() && info == null) InfoRow(t("info_caption"), video.caption)
+                if (!video.localPath.isNullOrBlank()) InfoRow(t("info_local_path"), video.localPath)
+                if (!video.telegramLink.isNullOrBlank()) {
+                    // capture the non-null link — property smart-casts don't survive into lambdas
+                    val tgLink = video.telegramLink
+                    InfoRow(t("info_telegram"), tgLink, onClick = { onOpenUrl(tgLink) })
+                }
             }
         },
         confirmButton = {},
@@ -1024,11 +1091,14 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
                     .padding(end = 6.dp, bottom = 10.dp)
             )
             // W12 fix: theme color instead of hardcoded Color.Red
-            // v1.1.4: wavy pixel progress — watch progress overlay
+            // v1.1.15 (request: "the video I have watched… should be shown as
+            // line progress bar only, it is looking annoying"): amplitude 0 = a
+            // dead-straight thin LINE — only downloads keep the wavy indicator.
             LinearWavyProgressIndicator(
                 progress = { percent },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                stroke = 3.dp,
+                stroke = 2.dp,
+                amplitude = 0f,
                 trackColor = Color.Gray.copy(alpha = 0.4f)
             )
         }
@@ -1167,10 +1237,12 @@ fun HorizontalVideoCard(
                     downloadState == DownloadState.DOWNLOADING -> {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             // v1.1.5: LinearWavy — now with a clearly visible wave
+                            // v1.1.15: "make the curves little smaller" — amplitude 0.35.
                             LinearWavyProgressIndicator(
                                 progress = { video.downloadProgress },
                                 modifier = Modifier.weight(1f),
-                                stroke = 3.dp
+                                stroke = 3.dp,
+                                amplitude = 0.35f
                             )
                             Text("${(video.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                         }
@@ -1183,7 +1255,8 @@ fun HorizontalVideoCard(
                             LinearWavyProgressIndicator(
                                 progress = { video.downloadProgress },
                                 modifier = Modifier.fillMaxWidth(),
-                                stroke = 3.dp
+                                stroke = 3.dp,
+                                amplitude = 0.35f
                             )
                         }
                     }

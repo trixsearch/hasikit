@@ -103,6 +103,22 @@ private val KEY_BACKGROUND_AUDIO = booleanPreferencesKey("background_audio")
 private val KEY_AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next_video")
 // P2 ControlLayout: persisted user layout (comma-separated PlayerControl ids)
 val KEY_PLAYER_CONTROL_LAYOUT = androidx.datastore.preferences.core.stringPreferencesKey("player_control_layout")
+// v1.1.15: the user's custom aspect ratios (comma-separated "W:H" strings — same
+// key SettingsViewModel writes; the setting now lives in Player Settings and is
+// WIRED INTO the player's aspect cycle, which previously ignored it entirely).
+private val KEY_CUSTOM_ASPECT_RATIOS = androidx.datastore.preferences.core.stringPreferencesKey("custom_aspect_ratios")
+
+/** One stop of the aspect cycle: a built-in mode or a user-defined W:H ratio. */
+internal data class AspectChoice(val mode: VideoFitMode?, val ratio: Float?, val label: String)
+
+/** "18:9" → 2f (null when unparseable). */
+internal fun parseAspectRatio(spec: String): Float? {
+    val parts = spec.split(":")
+    if (parts.size != 2) return null
+    val w = parts[0].trim().toFloatOrNull() ?: return null
+    val h = parts[1].trim().toFloatOrNull() ?: return null
+    return if (w > 0f && h > 0f) w / h else null
+}
 
 // v1.1.14 (language gaps — "aspect ratios name" not translating): each mode
 // carries an i18n KEY resolved through t() at display time instead of a
@@ -191,6 +207,19 @@ fun PlayerScreen(
     // v1.1.14: localized aspect labels resolved IN COMPOSITION (t() is composable);
     // the cycle callback is a plain lambda, so it reads from this map instead.
     val fitLabels = VideoFitMode.entries.associateWith { mode -> com.trixsearch.hasikit.util.t(mode.labelKey) }
+
+    // v1.1.15 (custom aspect ratios — now REALLY in the cycle): built-in modes
+    // first, then every user-defined W:H from Player Settings, VLC-style stretch.
+    var customRatioSpec by remember { mutableStateOf<String?>(null) }   // e.g. "18:9" when active
+    val customAspectRatios by context.settingsDataStore.data
+        .map { it[KEY_CUSTOM_ASPECT_RATIOS]?.split(",")?.mapNotNull { s -> s.trim().takeIf { x -> parseAspectRatio(x) != null } } ?: emptyList() }
+        .collectAsState(initial = emptyList())
+
+    // v1.1.15 (local-video recovery): when a content:// URI cannot be opened
+    // (lost SAF grant), offer to re-select the file or grant video access.
+    var overrideUrl by remember { mutableStateOf<String?>(null) }       // from the re-select picker
+    var playAttempt by remember { mutableStateOf(0) }                    // bump = retry the play effect
+    var grantLostUri by remember { mutableStateOf<String?>(null) }      // shows the recovery dialog
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     var volumeFeedback by remember { mutableStateOf<String?>(null) }
     var brightnessFeedback by remember { mutableStateOf<String?>(null) }
@@ -464,7 +493,7 @@ fun PlayerScreen(
         if (!isLocked) showControls = !showControls
     }
 
-    DisposableEffect(videoId) {
+    DisposableEffect(videoId, playAttempt) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope.launch {
             player.initialize()
@@ -480,18 +509,41 @@ fun PlayerScreen(
             // W1 fix: streaming resolves to a tdlib-stream:// URI via PlayerViewModel —
             // no more 60×500 ms poll loop, no growing-file FileDataSource playback.
             val resolvedUrl = when {
+                // v1.1.15: a re-selected URI (grant-recovery picker) wins.
+                overrideUrl != null -> overrideUrl!!
                 playUrl.isNotBlank() -> playUrl
                 // v1.1.10: videoId passed along so a STALE file id (post-restart TDLib)
                 // can be re-resolved from the message before playback starts.
                 telegramFileId.isNotBlank() -> viewModel.resolvePlayUrl(telegramFileId, fileName, videoId) ?: return@launch
                 else -> return@launch
             }
+            // v1.1.15 (the "local videos still don't play" fix): SAF grants die
+            // silently on some OEM pickers / ACTION_VIEW recreations, and the play
+            // then died with Source error 2000 (EACCES). Repair before playing:
+            // the URI as-is when it opens, else its MediaStore twin (media.documents
+            // "msf:N" IS a MediaStore row — opens under READ_MEDIA_VIDEO with no
+            // SAF grant). Neither opens → the recovery dialog instead of a crash.
+            var finalUrl = resolvedUrl
+            if (resolvedUrl.startsWith("content://")) {
+                val playable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.trixsearch.hasikit.util.LocalMedia.resolvePlayable(
+                        context, android.net.Uri.parse(resolvedUrl)
+                    )
+                }
+                if (playable == null) {
+                    Log.w(TAG, "[PLAY] content URI unopenable (grant lost) — showing recovery dialog")
+                    com.trixsearch.hasikit.util.DiagLog.log(TAG, "[PLAY] GRANT_LOST url=${resolvedUrl.take(160)}")
+                    grantLostUri = resolvedUrl
+                    return@launch
+                }
+                finalUrl = playable.toString()
+            }
             if (resolvedUrl.startsWith("file://")) {
                 resolvedFilePath = resolvedUrl.removePrefix("file://")
                 // P1 Seek UX: pre-extract ~10 evenly spaced preview frames off-thread
                 viewModel.preloadSeekThumbnails(videoId, resolvedFilePath, player.getDuration())
             }
-            player.playVideo(url = resolvedUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null)
+            player.playVideo(url = finalUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null)
             // v1.1.2 History-tab fix: record the video into watch_history the moment
             // playback actually starts — SKIPPED for external/gallery videos.
             if (!isExternalVideo) {
@@ -628,7 +680,20 @@ fun PlayerScreen(
                     view.post { view.requestLayout(); view.invalidate() }
                     surfaceAttached = view.player != null
                 }
-                view.resizeMode = fitMode.resizeMode
+                // v1.1.15: a CUSTOM ratio (Player Settings) stretches the frame to
+                // the user's W:H; built-ins keep their resize mode. The frame's
+                // aspectRatio is reset from the live video size when leaving a
+                // custom stop so the content's own ratio is restored.
+                val ratio = customRatioSpec?.let { parseAspectRatio(it) }
+                if (ratio != null) {
+                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    view.aspectRatio = ratio
+                } else {
+                    view.resizeMode = fitMode.resizeMode
+                    val vw = player.getVideoWidth()
+                    val vh = player.getVideoHeight()
+                    if (vw > 0 && vh > 0) view.aspectRatio = vw.toFloat() / vh
+                }
                 view.scaleX = videoScale
                 view.scaleY = videoScale
             },
@@ -749,6 +814,47 @@ fun PlayerScreen(
         // replaced the old unlock button — a draggable knob that unlocks at the end of
         // the track, springs back when released early.
 
+        // v1.1.15 (local-video grant recovery): the URI could not be opened even
+        // through the MediaStore twin — offer granting video access (usually
+        // fixes the twin path) or re-selecting the file (fresh persistable grant).
+        if (grantLostUri != null) {
+            val videoPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) playAttempt++   // re-run the play effect; the twin opens now
+                else grantLostUri = null
+            }
+            val reselectLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                grantLostUri = null
+                if (uri != null) {
+                    com.trixsearch.hasikit.util.LocalMedia.takePersistableGrant(context, uri)
+                    overrideUrl = uri.toString()
+                    playAttempt++
+                }
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { grantLostUri = null },
+                icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.FolderOpen, null) },
+                title = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_title"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+                text = { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("local_video_permission_lost"), style = MaterialTheme.typography.bodySmall) },
+                confirmButton = {
+                    androidx.compose.material3.Button(onClick = {
+                        val perm = if (android.os.Build.VERSION.SDK_INT >= 33)
+                            android.Manifest.permission.READ_MEDIA_VIDEO
+                        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+                        videoPermissionLauncher.launch(perm)
+                    }) { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("grant_video_access")) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        runCatching { reselectLauncher.launch(arrayOf("video/*")) }
+                    }) { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("reselect_video")) }
+                }
+            )
+        }
+
         if (error != null) {
             ErrorOverlay(
                 error = error!!,
@@ -763,7 +869,17 @@ fun PlayerScreen(
                             else -> null
                         }
                         if (url != null) {
-                            player.playVideo(url = url, startPosition = player.getCurrentPosition(), videoId = videoId, title = title, thumbnailPath = null)
+                            // v1.1.15: repair lost-grant content URIs on retry too.
+                            val repaired = if (url.startsWith("content://")) {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.trixsearch.hasikit.util.LocalMedia.resolvePlayable(
+                                        context, android.net.Uri.parse(url)
+                                    )?.toString()
+                                }
+                            } else url
+                            if (repaired != null) {
+                                player.playVideo(url = repaired, startPosition = player.getCurrentPosition(), videoId = videoId, title = title, thumbnailPath = null)
+                            }
                         }
                     }
                 },
@@ -827,9 +943,25 @@ fun PlayerScreen(
                             }
                         },
                         onCycleFitMode = {
-                            val idx = FIT_CYCLE.indexOf(fitMode)
-                            fitMode = FIT_CYCLE[(idx + 1) % FIT_CYCLE.size]
-                            fitOverlayText = fitLabels[fitMode]
+                            // v1.1.15: the cycle now includes the user's CUSTOM
+                            // ratios from Player Settings (they were configured but
+                            // never applied before). Built-ins first, then customs.
+                            val cycle: List<AspectChoice> =
+                                FIT_CYCLE.map { AspectChoice(it, null, fitLabels[it] ?: "") } +
+                                    customAspectRatios.map { AspectChoice(null, parseAspectRatio(it), it) }
+                            val currentIdx = cycle.indexOfFirst { c ->
+                                (c.mode != null && c.mode == fitMode && customRatioSpec == null) ||
+                                    (c.ratio != null && customRatioSpec == c.label)
+                            }.let { if (it < 0) 0 else it }
+                            val next = cycle[(currentIdx + 1) % cycle.size]
+                            if (next.mode != null) {
+                                fitMode = next.mode
+                                customRatioSpec = null
+                                fitOverlayText = next.label
+                            } else {
+                                customRatioSpec = next.label
+                                fitOverlayText = next.label
+                            }
                             controlsScope.launch { delay(2000); fitOverlayText = null }
                         },
                         onLock = { isLocked = true; showControls = false },

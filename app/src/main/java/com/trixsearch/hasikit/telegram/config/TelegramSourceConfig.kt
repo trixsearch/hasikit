@@ -61,21 +61,21 @@ class TelegramSourceConfig @Inject constructor(
      * construction (a static list — no duplicates on restart).
      *
      * Seed channels (verified):
-     *  - -1001420355232 — "Test hasikit channel which is for testing purpose" (@testhasikit)
+     *  - -1001420355232 — "हसीकिट" (@testhasikit)
      *  - -1004421643973 — fallback title derived from the chat id; no username invented
      */
     val officialSources: List<TelegramSource> = buildList {
         add(
             TelegramSource(
                 identifier = "@testhasikit",
-                displayName = "Test hasikit channel which is for testing purpose",
+                displayName = "हसीकिट",
                 isOfficial = true
             )
         )
         add(
             TelegramSource(
                 identifier = "-1001420355232",
-                displayName = "Test hasikit channel which is for testing purpose",
+                displayName = "हसीकिट",
                 isOfficial = true,
                 inviteLink = "https://t.me/+KxXHaRdAledkYjM9"
             )

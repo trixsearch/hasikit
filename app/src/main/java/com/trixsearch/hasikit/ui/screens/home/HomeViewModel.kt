@@ -506,7 +506,10 @@ class HomeViewModel @Inject constructor(
                 // W5 fix: index every fetched feed page into Room (videos + FTS4) so local
                 // Stage-1 search returns real hits. Previously only explicitly interacted
                 // videos (favorite/watch-later/download) were ever inserted.
-                indexFeedMedia(source.displayName, page)
+                // v1.1.15: index under the REAL chat title when TDLib resolved it — the
+                // placeholder config name ("Test hasikit channel…") was leaking into the
+                // Library / info-sheet "Channel" rows for every indexed video.
+                indexFeedMedia(page, source.displayName, chatTitle ?: existing?.chatTitle)
 
                 SourcePage(
                     source = source,
@@ -520,8 +523,16 @@ class HomeViewModel @Inject constructor(
     }
 
     // W5: map TelegramMedia → Video rows and upsert them into the local index (Room + FTS).
-    private suspend fun indexFeedMedia(sourceDisplayName: String, media: List<TelegramMedia>) {
+    // v1.1.15: carries the name-gated info fields into Room (previously dropped
+    // here, so every re-index wiped what "View Info" had persisted) and prefers
+    // the resolved chat title over the configured display name.
+    private suspend fun indexFeedMedia(
+        media: List<TelegramMedia>,
+        sourceDisplayName: String,
+        chatTitle: String?
+    ) {
         if (media.isEmpty()) return
+        val label = chatTitle?.takeIf { it.isNotBlank() } ?: sourceDisplayName
         try {
             val rows = media.map { m ->
                 Video(
@@ -532,15 +543,17 @@ class HomeViewModel @Inject constructor(
                     telegramFileId = m.fileId.toString(),
                     duration = m.duration.toLong() * 1000L,
                     size = m.size,
-                    sourceLabel = sourceDisplayName,
+                    sourceLabel = label,
                     isStreamable = m.isStreamable,
                     fileName = m.fileName,
                     caption = m.caption,
-                    uploadDate = m.uploadDate
+                    uploadDate = m.uploadDate,
+                    infoText = m.infoText,
+                    infoUrl = m.infoUrl
                 )
             }
             repository.indexFeedVideos(rows)
-            Log.d(TAG, "[FEED_INDEX] indexed ${rows.size} items from '$sourceDisplayName' into Room+FTS")
+            Log.d(TAG, "[FEED_INDEX] indexed ${rows.size} items from '$label' into Room+FTS")
         } catch (e: Exception) {
             Log.w(TAG, "[FEED_INDEX] failed: ${e.message}")
         }
@@ -1415,21 +1428,28 @@ class HomeViewModel @Inject constructor(
      * and cached back into Room so it is instant next time.
      */
     fun loadVideoInfo(video: Video) {
-        // Eagerly-attached info from the feed — no API hit
+        // Eagerly-attached info from the feed — no API hit (the feed already
+        // NAME-GATED it in v1.1.15, so whatever is here really describes the file)
         if (!video.infoText.isNullOrBlank()) {
             _videoInfo.value = ChannelInfo(video.infoText, video.infoUrl)
             return
         }
         val parts = video.id.split("_")
         if (parts.size != 2) {
-            _videoInfo.value = ChannelInfo(video.caption.ifBlank { video.title }, video.infoUrl)
+            // Local/external videos have no channel post above them — show NOTHING
+            // (v1.1.15: "if there is no description… don't put anything").
+            _videoInfo.value = null
             return
         }
         val channelId = parts[0].toLongOrNull() ?: return
         val messageId = parts[1].toLongOrNull() ?: return
         _videoInfoLoading.value = true
         viewModelScope.launch(Dispatchers.IO) {
-            val fetched = channelRepository.fetchInfoAbove(channelId, messageId).getOrNull()
+            // v1.1.15 NAME GATE: the post above must NAME the file — a generic
+            // text like "season 1" no longer shows up as the info of "files.mkv".
+            val fetched = channelRepository.fetchInfoAbove(
+                channelId, messageId, fileName = video.fileName.ifBlank { null }, title = video.title
+            ).getOrNull()
             if (fetched != null && fetched.text.isNotBlank()) {
                 // Persist for next time (Row UPDATE, FTS triggers untouched by these columns)
                 runCatching {
@@ -1439,8 +1459,8 @@ class HomeViewModel @Inject constructor(
                 }
                 _videoInfo.value = ChannelInfo(fetched.text, fetched.url)
             } else {
-                // No info message above → fall back to the file caption if present
-                _videoInfo.value = ChannelInfo(video.caption.ifBlank { "No info message found above this file." }, video.infoUrl)
+                // No name-matching info above → show NOTHING (no placeholder).
+                _videoInfo.value = null
             }
             _videoInfoLoading.value = false
         }

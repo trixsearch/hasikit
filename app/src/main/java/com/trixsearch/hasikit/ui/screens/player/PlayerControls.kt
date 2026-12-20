@@ -85,6 +85,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.collectAsState
+import com.trixsearch.hasikit.ui.screens.settings.CastStore
+import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -222,7 +226,15 @@ fun BoxScope.PlayerControls(
         // v1.1.13 (Chromecast — VLC parity): the Cast button. Selecting a receiver in
         // the dialog hands the current video to the Cast session (PlayerScreen reacts
         // to isCasting; local files flow through the embedded HTTP relay).
-        CastRouteButton(player = player)
+        // v1.1.15 (BETA gate — "chromecast should not shown directly in the player,
+        // it is in beta stage only shown when someone enables it from player
+        // settings"): hidden until the user opts in from Player Settings.
+        val castBetaEnabled by context.settingsDataStore.data
+            .map { CastStore.enabled(it) }
+            .collectAsState(initial = false)
+        if (castBetaEnabled) {
+            CastRouteButton(player = player)
+        }
         if (PlayerControl.ROTATE in enabledControls) {
             IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
         }

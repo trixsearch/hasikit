@@ -29,6 +29,13 @@ private const val TAG = "TelegramChannelRepo"
  */
 private const val LOOKBACK_MESSAGES = 12
 
+/**
+ * v1.1.15: how many messages above a file "View Info" scans for a NAME-MATCHING
+ * info post (InfoMatcher). 6 comfortably covers an info block + a couple of
+ * stray notes between the block and the file.
+ */
+private const val INFO_ABOVE_SCAN = 6
+
 // Extracted from searchChannelMedia local scope to avoid duplicate JVM class name in suspend function
 private data class SearchBatchResult(val media: List<TelegramMedia>, val nextFromMessageId: Long)
 
@@ -273,23 +280,20 @@ class TelegramChannelRepositoryImpl @Inject constructor(
     // ── Media loading ─────────────────────────────────────────────────────────
 
     /**
-     * v1.1.14 (info-BEFORE-video — user request: "The IMDB or video information
-     * you are taking is from the chat after the videos, take it from the chat
-     * BEFORE the videos because I am putting the information as chat before the
-     * videos").
+     * v1.1.14 (info-BEFORE-video): GetChatHistory yields messages newest→oldest;
+     * an info post sits ABOVE its videos = OLDER, so it appears AFTER them in
+     * the iteration order.
      *
-     * GetChatHistory yields messages newest→oldest. The info post the user writes
-     * sits ABOVE its videos in the channel feed — ABOVE means OLDER, so in
-     * iteration order the videos come FIRST and the info post that owns them is
-     * reached afterwards. The attachment direction is therefore reversed from
-     * v1.1.2: videos are buffered while iterating, and when an info post is
-     * reached it is attached to every video buffered since the previous info
-     * post (= every video posted directly below it in the feed — the user's
-     * "info block then quality variants" pattern).
-     *
-     * Page-edge leftovers: videos at the oldest edge of a page whose owning info
-     * post lives in the NEXT (older) page get their info from a short lookback
-     * fetch, so pagination never loses the attachment.
+     * v1.1.15 (NAME GATE — "check the text message before the video or file which
+     * contains the same heading or name… if there is no description don't put
+     * anything"): an info post is no longer blanket-attached to every buffered
+     * video. Each video now takes the NEAREST info post ABOVE it whose text
+     * actually NAMES the file (InfoMatcher — the significant tokens of the file
+     * name must appear in the text). The old behaviour showed "season 1" as the
+     * info of "files.mkv"; now that post does not qualify and the video simply
+     * gets NO info. A real info block is still found even when a stray text
+     * note sits between it and the file, and the page-edge lookback covers
+     * videos whose owning info post lives in the next-older page.
      */
     override suspend fun getChannelMedia(
         chatId: Long,
@@ -303,36 +307,47 @@ class TelegramChannelRepositoryImpl @Inject constructor(
             return Result.success(Pair(emptyList(), 0))
         }
 
-        val media = mutableListOf<TelegramMedia>()
-        var pendingVideos = mutableListOf<Pair<TdApi.Message, TelegramMedia>>()
-        page.messages.forEach { msg ->
+        // Split the page: videos and info posts, each with their position.
+        val videos = mutableListOf<Pair<Int, TelegramMedia>>()      // index → media
+        val infos = mutableListOf<Triple<Int, String, String?>>()   // index → (text, url)
+        page.messages.forEachIndexed { idx, msg ->
             val info = extractInfoFromMessage(msg)
-            if (info != null) {
-                // This info post is OLDER than everything buffered — it was
-                // posted before them, i.e. it sits right above them in the feed.
-                pendingVideos.forEach { (_, m) ->
-                    media += m.copy(infoText = info.first, infoUrl = info.second)
+            if (info != null) infos += Triple(idx, info.first, info.second)
+            else msg.toTelegramMedia(chatId)?.let { videos += idx to it }
+        }
+
+        // Does the (index, text, url) info post NAME this media file?
+        fun names(info: Triple<Int, String, String?>, m: TelegramMedia): Boolean =
+            com.trixsearch.hasikit.util.InfoMatcher.infoMatchesVideo(info.second, m.fileName, m.title)
+
+        // Lookback (older than this page) — fetched at most once, only when some
+        // video has no matching info post inside the page. Lookback info posts
+        // get synthetic indexes past the page edge so "above" ordering still holds.
+        var lookbackInfos: List<Triple<Int, String, String?>> = emptyList()
+        val anyUnmatched = videos.any { v -> infos.none { it.first > v.first && names(it, v.second) } }
+        if (anyUnmatched) {
+            val lookback = fetchHistoryPage(chatId, page.messages.last().id, LOOKBACK_MESSAGES)
+            lookback?.messages?.forEachIndexed { i, msg ->
+                extractInfoFromMessage(msg)?.let { info ->
+                    lookbackInfos = lookbackInfos + Triple(page.messages.size + i, info.first, info.second)
                 }
-                pendingVideos = mutableListOf()
-            } else {
-                msg.toTelegramMedia(chatId)?.let { m -> pendingVideos += msg to m }
             }
         }
-        // Videos at the oldest edge with no info post inside this page: look a
-        // short distance further back for the info post right above them.
-        if (pendingVideos.isNotEmpty()) {
-            val lookback = fetchHistoryPage(chatId, page.messages.last().id, LOOKBACK_MESSAGES)
-            val info = lookback?.messages
-                ?.firstNotNullOfOrNull { extractInfoFromMessage(it) }
-            pendingVideos.forEach { (_, m) ->
-                media += m.copy(infoText = info?.first, infoUrl = info?.second)
-            }
+
+        // Attach to each video the NEAREST matching info post ABOVE it — page
+        // posts first (smallest index greater than the video's), then lookback.
+        val media = videos.sortedBy { it.first }.map { (vi, m) ->
+            val inPage = infos
+                .filter { it.first > vi && it.first < page.messages.size && names(it, m) }
+                .minByOrNull { it.first }
+            val matched = inPage ?: lookbackInfos.firstOrNull { names(it, m) }
+            if (matched != null) m.copy(infoText = matched.second, infoUrl = matched.third) else m
         }
 
         // rawCount: actual messages returned by TDLib before video filter
         // hasMore must be based on rawCount so non-video messages don't stop pagination
         val rawCount = page.messages.size
-        Log.d(TAG, "getChannelMedia total=${page.totalCount} raw=$rawCount media=${media.size} infoAttached=${media.count { it.infoText != null }} offsetId=$offsetMessageId")
+        Log.d(TAG, "getChannelMedia total=${page.totalCount} raw=$rawCount media=${media.size} infoMatched=${media.count { it.infoText != null }} offsetId=$offsetMessageId")
         return Result.success(Pair(media, rawCount))
     }
 
@@ -687,16 +702,28 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun fetchInfoAbove(chatId: Long, messageId: Long): Result<TelegramChannelRepository.ChannelInfo?> {
-        Log.d(TAG, "fetchInfoAbove chatId=$chatId belowMessageId=$messageId")
+    override suspend fun fetchInfoAbove(
+        chatId: Long,
+        messageId: Long,
+        fileName: String?,
+        title: String?
+    ): Result<TelegramChannelRepository.ChannelInfo?> {
+        Log.d(TAG, "fetchInfoAbove chatId=$chatId belowMessageId=$messageId nameGate=${fileName != null || title != null}")
         // GetChatHistory starting at the file's own message id returns the messages with
-        // SMALLER ids — limit 1 gives exactly the message posted immediately above.
+        // SMALLER ids — a handful of messages covers the info block plus any stray
+        // text notes posted between the block and the file.
         return suspendCancellableCoroutine { cont ->
-            clientService.send(TdApi.GetChatHistory(chatId, messageId, 0, 1, false)) { result ->
+            clientService.send(TdApi.GetChatHistory(chatId, messageId, 0, INFO_ABOVE_SCAN, false)) { result ->
                 when (result) {
                     is TdApi.Messages -> {
-                        val info = result.messages.firstOrNull()?.let { extractInfoFromMessage(it) }
-                        Log.d(TAG, "fetchInfoAbove found=${info != null}")
+                        val candidates = result.messages.mapNotNull { extractInfoFromMessage(it) }
+                        // v1.1.15 NAME GATE: the first info post above that NAMES the file;
+                        // without a name to check against, the nearest info post wins (legacy).
+                        val info = candidates.firstOrNull { c ->
+                            fileName == null && title == null ||
+                                com.trixsearch.hasikit.util.InfoMatcher.infoMatchesVideo(c.first, fileName, title)
+                        } ?: candidates.firstOrNull()?.takeIf { fileName == null && title == null }
+                        Log.d(TAG, "fetchInfoAbove candidates=${candidates.size} matched=${info != null}")
                         cont.resume(Result.success(info?.let { TelegramChannelRepository.ChannelInfo(it.first, it.second) }))
                     }
                     is TdApi.Error -> {

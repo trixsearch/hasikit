@@ -338,9 +338,22 @@ class DownloadWorker @AssistedInject constructor(
                         saveTask(DownloadState.COMPLETED, 1f, destPath)
                         // Update video row to reflect downloaded state
                         repository.getVideoById(videoId)?.let { video ->
+                            // v1.1.15: documents carry no TDLib duration (they indexed
+                            // as 0, which broke the Library duration sort and the info
+                            // sheet) — probe the REAL duration off the finished file.
+                            val probed = if (video.duration <= 0)
+                                com.trixsearch.hasikit.util.MediaProbe.durationMs(context, destPath) else 0L
                             repository.updateVideo(
-                                video.copy(isDownloaded = true, localPath = destPath, downloadProgress = 1f)
+                                video.copy(
+                                    isDownloaded = true,
+                                    localPath = destPath,
+                                    downloadProgress = 1f,
+                                    duration = if (video.duration <= 0 && probed > 0) probed else video.duration
+                                )
                             )
+                            if (video.duration <= 0 && probed > 0) {
+                                Log.d(TAG, "downloadLoop probed duration ${probed}ms for videoId=$videoId")
+                            }
                         }
                         // v1.1.14 (Metrolist parity — "their notification vanish after
                         // the file is downloaded"): no completed card is posted anymore;

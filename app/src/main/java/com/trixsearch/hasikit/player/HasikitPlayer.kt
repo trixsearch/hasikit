@@ -270,7 +270,12 @@ class HasikitPlayer @Inject constructor(
                 // only ever exposed track 0 — TrackInfo(groupIndex, 0)).
                 for (ti in 0 until group.length) {
                     val format = group.getTrackFormat(ti)
-                    val label = format?.label ?: format?.language ?: "Track ${gi + 1}.${ti + 1}"
+                    // v1.1.15 (VLC parity): show the LANGUAGE NAME ("English",
+                    // "हिन्दी"), not the raw file name / ISO code — VLC resolves
+                    // language tags and only falls back to the track label.
+                    val label = com.trixsearch.hasikit.util.LanguageNames.trackName(
+                        format?.language, format?.label, "Track ${gi + 1}.${ti + 1}"
+                    )
                     Log.d(TAG, "[TRACKS] group[$gi] type=$type track[$ti] selected=$selected mime=${format?.sampleMimeType} lang=${format?.language}")
                     when (type) {
                         C.TRACK_TYPE_AUDIO -> audio.add(TrackInfo(gi, ti, label, group.isTrackSelected(ti)))
@@ -389,10 +394,16 @@ class HasikitPlayer @Inject constructor(
         // Clear ended state when a new video starts
         _isEnded.value = false
         val mime = mimeTypeForUrl(url)
-        val isLocal = url.startsWith("file://")
+        // v1.1.15: content:// (SAF/local videos) is LOCAL too — the old check made
+        // every local-video play log as REMOTE and hid the real play URL from the
+        // diagnostic report (48 chars of a content URI is just the authority).
+        val isLocal = url.startsWith("file://") || url.startsWith("content://")
         Log.d(TAG, "[PLAY] VIDEO_ID=$videoId TITLE=$title SOURCE=${if (isLocal) "LOCAL" else "REMOTE"} URL=$url MIME=${mime ?: "auto"} START=${startPosition}ms")
         // v1.1.8 (issue #17): playback diagnostics for the debug report file
-        com.trixsearch.hasikit.util.DiagLog.log(TAG, "[PLAY] VIDEO_ID=$videoId SOURCE=${if (isLocal) "LOCAL" else "REMOTE"} URL=${url.take(48)} START=${startPosition}ms")
+        // v1.1.15: 160 chars — enough to see the FULL content:// path (the old
+        // 48-char cut ended exactly at the provider authority, hiding the document
+        // id that says whether the grant/MediaStore fallback applies).
+        com.trixsearch.hasikit.util.DiagLog.log(TAG, "[PLAY] VIDEO_ID=$videoId SOURCE=${if (isLocal) "LOCAL" else "REMOTE"} URL=${url.take(160)} START=${startPosition}ms")
 
         // MediaSession — build metadata with app name, title, and thumbnail for lock screen/notification
         val metadataBuilder = MediaMetadata.Builder()

@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.util.Rational
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -91,7 +90,12 @@ private val HIDE_BOTTOM_NAV_ROUTES = setOf(
 )
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+// v1.1.15 (Chromecast crash fix): androidx.mediarouter's route-chooser dialog
+// requires the hosting activity to be a FragmentActivity — "The activity must
+// be a subclass of FragmentActivity" crashed the app on every cast-button tap
+// (user log, 16:22:28). FragmentActivity extends ComponentActivity, so the
+// whole Compose/Hilt stack keeps working unchanged.
+class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     @Inject lateinit var player: HasikitPlayer
     @Inject lateinit var telegramAuthRepository: TelegramAuthRepository
@@ -119,6 +123,18 @@ class MainActivity : ComponentActivity() {
 
         // Handle external video intent (ACTION_VIEW from other apps)
         val externalVideoUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
+        // v1.1.15 (local-video fix): ACTION_VIEW grants are TRANSIENT — they die
+        // with the activity, and replaying the same URI then failed with a Source
+        // error (EACCES). Take the persistable grant when the sender offers one so
+        // the URI survives recreation; when it doesn't, the player falls back to
+        // the MediaStore twin (see LocalMedia).
+        externalVideoUri?.let { uri ->
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
 
         setContent {
             val themeString by themeDataStore.data

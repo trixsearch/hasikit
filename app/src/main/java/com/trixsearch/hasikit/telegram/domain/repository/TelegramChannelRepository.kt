@@ -92,7 +92,19 @@ interface TelegramChannelRepository {
      */
     data class ChannelInfo(val text: String, val url: String?)
 
-    suspend fun fetchInfoAbove(chatId: Long, messageId: Long): Result<ChannelInfo?>
+    /**
+     * v1.1.15 (NAME GATE): when [fileName]/[title] are supplied the info post
+     * must also NAME the file (InfoMatcher) — a handful of messages above are
+     * scanned, so a stray note like "season 1" directly above the file no
+     * longer masks the real info block further up. Nothing matches → null
+     * (the UI then shows NO info at all, per the user's rule).
+     */
+    suspend fun fetchInfoAbove(
+        chatId: Long,
+        messageId: Long,
+        fileName: String? = null,
+        title: String? = null
+    ): Result<ChannelInfo?>
 
     /** A chat the user can forward messages into (id + display title). */
     data class ForwardTarget(val chatId: Long, val title: String, val isChannel: Boolean)

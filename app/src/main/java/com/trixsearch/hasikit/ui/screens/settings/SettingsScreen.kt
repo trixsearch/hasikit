@@ -28,7 +28,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -1536,7 +1540,7 @@ internal fun HapticsSection() {
  *  - NO nightly-builds row (Hasikit has none)
  */
 @Composable
-internal fun AboutSection(onOpenChat: () -> Unit) {
+internal fun AboutSection(onOpenChat: () -> Unit, onOpenUpdates: () -> Unit = {}) {
     val context = LocalContext.current
     // v1.1.13 (Metrolist AboutScreen parity — "the way they put about Metrolist, I
     // want the same way"): the About page is now Metrolist's structure —
@@ -1583,9 +1587,16 @@ internal fun AboutSection(onOpenChat: () -> Unit) {
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // v1.1.15 (request: "in the about session version if someone click
+                // in release button, he will navigate to updates settings") — the
+                // version/release badge row opens the Updates settings screen.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.clickable { onOpenUpdates() }
+                ) {
                     AboutInfoBadge("v" + BuildConfig.VERSION_NAME, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
                     AboutInfoBadge(t("about_release_badge"), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                    AboutInfoBadge(t("about_view_updates"), MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
                 }
             }
         }
@@ -1697,17 +1708,49 @@ internal fun AboutSection(onOpenChat: () -> Unit) {
             }
         }
 
-        Spacer(Modifier.height(18.dp))
-
-        // ── 4. The slogan ───────────────────────────────────────────────────────────
-        Text(
-            t("about_support_slogan"),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
+}
+
+/**
+ * v1.1.15 (request: "in the text we support sanatan dharma (sanatan dharma should
+ * be bold & colored in Orange text, rest should be in white and normal non bold)"):
+ * the slogan sits at the very END of the About screen, pinned just above the
+ * bottom navigation bar (AboutSettingsScreen wires it into the scaffold's bottom
+ * slot). "Sanatan Dharma" (or its Devanagari form) renders BOLD + orange; the
+ * rest stays white and regular weight.
+ */
+@Composable
+internal fun SanatanDharmaSlogan(modifier: Modifier = Modifier) {
+    val full = t("about_support_slogan")
+    val deva = "सनातन धर्म"
+    val latin = "Sanatan Dharma"
+    val devaIdx = full.indexOf(deva)
+    val latinIdx = if (devaIdx >= 0) -1 else full.indexOf(latin, ignoreCase = true)
+    val start = when {
+        devaIdx >= 0 -> devaIdx
+        latinIdx >= 0 -> latinIdx
+        else -> -1
+    }
+    val length = when {
+        devaIdx >= 0 -> deva.length
+        latinIdx >= 0 -> latin.length
+        else -> 0
+    }
+    val orange = Color(0xFFFF9100)
+    val annotated = if (start >= 0) buildAnnotatedString {
+        append(full.substring(0, start))
+        withStyle(SpanStyle(color = orange, fontWeight = FontWeight.Bold)) {
+            append(full.substring(start, start + length))
+        }
+        append(full.substring(start + length))
+    } else buildAnnotatedString { append(full) }
+    Text(
+        annotated,
+        color = Color.White,
+        style = MaterialTheme.typography.labelLarge,
+        textAlign = TextAlign.Center,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+    )
 }
 
 /** v1.1.13 (Metrolist InfoBadge): the small chip under the app name. */

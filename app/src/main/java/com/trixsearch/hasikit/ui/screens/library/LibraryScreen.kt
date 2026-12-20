@@ -132,6 +132,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -179,8 +180,41 @@ class LibraryViewModel @Inject constructor(
     // v1.1.4: long-press menu parity with Home — info-above-file + forward need the
     // channel repository (request: "When I hold a video in home I see too much
     // options, but I don't see the same in library").
-    private val channelRepository: com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
+    private val channelRepository: com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository,
+    // v1.1.15: application context for the duration backfill probe (documents
+    // index duration=0 — the Library duration sort and the long-press sheet need
+    // the real value read off the downloaded file).
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
+
+    init {
+        // v1.1.15: one-shot backfill for files downloaded by older versions.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { backfillDurations() }
+    }
+
+    /**
+     * v1.1.15: Telegram DOCUMENT files index duration = 0 (TDLib documents carry
+     * no duration), which broke the Library "Duration" sort (every row tied at 0)
+     * and the long-press sheet. Downloaded files get their REAL duration probed
+     * from disk once and written back to Room (bounded per launch — probing is
+     * not free). New downloads probe at completion inside DownloadWorker.
+     */
+    private suspend fun backfillDurations() {
+        runCatching {
+            val candidates = repository.getDownloadedVideos()
+                .first()
+                .filter { it.duration <= 0 && !it.localPath.isNullOrBlank() }
+                .take(40)
+            for (video in candidates) {
+                val probed = com.trixsearch.hasikit.util.MediaProbe.durationMs(appContext, video.localPath!!)
+                if (probed > 0) {
+                    repository.updateVideo(video.copy(duration = probed))
+                    Log.d(TAG, "backfillDurations — ${video.id} duration 0 → ${probed}ms")
+                }
+            }
+            if (candidates.isNotEmpty()) Log.d(TAG, "backfillDurations probed ${candidates.size} file(s)")
+        }.onFailure { Log.w(TAG, "backfillDurations failed: ${it.message}") }
+    }
 
     val downloadedItems: StateFlow<List<LibraryItem>> =
         combine(
@@ -190,10 +224,15 @@ class LibraryViewModel @Inject constructor(
         ) { videos, tasks, progressList ->
             val progressMap = progressList.associateBy { it.videoId }
             videos.map { video ->
+                val wp = progressMap[video.id]
                 LibraryItem(
-                    video = video,
+                    // v1.1.15: a zero duration (documents) falls back to the
+                    // duration ExoPlayer measured during playback — the duration
+                    // sort and the long-press sheet stop showing "—" for those.
+                    video = if (video.duration <= 0 && wp != null && wp.duration > 0)
+                        video.copy(duration = wp.duration) else video,
                     task = tasks[video.id],
-                    watchProgress = progressMap[video.id]
+                    watchProgress = wp
                 )
             }.also { Log.d(TAG, "downloadedItems updated: ${it.size} items") }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -404,21 +443,27 @@ class LibraryViewModel @Inject constructor(
     val videoInfoLoading: androidx.compose.runtime.State<Boolean> = _videoInfoLoading
 
     fun loadVideoInfo(video: Video) {
-        // Eagerly-attached info from the feed — no API hit
+        // Eagerly-attached info from the feed — already NAME-GATED (v1.1.15)
         if (!video.infoText.isNullOrBlank()) {
             _videoInfo.value = HomeViewModel.ChannelInfo(video.infoText, video.infoUrl)
             return
         }
         val parts = video.id.split("_")
         if (parts.size != 2) {
-            _videoInfo.value = HomeViewModel.ChannelInfo(video.caption.ifBlank { video.title }, video.infoUrl)
+            // Local/external videos have no channel post above them — show NOTHING
+            // (v1.1.15: "if there is no description… don't put anything").
+            _videoInfo.value = null
             return
         }
         val channelId = parts[0].toLongOrNull() ?: return
         val messageId = parts[1].toLongOrNull() ?: return
         _videoInfoLoading.value = true
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val fetched = channelRepository.fetchInfoAbove(channelId, messageId).getOrNull()
+            // v1.1.15 NAME GATE: the post above must NAME the file — a generic
+            // text like "season 1" no longer shows up as the info of "files.mkv".
+            val fetched = channelRepository.fetchInfoAbove(
+                channelId, messageId, fileName = video.fileName.ifBlank { null }, title = video.title
+            ).getOrNull()
             if (fetched != null && fetched.text.isNotBlank()) {
                 runCatching {
                     repository.getVideoById(video.id)?.let { row ->
@@ -427,7 +472,8 @@ class LibraryViewModel @Inject constructor(
                 }
                 _videoInfo.value = HomeViewModel.ChannelInfo(fetched.text, fetched.url)
             } else {
-                _videoInfo.value = HomeViewModel.ChannelInfo(video.caption.ifBlank { "No info message found above this file." }, video.infoUrl)
+                // No name-matching info above → show NOTHING (no placeholder).
+                _videoInfo.value = null
             }
             _videoInfoLoading.value = false
         }
@@ -1311,6 +1357,9 @@ fun ActiveDownloadCard(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
                     stroke = 4.dp,
+                    // v1.1.15 (request: "make the curves little smaller for
+                    // downloading progress bar"): amplitude 0.35 = a gentler wave.
+                    amplitude = 0.35f,
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     // v1.1.7 (pt.13/14): TalkBack label for the progress row
@@ -1457,12 +1506,15 @@ private fun GalleryVideoCard(
             ) {
                 Icon(Icons.Default.DownloadDone, null, tint = Color.White, modifier = Modifier.padding(3.dp).size(12.dp))
             }
-            // watch progress — wavy
+            // v1.1.15 (request: watched progress "should be shown as line progress
+            // bar only, it is looking annoying"): amplitude 0 = dead-straight thin
+            // line — only DOWNLOADS keep the wavy indicator.
             if (watchPct > 0f) {
                 LinearWavyProgressIndicator(
                     progress = { watchPct },
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                    stroke = 3.dp
+                    stroke = 2.dp,
+                    amplitude = 0f
                 )
             }
         }
@@ -1516,10 +1568,13 @@ fun DownloadedVideoCard(
                 ) {
                     Icon(Icons.Default.DownloadDone, null, tint = Color.White, modifier = Modifier.padding(3.dp).size(10.dp))
                 }
+                // v1.1.15: watched progress = straight thin LINE (amplitude 0),
+                // never a wave — waves are for active downloads only.
                 LinearWavyProgressIndicator(
                     progress = { watchPct },
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                    stroke = 3.dp,
+                    stroke = 2.dp,
+                    amplitude = 0f,
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = Color.Gray.copy(alpha = 0.3f)
                 )

@@ -20,6 +20,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Downloading
@@ -40,6 +44,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +57,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -76,13 +84,18 @@ import kotlinx.coroutines.launch
  * used to render inline in the main settings — one implementation, two layouts.
  */
 
-/** One shared sub-screen scaffold (DRY): top bar + back + lazy content. */
+/**
+ * One shared sub-screen scaffold (DRY): top bar + back + lazy content.
+ * v1.1.15: optional [bottomContent] pinned BELOW the scrollable list (About
+ * pins its slogan just above the bottom navigation bar there).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubScreenScaffold(
     title: String,
     navController: NavController,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
+    bottomContent: (@Composable () -> Unit)? = null
 ) {
     Scaffold(
         topBar = {
@@ -96,12 +109,17 @@ private fun SubScreenScaffold(
             )
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier.padding(padding).fillMaxSize()
         ) {
-            item { content() }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { content() }
+            }
+            bottomContent?.invoke()
         }
     }
 }
@@ -194,7 +212,127 @@ fun PlayerSettingsScreen(
             Spacer(Modifier.height(12.dp))
             // v1.1.9: which controls the player top bar shows — moved in from Advanced.
             PlayerControlsSection(navController, playerControlLayoutRaw, playerControlLayout)
+            Spacer(Modifier.height(12.dp))
+            // v1.1.15 (request: "advance settings custom aspect ratio settings
+            // should be moved to player settings") — moved in from Advanced, and
+            // now WIRED INTO the player's aspect cycle (previously configured but
+            // never applied).
+            CustomAspectRatiosSection(viewModel)
+            Spacer(Modifier.height(12.dp))
+            // v1.1.15 (request: "chromecast should not shown directly in the
+            // player, it is in beta stage only shown when someone enables it from
+            // player settings") — the beta opt-in toggle.
+            ChromecastSection()
         }
+    }
+}
+
+/**
+ * v1.1.15: Custom Aspect Ratios (moved from Advanced Settings) — user-defined
+ * W:H ratios now genuinely join the player's aspect cycle.
+ */
+@Composable
+private fun CustomAspectRatiosSection(viewModel: SettingsViewModel) {
+    val customAspectRatios by viewModel.customAspectRatios.collectAsState()
+    var showAddRatioDialog by remember { mutableStateOf(false) }
+    var newRatioInput by remember { mutableStateOf("") }
+
+    SettingsGroup(t("adv_custom_ratios_title"), Icons.Default.AspectRatio) {
+        if (customAspectRatios.isEmpty()) {
+            ListItem(
+                headlineContent = { Text(t("adv_no_custom_ratios"), style = MaterialTheme.typography.bodyMedium) },
+                supportingContent = { Text(t("adv_no_custom_ratios_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = { Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        } else {
+            customAspectRatios.forEach { ratio ->
+                ListItem(
+                    headlineContent = { Text(ratio, fontWeight = FontWeight.Medium) },
+                    leadingContent = { Icon(Icons.Default.AspectRatio, null, tint = MaterialTheme.colorScheme.primary) },
+                    trailingContent = {
+                        IconButton(onClick = { viewModel.removeCustomAspectRatio(ratio) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            }
+        }
+        // Add custom ratio button
+        ListItem(
+            headlineContent = { Text(t("adv_add_custom_ratio"), fontWeight = FontWeight.Medium) },
+            supportingContent = { Text(t("adv_add_custom_ratio_hint"), style = MaterialTheme.typography.bodySmall) },
+            leadingContent = { Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable { showAddRatioDialog = true }
+        )
+    }
+
+    if (showAddRatioDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddRatioDialog = false; newRatioInput = "" },
+            icon = { Icon(Icons.Default.AspectRatio, null) },
+            title = { Text(t("adv_add_ratio_dialog")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(t("adv_add_ratio_format"), style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = newRatioInput,
+                        onValueChange = { newRatioInput = it },
+                        label = { Text(t("adv_ratio_label")) },
+                        placeholder = { Text(t("adv_ratio_example")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("16:10", "18:9", "2.20:1", "21:9").forEach { preset ->
+                            SuggestionChip(onClick = { newRatioInput = preset }, label = { Text(preset, style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newRatioInput.isNotBlank()) {
+                            viewModel.addCustomAspectRatio(newRatioInput)
+                            showAddRatioDialog = false
+                            newRatioInput = ""
+                        }
+                    },
+                    enabled = newRatioInput.isNotBlank()
+                ) { Text(t("action_add")) }
+            },
+            dismissButton = { TextButton(onClick = { showAddRatioDialog = false; newRatioInput = "" }) { Text(t("action_cancel")) } }
+        )
+    }
+}
+
+/**
+ * v1.1.15: the Chromecast BETA opt-in — the cast button is hidden from the
+ * player until this is ON (CastStore). Devices without Google Play services'
+ * cast module never see the button at all.
+ */
+@Composable
+private fun ChromecastSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val enabled by context.settingsDataStore.data
+        .map { CastStore.enabled(it) }
+        .collectAsState(initial = false)
+    val scope = rememberCoroutineScope()
+
+    SettingsGroup(t("cast_beta_title"), Icons.Default.Cast) {
+        SettingsToggleRow(
+            icon = Icons.Default.Cast,
+            title = t("cast_beta_title"),
+            subtitle = t("cast_beta_hint"),
+            checked = enabled,
+            onCheckedChange = { on ->
+                scope.launch { context.settingsDataStore.edit { it[CastStore.KEY] = on } }
+            }
+        )
     }
 }
 
@@ -471,9 +609,24 @@ fun AboutSettingsScreen(
     navController: NavController,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
-    SubScreenScaffold(t("settings_about"), navController) {
+    // v1.1.15 (request): "the support thing should be in the last of the screen
+    // just before nav bar" — the slogan is pinned at the BOTTOM of the About
+    // screen via the scaffold's bottom slot, and tapping the version/release
+    // badges navigates to the Updates settings ("if someone click in release
+    // button, he will navigate to updates settings").
+    SubScreenScaffold(
+        title = t("settings_about"),
+        navController = navController,
+        bottomContent = { SanatanDharmaSlogan() }
+    ) {
         Column {
-            AboutSection(onOpenChat = { navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.MaintainerChat.route) })
+            AboutSection(
+                onOpenChat = { navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.MaintainerChat.route) },
+                onOpenUpdates = {
+                    com.trixsearch.hasikit.util.Haptics.tap()
+                    navController.navigate(com.trixsearch.hasikit.ui.navigation.Screen.UpdatesSettings.route)
+                }
+            )
         }
     }
 }
@@ -484,6 +637,20 @@ fun AboutSettingsScreen(
  * v1.1.8 (issue #17): DataStore keys for "Use External player to play video".
  * Read by the Player nav gate (NavGraph) and written by the settings toggle.
  */
+/**
+ * v1.1.15: DataStore key for the Chromecast BETA toggle (Player Settings).
+ * The cast button is HIDDEN from the player until the user opts in — the
+ * crash log showed a FragmentActivity IllegalStateException on tap plus
+ * "Failed to load module from Google Play services" noise on devices without
+ * the cast module, so the whole feature ships behind an explicit opt-in.
+ */
+object CastStore {
+    val KEY = booleanPreferencesKey("chromecast_beta")
+
+    fun enabled(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
+        prefs[KEY] ?: false
+}
+
 object ExternalPlayerStore {
     val KEY_USE = booleanPreferencesKey("use_external_player")
     val KEY_PACKAGE = stringPreferencesKey("external_player_package")

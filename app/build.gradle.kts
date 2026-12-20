@@ -31,8 +31,11 @@ android {
         // v1.1.14 — versionCode 16 (strict increase over 1.1.13 code 15). This is
         // a z-level bump, so the updater keeps its SOFT prompt + update
         // notification (now ON by default) — x/y bumps are the forced ones.
-        versionCode = 16
-        versionName = "1.1.14"
+        // v1.1.15 — versionCode 17 (strict increase over 1.1.14 code 16). Another
+        // z-level bump → SOFT update (one-tap Update now downloads, installs and
+        // RELAUNCHES automatically — Metrolist parity); x/y bumps stay forced.
+        versionCode = 17
+        versionName = "1.1.15"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
