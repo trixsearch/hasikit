@@ -40,9 +40,9 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 |---|---|---|
 | ![Language](screenshots/language.jpg) | ![Player Settings](screenshots/playersettings.jpg) | ![Telegram Sources](screenshots/SourcesScreen.jpg) |
 
-| Storage Management | Local Videos — Add & Play |
-|---|---|
-| ![Storage Management](screenshots/storagemanagementsettings.jpg) | ![Local Videos](screenshots/localvidoesaddandplay.jpg) |
+| Storage Management | Add Manual Sources | Auto Detected Channels |
+|---|---|---|
+| ![Storage Management](screenshots/storagemanagement.jpg) | ![Add Your Sources](screenshots/addmanualsource.jpg) | ![Auto Detected Sources](screenshots/Addsourcefromtelegram.jpg) |
 
 > The images live in the [`screenshots/`](screenshots/) folder with fixed names —
 > drop in the JPGs and this table renders them automatically.
