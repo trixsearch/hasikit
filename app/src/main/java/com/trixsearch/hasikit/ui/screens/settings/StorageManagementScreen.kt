@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -157,6 +158,46 @@ fun StorageManagementScreen(
                             )
                         },
                         modifier = Modifier.background(highlightBg)
+                    )
+                }
+            }
+
+            // v1.1.16 — SAFETY: Undo Delete. OFF by default; enabled, every video
+            // delete first shows a 3-second UNDO snackbar (Library downloads and
+            // local-video removals) — the file is only removed after it expires.
+            item {
+                val undoCtx = androidx.compose.ui.platform.LocalContext.current
+                val editorScope = androidx.compose.runtime.rememberCoroutineScope()
+                var undoEnabled by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+                }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    undoCtx.settingsDataStore.data.collect { prefs ->
+                        if (undoEnabled == null) {
+                            undoEnabled = com.trixsearch.hasikit.util.UndoDeleteStore.enabled(prefs)
+                        }
+                    }
+                }
+                SettingsGroup(t("storage_safety_group"), Icons.Default.HealthAndSafety) {
+                    ListItem(
+                        headlineContent = { Text(t("undo_delete_title"), fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(t("undo_delete_hint"), style = MaterialTheme.typography.bodySmall)
+                        },
+                        leadingContent = {
+                            Icon(Icons.Default.HealthAndSafety, null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        trailingContent = {
+                            androidx.compose.material3.Switch(
+                                checked = undoEnabled ?: false,
+                                onCheckedChange = { on ->
+                                    undoEnabled = on
+                                    editorScope.launch {
+                                        com.trixsearch.hasikit.util.UndoDeleteStore.setEnabled(undoCtx, on)
+                                    }
+                                }
+                            )
+                        }
                     )
                 }
             }

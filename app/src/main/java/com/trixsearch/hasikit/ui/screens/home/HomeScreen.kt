@@ -62,8 +62,12 @@ import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelReposito
 import com.trixsearch.hasikit.update.UpdateDialog
 import com.trixsearch.hasikit.ui.components.FastScrollerBox
 import com.trixsearch.hasikit.ui.components.SamuhFolderRow
-import com.trixsearch.hasikit.util.Samuh
 import com.trixsearch.hasikit.util.SamuhStore
+import com.trixsearch.hasikit.util.MediaGrouping
+import com.trixsearch.hasikit.util.NaveenStore
+import com.trixsearch.hasikit.util.Formatters
+import com.trixsearch.hasikit.ui.screens.samuh.groupVideos
+import com.trixsearch.hasikit.ui.screens.samuh.SamuhFolderMenu
 import com.trixsearch.hasikit.ui.components.FeedSkeletonLoader
 import com.trixsearch.hasikit.ui.components.ShimmerBox
 import com.trixsearch.hasikit.ui.navigation.Screen
@@ -85,6 +89,10 @@ private fun LazyListState.OnNearBottom(threshold: Int, onNearBottom: () -> Unit)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+/** v1.1.16: the title every card shows — file name when the title text is blank. */
+private fun Video.displayTitle(): String = title.ifBlank { fileName }
+
 @Composable
 fun HomeScreen(
     navController: NavController,
@@ -169,23 +177,38 @@ fun HomeScreen(
     // P1 visual: hero/featured rail — top feed item as a full-width 16:9 banner
     val heroVideo = remember(videos) { videos.firstOrNull() }
 
-    // ── v1.1.15 समूह (Samuh — cluster) ─────────────────────────────────────────
-    // OFF by default; enabled per-user from Advanced Settings → Samuh. Groups
-    // files whose whole name matches except the episode digits into one
-    // collapsible folder row ("Attack on titans 720p S01E01… · 12 files").
+    // ── v1.1.16 समूह (Samuh v2 — logical folders) ──────────────────────────────
+    // OFF by default; enabled per-user from Advanced Settings → Samuh. v1.1.16
+    // replaces the flat strict-episode rule with the LOGICAL model (one engine,
+    // MediaGrouping, shared with नवीन प्रीव्यू): movies fold by name+year, series
+    // fold by show with season sub-folders, franchises nest. Tapping a folder
+    // OPENS THE FOLDER SCREEN over this one (back returns); long-press shows
+    // Download-all + every file name + the total size.
     val samuhEnabled by SamuhStore.flow(context).collectAsState(initial = false)
-    var samuhExpanded by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf(setOf<String>())
-    }
-    fun samuhToggle(key: String) {
-        samuhExpanded = if (key in samuhExpanded) samuhExpanded - key else samuhExpanded + key
-    }
-    val samuhNameOf: (Video) -> String = { v -> v.fileName.ifBlank { v.title } }
-    fun samuhEntries(list: List<Video>): List<Samuh.Entry<Video>> =
-        if (samuhEnabled) Samuh.group(list, samuhNameOf)
-        else list.map { Samuh.Entry.Single(it) }
+    fun samuhEntries(list: List<Video>): List<MediaGrouping.Entry<Video>> =
+        if (samuhEnabled) groupVideos(list)
+        else list.map { MediaGrouping.Entry.Single(it) }
     val searchEntries = remember(displayVideos, samuhEnabled) { samuhEntries(displayVideos) }
     val allEntries = remember(videos, samuhEnabled) { samuhEntries(videos) }
+    // long-press popup state for folder rows
+    var samuhMenuFolder by remember { mutableStateOf<MediaGrouping.Entry.Folder<Video>?>(null) }
+    fun openFolder(folder: MediaGrouping.Entry.Folder<Video>, src: String) {
+        navController.navigate(Screen.SamuhFolder.createRoute(folder.key, src))
+    }
+
+    // ── v1.1.16 नवीन प्रीव्यू (Naveen Preview — BETA) ───────────────────────────
+    // OFF by default (Advanced Settings → Naveen Preview). When ON, the Home
+    // big preview becomes a carousel of 4-5 UNIQUE logical movies/series from
+    // the newest uploads — every Pushpa variant is ONE Pushpa card. Reactive:
+    // the DataStore flow shows/hides it without a restart.
+    val naveenEnabled by NaveenStore.flow(context).collectAsState(initial = false)
+    val naveenFolders = remember(videos, naveenEnabled) {
+        if (!naveenEnabled) emptyList()
+        else groupVideos(videos)
+            .filterIsInstance<MediaGrouping.Entry.Folder<Video>>()
+            .sortedByDescending { it.latestUpload }
+            .take(5)
+    }
 
     // DRY (v1.1.15): the ONE full-card renderer for this screen — search results,
     // the All-Videos list and expanded Samuh folder members all used to copy-paste
@@ -441,6 +464,16 @@ fun HomeScreen(
         }
 
         // v1.1.2: channel info-above-file dialog ("View Info" on a video card)
+        // v1.1.16: the Samuh folder long-press popup (Download all + file list + size).
+        samuhMenuFolder?.let { sf ->
+            SamuhFolderMenu(
+                folder = sf,
+                onDownloadAll = { toDownload ->
+                    toDownload.forEach { v -> viewModel.startDownload(v) }
+                },
+                onDismiss = { samuhMenuFolder = null }
+            )
+        }
         infoVideo?.let { iv ->
             VideoInfoDialog(
                 video = iv,
@@ -592,34 +625,46 @@ fun HomeScreen(
                             }
                         }
                     } else {
-                        // v1.1.15 (Samuh): near-identical files collapse into folders
+                        // v1.1.16 (Samuh v2): logical folders — tap opens the FOLDER
+                        // SCREEN over this one, long-press shows the Download-all popup.
                         items(searchEntries.size, key = { i ->
                             when (val e = searchEntries[i]) {
-                                is Samuh.Entry.Single -> "search_${e.item.id}"
-                                is Samuh.Entry.Folder -> "samuh_search_${e.key}"
+                                is MediaGrouping.Entry.Single -> "search_${e.item.id}"
+                                is MediaGrouping.Entry.Folder -> "samuh_search_${e.key}"
                             }
                         }) { i ->
                             when (val e = searchEntries[i]) {
-                                is Samuh.Entry.Single -> renderVideoRow(e.item)
-                                is Samuh.Entry.Folder -> {
-                                    SamuhFolderRow(
-                                        displayName = e.displayName,
-                                        fileCount = e.items.size,
-                                        expanded = e.key in samuhExpanded,
-                                        onToggle = { samuhToggle(e.key) }
-                                    )
-                                    androidx.compose.animation.AnimatedVisibility(visible = e.key in samuhExpanded) {
-                                        Column { e.items.forEach { member -> renderVideoRow(member) } }
-                                    }
-                                }
+                                is MediaGrouping.Entry.Single -> renderVideoRow(e.item)
+                                is MediaGrouping.Entry.Folder -> FolderRowWithMenu(
+                                    folder = e,
+                                    onOpen = { openFolder(e, "home") },
+                                    onLongPress = { samuhMenuFolder = e }
+                                )
                             }
                         }
                     }
                     return@LazyColumn
                 }
 
-                // P1 visual: hero/featured rail with gradient scrim (top feed item)
-                if (searchQuery.isBlank() && heroVideo != null) {
+                // P1 visual: hero/featured rail with gradient scrim (top feed item).
+                // v1.1.16 नवीन प्रीव्यू (Naveen Preview — BETA): when enabled, the
+                // single hero becomes a smart carousel of 4-5 UNIQUE logical
+                // movies/series from the newest uploads (every Pushpa variant =
+                // ONE Pushpa card). Home order per spec: Naveen Preview →
+                // Continue Watching → Recently Added.
+                if (searchQuery.isBlank() && naveenEnabled && naveenFolders.isNotEmpty()) {
+                    item { SectionHeader(t("section_naveen")) }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(naveenFolders, key = { "naveen_${it.key}" }) { folder ->
+                                NaveenPreviewCard(folder) { openFolder(folder, "home") }
+                            }
+                        }
+                    }
+                } else if (searchQuery.isBlank() && heroVideo != null) {
                     item { HeroCard(heroVideo) { navController.navigate(Screen.Player.createRoute(heroVideo.id)) } }
                 }
 
@@ -670,55 +715,71 @@ fun HomeScreen(
                 if (galleryView) {
                     // Gallery: rows of two compact poster cards; long-press opens the
                     // same action sheet, tap plays, download icon downloads.
-                    items(videos.chunked(2), key = { row -> "g_${row.first().id}" }) { row ->
+                    // v1.1.16 (Samuh in GALLERY VIEW — request): the grid groups
+                    // through the same logical engine; folders render as poster
+                    // cards with the file count, opening the folder screen on tap.
+                    val galleryEntries = allEntries
+                    items(galleryEntries.chunked(2), key = { row ->
+                        "g_" + row.joinToString("_") { e ->
+                            when (e) {
+                                is MediaGrouping.Entry.Single -> e.item.id
+                                is MediaGrouping.Entry.Folder -> "f_${e.key}"
+                            }
+                        }
+                    }) { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            row.forEach { video ->
-                                val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
-                                GalleryVideoCard(
-                                    video = video,
-                                    downloadState = dlTask?.state,
-                                    isSaved = video.id in savedIds,
-                                    onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
-                                    onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
-                                    onPauseDownload = { viewModel.pauseDownload(video.id) },
-                                    onResumeDownload = { viewModel.resumeDownload(video.id) },
-                                    onStopDownload = { viewModel.stopDownload(video.id) },
-                                    onDeleteDownload = { viewModel.deleteDownload(video.id) },
-                                    onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
-                                    onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
-                                    onSaveToGallery = { saveVideoToGallery(context, video) },
-                                    onToggleSaved = { viewModel.toggleSaveForLater(video) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                            row.forEach { entry ->
+                                when (entry) {
+                                    is MediaGrouping.Entry.Single -> {
+                                        val video = entry.item
+                                        val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
+                                        GalleryVideoCard(
+                                            video = video,
+                                            downloadState = dlTask?.state,
+                                            isSaved = video.id in savedIds,
+                                            onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
+                                            onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
+                                            onPauseDownload = { viewModel.pauseDownload(video.id) },
+                                            onResumeDownload = { viewModel.resumeDownload(video.id) },
+                                            onStopDownload = { viewModel.stopDownload(video.id) },
+                                            onDeleteDownload = { viewModel.deleteDownload(video.id) },
+                                            onInfo = { infoVideo = video; viewModel.loadVideoInfo(video) },
+                                            onForward = { viewModel.loadForwardTargets(); showForwardPickerFor = video },
+                                            onSaveToGallery = { saveVideoToGallery(context, video) },
+                                            onToggleSaved = { viewModel.toggleSaveForLater(video) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    is MediaGrouping.Entry.Folder -> FolderGalleryCard(
+                                        folder = entry,
+                                        onClick = { openFolder(entry, "home") },
+                                        onLongPress = { samuhMenuFolder = entry },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                             // odd count: pad the last row so the single card keeps half width
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 } else {
-                    // v1.1.15 (Samuh): near-identical files collapse into folders
+                    // v1.1.16 (Samuh v2): logical folders in the list view.
                     items(allEntries.size, key = { i ->
                         when (val e = allEntries[i]) {
-                            is Samuh.Entry.Single -> "all_${e.item.id}"
-                            is Samuh.Entry.Folder -> "samuh_all_${e.key}"
+                            is MediaGrouping.Entry.Single -> "all_${e.item.id}"
+                            is MediaGrouping.Entry.Folder -> "samuh_all_${e.key}"
                         }
                     }) { i ->
                         when (val e = allEntries[i]) {
-                            is Samuh.Entry.Single -> renderVideoRow(e.item)
-                            is Samuh.Entry.Folder -> {
-                                SamuhFolderRow(
-                                    displayName = e.displayName,
-                                    fileCount = e.items.size,
-                                    expanded = e.key in samuhExpanded,
-                                    onToggle = { samuhToggle(e.key) }
-                                )
-                                androidx.compose.animation.AnimatedVisibility(visible = e.key in samuhExpanded) {
-                                    Column { e.items.forEach { member -> renderVideoRow(member) } }
-                                }
-                            }
+                            is MediaGrouping.Entry.Single -> renderVideoRow(e.item)
+                            is MediaGrouping.Entry.Folder -> FolderRowWithMenu(
+                                folder = e,
+                                onOpen = { openFolder(e, "home") },
+                                onLongPress = { samuhMenuFolder = e }
+                            )
                         }
                     }
                 }
@@ -884,7 +945,7 @@ fun GalleryVideoCard(
             }
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Text(
-                    video.title,
+                    video.displayTitle(),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -939,7 +1000,7 @@ fun VideoInfoDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Info, null) },
         title = {
-            Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(video.displayTitle(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
         },
         text = {
             Column(
@@ -1030,7 +1091,7 @@ fun RecentCard(video: Video, onClick: () -> Unit) {
                 modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
             )
             Text(
-                video.title,
+                video.displayTitle(),
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -1071,7 +1132,7 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
             Box(modifier = Modifier.fillMaxWidth().height(107.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
             Icon(Icons.Default.PlayCircle, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.align(Alignment.Center).size(36.dp))
             Text(
-                video.title,
+                video.displayTitle(),
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -1126,7 +1187,7 @@ fun DownloadedCard(video: Video, onClick: () -> Unit) {
                 }
             }
             Text(
-                video.title,
+                video.displayTitle(),
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -1212,7 +1273,7 @@ fun HorizontalVideoCard(
                 // PDF: title scrolls (marquee) while the card is pressed/held so long
                 // names are readable; ellipsis the rest of the time.
                 Text(
-                    video.title,
+                    video.displayTitle(),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1417,23 +1478,37 @@ fun VideoThumbnail(url: String?, localVideoPath: String? = null, modifier: Modif
         }
     }
     // No Telegram thumbnail — generate a frame from the local video file asynchronously
+    // v1.1.16: captured BEFORE produceState — its body is not composable.
+    val thumbCtx = androidx.compose.ui.platform.LocalContext.current
     val fallbackFrame by produceState<android.graphics.Bitmap?>(
         initialValue = null,
         url, localVideoPath
     ) {
         if (!pathModel.isNullOrBlank() || localVideoPath.isNullOrBlank()) return@produceState
         value = withContext(Dispatchers.IO) {
-            val path = if (localVideoPath.startsWith("file://")) localVideoPath.removePrefix("file://") else localVideoPath
-            ThumbnailFrameCache.lru.get(path)?.let { return@withContext it }
+            // v1.1.16: content:// URIs (Library → Local imports) open through the
+            // resolver — setDataSource(context, uri) — exactly like VLC's device
+            // videos; file paths keep the direct route. Same LRU either way.
+            val isContent = localVideoPath.startsWith("content://")
+            val cacheKey = if (isContent) localVideoPath
+                else localVideoPath.removePrefix("file://")
+            ThumbnailFrameCache.lru.get(cacheKey)?.let { return@withContext it }
             try {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    retriever.setDataSource(path)
+                    if (isContent) {
+                        retriever.setDataSource(thumbCtx, android.net.Uri.parse(localVideoPath))
+                    } else {
+                        retriever.setDataSource(
+                            if (localVideoPath.startsWith("file://")) localVideoPath.removePrefix("file://")
+                            else localVideoPath
+                        )
+                    }
                     val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     val durationMs = durationStr?.toLongOrNull() ?: 0L
                     val frameTimeUs = (durationMs * 0.1 * 1000).toLong().coerceAtLeast(0L)
                     val frame = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    if (frame != null) ThumbnailFrameCache.lru.put(path, frame)
+                    if (frame != null) ThumbnailFrameCache.lru.put(cacheKey, frame)
                     frame
                 } finally {
                     retriever.release()
@@ -1479,6 +1554,186 @@ private fun formatBytes(bytes: Long): String = com.trixsearch.hasikit.util.Forma
 private fun formatTime(ms: Long): String = com.trixsearch.hasikit.util.Formatters.formatTime(ms)
 
 
+/**
+ * v1.1.16 — the Samuh folder row on Home (list view): poster + count + total
+ * size + badges; long-press opens the Download-all / file-list popup.
+ */
+@Composable
+private fun FolderRowWithMenu(
+    folder: MediaGrouping.Entry.Folder<Video>,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    SamuhFolderRow(
+        displayName = folder.displayTitle,
+        fileCount = folder.fileCount,
+        kind = folder.kind,
+        totalSizeText = if (folder.totalSize > 0) Formatters.formatBytes(folder.totalSize) else null,
+        badges = folder.badges,
+        imdbUrl = folder.imdbUrl,
+        thumbnailUrl = (folder.posterItem as? Video)?.thumbnail,
+        onClick = onOpen,
+        onLongClick = onLongPress
+    )
+}
+
+/**
+ * v1.1.16 — the Samuh folder as a GALLERY card (Home gallery view — request:
+ * "Samuh feature should work in gallery view also"): poster art with a file
+ * count chip, tap opens the folder screen, long-press the popup.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FolderGalleryCard(
+    folder: MediaGrouping.Entry.Folder<Video>,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = { Haptics.tap(); onClick() }, onLongClick = { Haptics.tap(); onLongPress() }),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().height(140.dp)) {
+                com.trixsearch.hasikit.ui.components.FolderPoster(
+                    imdbUrl = folder.imdbUrl,
+                    thumbnailUrl = (folder.posterItem as? Video)?.thumbnail,
+                    kind = folder.kind,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                ) {
+                    Text(
+                        t("samuh_files_count").replace("%1", folder.fileCount.toString()),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(
+                    folder.displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (folder.totalSize > 0) {
+                    Text(
+                        Formatters.formatBytes(folder.totalSize),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * v1.1.16 नवीन प्रीव्यू — the Naveen Preview carousel card: ONE logical movie or
+ * series from the newest uploads. Big 16:9 poster (IMDb art → Telegram thumb),
+ * title, kind + year, episode/version count and the top quality badges. Tap
+ * opens the collapsed folder (seasons / variants inside).
+ */
+@Composable
+private fun NaveenPreviewCard(
+    folder: MediaGrouping.Entry.Folder<Video>,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .width(260.dp)
+            .clickable { Haptics.tap(); onClick() },
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(3.dp)
+    ) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().height(146.dp)) {
+                com.trixsearch.hasikit.ui.components.FolderPoster(
+                    imdbUrl = folder.imdbUrl,
+                    thumbnailUrl = (folder.posterItem as? Video)?.thumbnail,
+                    kind = folder.kind,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // gradient scrim + title overlay (hero-card style)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(80.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        folder.displayTitle,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        buildString {
+                            append(
+                                when (folder.kind) {
+                                    MediaGrouping.FolderKind.MOVIE -> t("samuh_kind_movie")
+                                    MediaGrouping.FolderKind.SERIES -> t("samuh_kind_series")
+                                    MediaGrouping.FolderKind.FRANCHISE -> t("samuh_kind_franchise")
+                                }
+                            )
+                            append("  •  ")
+                            append(t("samuh_files_count").replace("%1", folder.fileCount.toString()))
+                        },
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                }
+                Icon(
+                    Icons.Default.PlayCircle,
+                    null,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.align(Alignment.Center).size(42.dp)
+                )
+            }
+            // quality badges row
+            if (folder.badges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    folder.badges.take(3).forEach { badge ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ── P1 visual: hero/featured rail ─────────────────────────────────────────────
 // Full-width 16:9 banner using the newest feed item, gradient scrim, title and
 // metadata overlay, one-tap play (Netflix-style featured rail).
@@ -1511,7 +1766,7 @@ private fun HeroCard(video: Video, onClick: () -> Unit) {
                 .padding(12.dp)
         ) {
             Text(
-                video.title,
+                video.displayTitle(),
                 color = Color.White,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,

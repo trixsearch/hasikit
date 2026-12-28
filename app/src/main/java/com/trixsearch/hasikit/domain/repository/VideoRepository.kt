@@ -70,6 +70,8 @@ interface VideoRepository {
     suspend fun insertLocalVideos(videos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>)
     suspend fun deleteLocalVideo(id: Long)
     suspend fun clearLocalVideos()
+    /** v1.1.16: replace a broken local-video URI with a re-selected (fresh grant) one. */
+    suspend fun updateLocalVideoUri(oldUri: String, newUri: String)
 
     // ── Favorites ─────────────────────────────────────────────────────────────
     // Returns full Video objects joined from videos table — no separate lookup needed

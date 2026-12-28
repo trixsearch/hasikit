@@ -83,6 +83,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -111,6 +114,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import kotlinx.coroutines.withTimeoutOrNull
+import com.trixsearch.hasikit.util.UndoDeleteStore
+import com.trixsearch.hasikit.ui.screens.settings.settingsDataStore
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Checklist
 import com.trixsearch.hasikit.domain.model.DownloadState
 import com.trixsearch.hasikit.domain.model.DownloadTask
 import com.trixsearch.hasikit.util.t
@@ -133,6 +141,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -533,7 +542,10 @@ fun LibraryScreen(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     // v1.1.2: Favorites + Watch Later merged into ONE "Saved" tab (request) —
     // v1.1.7 (issue #15 pt.26): 0=Downloads, 1=Saved, 2=History, 3=Local
-    var selectedTab by remember { mutableStateOf(0) }
+    // v1.1.16 FIX ("click Local, switch screens, it comes back to Downloads"):
+    // plain remember died whenever the Library composable left composition (any
+    // tab switch to Home/Settings pops it) — rememberSaveable survives it.
+    var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     val tabs = listOf(t("tab_downloads"), t("tab_saved"), t("tab_history"), t("tab_local"))
 
     // v1.1.7 (issue #15 pt.24): History sorting — Metrolist-style dropdown
@@ -586,7 +598,62 @@ fun LibraryScreen(
         }
     }
 
+    // ── v1.1.16: Undo Delete (3-second snackbar) ───────────────────────────
+    // Storage Management → Undo Delete, OFF by default. When ON, a delete first
+    // shows a 3-second UNDO snackbar; the file is only removed when the button
+    // expires (or the snackbar is dismissed without action).
+    val screenContext = androidx.compose.ui.platform.LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val undoScope = rememberCoroutineScope()
+    val undoDeleteEnabled by screenContext.settingsDataStore.data
+        .map { UndoDeleteStore.enabled(it) }
+        .collectAsState(initial = false)
+    val undoLabel = t("action_undo")
+    // t() is @Composable — resolve the template ONCE here; the plain-string
+    // .replace() runs inside the (non-composable) coroutine.
+    val deletedSnackTemplate = t("deleted_undo_snack")
+    fun requestDelete(ids: List<String>) {
+        if (ids.isEmpty()) return
+        if (!undoDeleteEnabled) {
+            ids.forEach { viewModel.deleteDownload(it) }
+            return
+        }
+        undoScope.launch {
+            // EXACTLY 3 seconds: timeout cancels (and dismisses) the snackbar,
+            // then the delete runs; Undo inside the window cancels the delete.
+            val action = withTimeoutOrNull(3_000L) {
+                snackbarHostState.showSnackbar(
+                    message = deletedSnackTemplate.replace("%1", ids.size.toString()),
+                    actionLabel = undoLabel
+                )
+            }
+            if (action != SnackbarResult.ActionPerformed) {
+                ids.forEach { viewModel.deleteDownload(it) }
+            }
+        }
+    }
+    /** Local-video removals share the same 3-second undo (reference delete only). */
+    fun requestRemoveLocal(entities: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>) {
+        if (entities.isEmpty()) return
+        if (!undoDeleteEnabled) {
+            entities.forEach { viewModel.removeLocalVideo(it.id) }
+            return
+        }
+        undoScope.launch {
+            val action = withTimeoutOrNull(3_000L) {
+                snackbarHostState.showSnackbar(
+                    message = deletedSnackTemplate.replace("%1", entities.size.toString()),
+                    actionLabel = undoLabel
+                )
+            }
+            if (action != SnackbarResult.ActionPerformed) {
+                entities.forEach { viewModel.removeLocalVideo(it.id) }
+            }
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Column(
                 modifier = Modifier
@@ -709,7 +776,7 @@ fun LibraryScreen(
                                 selectionMode = false; selectedIds = emptySet()
                             }) { Icon(Icons.Default.Pause, "Pause", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) }
                             IconButton(onClick = {
-                                singleItem?.let { viewModel.deleteDownload(it.video.id) }
+                                singleItem?.let { requestDelete(listOf(it.video.id)) }
                                 selectionMode = false; selectedIds = emptySet()
                             }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp)) }
                         } else if (selCount > 1) {
@@ -730,7 +797,7 @@ fun LibraryScreen(
                                 selectionMode = false; selectedIds = emptySet()
                             }) { Icon(Icons.Default.PlayCircle, "Resume Downloads", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
                             IconButton(onClick = {
-                                selectedIds.forEach { id -> viewModel.deleteDownload(id) }
+                                requestDelete(selectedIds.toList())
                                 selectionMode = false; selectedIds = emptySet()
                             }) { Icon(Icons.Default.Delete, "Delete Selected", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp)) }
                         }
@@ -873,7 +940,7 @@ fun LibraryScreen(
                                     onPause = { viewModel.pauseDownload(item.video.id) },
                                     onResume = { viewModel.resumeDownload(item.video) },
                                     onStop = { viewModel.stopDownload(item.video.id) },
-                                    onDelete = { viewModel.deleteDownload(item.video.id) },
+                                    onDelete = { requestDelete(listOf(item.video.id)) },
                                     onRetry = { viewModel.retryDownload(item.video) }
                                 )
                             }
@@ -910,7 +977,7 @@ fun LibraryScreen(
                                         onPause = { viewModel.pauseDownload(item.video.id) },
                                         onResume = { viewModel.resumeDownload(item.video) },
                                         onStop = { viewModel.stopDownload(item.video.id) },
-                                        onDelete = { viewModel.deleteDownload(item.video.id) },
+                                        onDelete = { requestDelete(listOf(item.video.id)) },
                                         onRetry = { viewModel.retryDownload(item.video) }
                                     )
                                 }
@@ -926,7 +993,7 @@ fun LibraryScreen(
                                             if (selectionMode) selectedIds = if (isSelected) selectedIds - item.video.id else selectedIds + item.video.id
                                             else navController.navigate(Screen.Player.createRoute(item.video.id))
                                         },
-                                        onDelete = { viewModel.deleteDownload(item.video.id) },
+                                        onDelete = { requestDelete(listOf(item.video.id)) },
                                         onRedownload = { viewModel.retryDownload(item.video) },
                                         // v1.1.4: long-press opens the SAME action sheet
                                         // as Home (selection stays on the top-bar button)
@@ -1215,7 +1282,9 @@ fun LibraryScreen(
                     localVideos = localVideos,
                     onImport = { entities -> viewModel.addLocalVideos(entities) },
                     onRemove = { id -> viewModel.removeLocalVideo(id) },
-                    onPlay = { uri -> navController.navigate(Screen.Player.createRoute("external_${uri}")) }
+                    onPlay = { uri -> navController.navigate(Screen.Player.createRoute("external_${uri}")) },
+                    // v1.1.16: removals go through the shared 3-second undo snackbar.
+                    onRemoveWithUndo = { entities -> requestRemoveLocal(entities) }
                 )
             }
         }
@@ -1238,7 +1307,7 @@ fun LibraryScreen(
             onPauseDownload = { viewModel.pauseDownload(video.id) },
             onResumeDownload = { viewModel.resumeDownload(video) },
             onStopDownload = { viewModel.stopDownload(video.id) },
-            onDeleteDownload = { viewModel.deleteDownload(video.id) },
+            onDeleteDownload = { requestDelete(listOf(video.id)) },
             onForward = { viewModel.loadForwardTargets(); forwardPickerFor = video },
             onSaveToGallery = { saveVideoToGallery(context, video) }
         )
@@ -1730,12 +1799,25 @@ private fun LocalVideosTab(
     localVideos: List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>,
     onImport: (List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>) -> Unit,
     onRemove: (Long) -> Unit,
-    onPlay: (String) -> Unit
+    onPlay: (String) -> Unit,
+    onRemoveWithUndo: (List<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity>) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
     var importDone by remember { mutableIntStateOf(0) }
+    // v1.1.16: t() is composable — resolve callback strings ONCE, up here.
+    val permNeededMsg = t("local_permission_needed")
+    val shareLabel = t("local_share")
+    // v1.1.16: multi-select (long-press starts it) + the long-press option menu.
+    var selectionMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var selectedIds by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setOf<Long>()) }
+    var menuVideo by remember { mutableStateOf<com.trixsearch.hasikit.data.local.entities.LocalVideoEntity?>(null) }
+
+    fun toggleSelect(id: Long) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+        if (selectedIds.isEmpty()) selectionMode = false
+    }
 
     // 1. Multi-file SAF picker — "select and import the videos"
     val filesPicker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -1771,11 +1853,16 @@ private fun LocalVideosTab(
     }
 
     // 3. Whole-device import — "or select full phone to import all videos of the
-    // phone": MediaStore query behind the video-files runtime permission.
+    // phone". v1.1.16 FIX: READ_MEDIA_VIDEO was missing from the MANIFEST, so the
+    // single-permission launcher silently returned denied and NO system prompt
+    // ever appeared ("it says permission needed but the prompt is not coming").
+    // It is declared now, and the launcher is RequestMultiplePermissions so the
+    // Android 14 "Select photos and videos" PARTIAL grant (READ_MEDIA_VISUAL_
+    // USER_SELECTED) counts as a yes instead of a dead end.
     val devicePermission = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 importing = true
                 val entities = importAllDeviceVideos(context)
@@ -1783,19 +1870,33 @@ private fun LocalVideosTab(
                 importing = false
             }
         } else {
-            android.widget.Toast.makeText(context, "Permission needed to read device videos", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(context, permNeededMsg, android.widget.Toast.LENGTH_LONG).show()
         }
     }
+    fun launchDeviceImport() {
+        val perms = when {
+            android.os.Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                android.Manifest.permission.READ_MEDIA_VIDEO,
+                android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            android.os.Build.VERSION.SDK_INT >= 33 -> arrayOf(android.Manifest.permission.READ_MEDIA_VIDEO)
+            else -> arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        devicePermission.launch(perms)
+    }
 
-    androidx.compose.foundation.lazy.LazyColumn(
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
         modifier = Modifier.padding(padding).fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SectionLabel(t("tab_local"), Icons.Default.Folder) }
-        // Import actions — files / folder / whole phone (VLC-style references only)
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        // Header + import actions
+        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SectionLabel(t("tab_local"), Icons.Default.Folder)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     OutlinedButton(onClick = { runCatching { filesPicker.launch(arrayOf("video/*")) } }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.VideoFile, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("library_local_import_files"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -1804,19 +1905,12 @@ private fun LocalVideosTab(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_VIDEO
-                        else android.Manifest.permission.READ_EXTERNAL_STORAGE
-                        devicePermission.launch(perm)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                OutlinedButton(onClick = { launchDeviceImport() }, modifier = Modifier.fillMaxWidth().padding(horizontal = 0.dp)) {
                     Icon(Icons.Default.PhoneAndroid, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(t("library_local_import_device"))
                 }
                 if (importing) {
                     Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
                         com.trixsearch.hasikit.ui.components.CurvyLoader(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                         Text("Importing device videos…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1824,12 +1918,54 @@ private fun LocalVideosTab(
                 }
                 if (importDone > 0) {
                     Spacer(Modifier.height(4.dp))
-                    Text(t("library_local_imported").replace("%1", importDone.toString()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        t("library_local_imported").replace("%1", importDone.toString()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
         }
+
+        // v1.1.16: multi-select action bar — same pattern as the Downloads tab.
+        if (selectionMode && localVideos.isNotEmpty()) {
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                val allSelected = localVideos.all { it.id in selectedIds }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = {
+                        selectedIds = if (allSelected) emptySet() else localVideos.map { it.id }.toSet()
+                    }) {
+                        Text(
+                            if (allSelected) t("deselect_all") else t("select_all"),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Text(
+                        t("local_selected_count").replace("%1", selectedIds.size.toString()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = {
+                        val doomed = localVideos.filter { it.id in selectedIds }
+                        onRemoveWithUndo(doomed)
+                        selectionMode = false; selectedIds = emptySet()
+                    }) {
+                        Icon(Icons.Default.Delete, t("local_remove_selected"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = { selectionMode = false; selectedIds = emptySet() }) {
+                        Icon(Icons.Default.Clear, "Cancel", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        }
+
         if (localVideos.isEmpty()) {
-            item {
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.Folder, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
@@ -1841,35 +1977,155 @@ private fun LocalVideosTab(
             }
         } else {
             items(localVideos, key = { it.id }) { item ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    elevation = CardDefaults.cardElevation(2.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.SmartDisplay, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(width = 80.dp, height = 56.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                buildString {
-                                    append(item.folderName)
-                                    if (item.size > 0) append("  •  ${formatBytes(item.size)}")
-                                    if (item.durationMs > 0) append("  •  ${formatTime(item.durationMs)}")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+                val isSelected = item.id in selectedIds
+                LocalVideoCard(
+                    entity = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    onClick = {
+                        if (selectionMode) toggleSelect(item.id)
+                        else onPlay(item.uri)
+                    },
+                    onLongClick = {
+                        if (selectionMode) toggleSelect(item.id)
+                        else { selectionMode = true; selectedIds = setOf(item.id) }
+                    }
+                )
+            }
+        }
+    }
+
+    // v1.1.16: long-press option menu — same idea as the Home/Library sheet.
+    menuVideo?.let { video ->
+        AlertDialog(
+            onDismissRequest = { menuVideo = null },
+            icon = { Icon(Icons.Default.SmartDisplay, null) },
+            title = {
+                Text(
+                    video.title,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column {
+                    DropdownMenuItem(
+                        text = { Text(t("action_play")) },
+                        leadingIcon = { Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)) },
+                        onClick = { menuVideo = null; onPlay(video.uri) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("local_select")) },
+                        leadingIcon = { Icon(Icons.Default.Checklist, null, Modifier.size(18.dp)) },
+                        onClick = {
+                            selectionMode = true
+                            selectedIds = setOf(video.id)
+                            menuVideo = null
                         }
-                        IconButton(onClick = { onPlay(item.uri) }) {
-                            Icon(Icons.Default.PlayArrow, "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("local_share")) },
+                        leadingIcon = { Icon(Icons.Default.Share, null, Modifier.size(18.dp)) },
+                        onClick = {
+                            menuVideo = null
+                            runCatching {
+                                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "video/*"
+                                    putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.parse(video.uri))
+                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(android.content.Intent.createChooser(send, shareLabel))
+                            }
                         }
-                        IconButton(onClick = { onRemove(item.id) }) {
-                            Icon(Icons.Default.Delete, t("library_local_remove"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("library_local_remove"), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuVideo = null
+                            onRemoveWithUndo(listOf(video))
                         }
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { menuVideo = null }) { Text(t("cancel")) } }
+        )
+    }
+}
+
+/**
+ * v1.1.16 — the Local-tab card: a real THUMBNAIL (frame from the video itself,
+ * exactly like downloaded files render their local frames), duration chip,
+ * folder + size line, check overlay in selection mode.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LocalVideoCard(
+    entity: com.trixsearch.hasikit.data.local.entities.LocalVideoEntity,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().height(104.dp)) {
+                // Real frame thumbnail — VideoThumbnail extracts a frame from the
+                // content:// URI itself (the same path downloaded videos use).
+                com.trixsearch.hasikit.ui.screens.home.VideoThumbnail(
+                    url = null,
+                    localVideoPath = entity.uri,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (entity.durationMs > 0) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                    ) {
+                        Text(
+                            formatTime(entity.durationMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
+                if (selectionMode) {
+                    Icon(
+                        if (isSelected) Icons.Default.CheckCircle else Icons.Default.CheckBoxOutlineBlank,
+                        null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(
+                    entity.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        if (entity.folderName.isNotBlank()) append(entity.folderName)
+                        if (entity.size > 0) append(if (isEmpty()) "" else "  •  ").append(formatBytes(entity.size))
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1883,13 +2139,21 @@ private fun queryDisplayName(context: android.content.Context, uri: android.net.
     }
 }.getOrNull()
 
-/** (size, durationMs) of a video URI via MediaMetadataRetriever — 0s on failure. */
+/**
+ * (size, durationMs) of a video URI. v1.1.16: SIZE comes from OpenableColumns
+ * (the old version hard-coded 0 for size, so imported files never showed a
+ * size); duration from MediaMetadataRetriever. 0s on failure.
+ */
 private fun probeVideo(context: android.content.Context, uri: android.net.Uri): Pair<Long, Long> = runCatching {
+    val size = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+        if (idx >= 0 && cursor.moveToFirst()) cursor.getLong(idx) else 0L
+    } ?: 0L
     val retriever = android.media.MediaMetadataRetriever()
     try {
         retriever.setDataSource(context, uri)
         val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        Pair(0L, duration)
+        Pair(size, duration)
     } finally {
         retriever.release()
     }

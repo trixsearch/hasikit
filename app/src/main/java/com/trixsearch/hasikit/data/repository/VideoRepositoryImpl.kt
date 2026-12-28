@@ -220,6 +220,9 @@ class VideoRepositoryImpl @Inject constructor(
 
     override suspend fun clearLocalVideos() = videoDao.clearLocalVideos()
 
+    override suspend fun updateLocalVideoUri(oldUri: String, newUri: String) =
+        videoDao.updateLocalVideoUri(oldUri, newUri)
+
     // ── Favorites ─────────────────────────────────────────────────────────────
 
     // SQL JOIN returns full Video objects — no separate getVideoById lookup per item

@@ -182,6 +182,28 @@ fun NavGraph(
         composable(Screen.UpdatesSettings.route) {
             com.trixsearch.hasikit.ui.screens.settings.UpdatesSettingsScreen(navController)
         }
+        // v1.1.16: the समूह folder screen — OVER the search/home screen (back
+        // returns to it). The folder is re-derived from the same shared
+        // ViewModels (deterministic keys), so the route carries only key+src.
+        composable(
+            route = Screen.SamuhFolder.route,
+            arguments = listOf(
+                androidx.navigation.navArgument("key") { type = NavType.StringType },
+                androidx.navigation.navArgument("src") {
+                    type = NavType.StringType; defaultValue = "home"
+                }
+            )
+        ) { backStackEntry ->
+            val rawKey = backStackEntry.arguments?.getString("key") ?: ""
+            val src = backStackEntry.arguments?.getString("src") ?: "home"
+            com.trixsearch.hasikit.ui.screens.samuh.SamuhFolderScreen(
+                navController = navController,
+                folderKey = Screen.SamuhFolder.decodeKey(rawKey),
+                source = src,
+                homeViewModel = homeViewModel,
+                searchViewModel = searchViewModel
+            )
+        }
         composable(
             route = Screen.Player.route,
             arguments = listOf(navArgument("videoId") { type = NavType.StringType })

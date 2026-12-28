@@ -69,6 +69,18 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
+     * v1.1.16 (local-video repair): when the user re-selects a file from the
+     * grant-recovery dialog, the fresh URI REPLACES the broken one in the
+     * local_videos row — the import is repaired, not just played once
+     * ("it plays that file but without import" fixed).
+     */
+    fun updateLocalVideoUri(oldUri: String, newUri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateLocalVideoUri(oldUri, newUri)
+        }
+    }
+
+    /**
      * v1.1.2 History-tab fix: the DAO method existed but was never called — playback never
      * wrote a watch_history row, so the Library History tab was always empty ("No watch
      * history"). Called once when playback starts; saveProgress refreshes watchedAt above.

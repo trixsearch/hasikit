@@ -80,7 +80,7 @@ fun VideoActionsSheet(
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             // Title + metadata (duration + file size — PDF requested both in the menu)
             Text(
-                video.title,
+                video.title.ifBlank { video.fileName },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,

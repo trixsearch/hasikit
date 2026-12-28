@@ -181,9 +181,9 @@ fun AdvancedSettingsScreen(
             }
 
             // v1.1.15 समूह (Samuh — cluster): OFF by default, enabled here only.
-            // "similar files cluster into ONE folder so the list stays clean" —
-            // files whose whole name matches except the episode digits collapse
-            // into a single collapsible folder row everywhere videos are listed.
+            // v1.1.16 UPGRADE: movies with the same name & year collapse into ONE
+            // folder (all quality variants inside), series into ONE folder with
+            // season sub-folders (Special Season = season 0) — see MediaGrouping.
             item {
                 var samuh by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
                 androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -195,7 +195,7 @@ fun AdvancedSettingsScreen(
                 SettingsGroup(t("samuh_title"), Icons.Default.Folder) {
                     ListItem(
                         headlineContent = { Text(t("samuh_title"), fontWeight = FontWeight.Medium) },
-                        supportingContent = { Text(t("samuh_hint"), style = MaterialTheme.typography.bodySmall) },
+                        supportingContent = { Text(t("samuh_hint_v2"), style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary) },
                         trailingContent = {
                             Switch(
@@ -204,6 +204,56 @@ fun AdvancedSettingsScreen(
                                     samuh = on
                                     editorScope.launch {
                                         com.trixsearch.hasikit.util.SamuhStore.setEnabled(context, on)
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+
+            // v1.1.16 नवीन प्रीव्यू (Naveen Preview — BETA): the Home big preview
+            // becomes a smart carousel of 4-5 UNIQUE logical movies/series from
+            // newly uploaded media ("Seen Newly Uploaded Things here"). OFF by
+            // default; enabling it is reactive — no restart needed.
+            item {
+                var naveen by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    context.settingsDataStore.data.collect { prefs ->
+                        if (naveen == null) naveen = com.trixsearch.hasikit.util.NaveenStore.enabled(prefs)
+                    }
+                }
+                val naveenEnabled = naveen ?: false
+                SettingsGroup(t("naveen_title"), Icons.Default.NewReleases) {
+                    ListItem(
+                        headlineContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(t("naveen_title"), fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(8.dp))
+                                androidx.compose.material3.Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        "BETA",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        },
+                        supportingContent = {
+                            Text(t("naveen_hint"), style = MaterialTheme.typography.bodySmall)
+                        },
+                        leadingContent = { Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = {
+                            Switch(
+                                checked = naveenEnabled,
+                                onCheckedChange = { on ->
+                                    naveen = on
+                                    editorScope.launch {
+                                        com.trixsearch.hasikit.util.NaveenStore.setEnabled(context, on)
                                     }
                                 }
                             )

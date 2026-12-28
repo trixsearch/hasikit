@@ -34,6 +34,10 @@ import com.trixsearch.hasikit.telegram.config.TelegramSourceConfig
 import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 import com.trixsearch.hasikit.telegram.domain.repository.TelegramChannelRepository
 import com.trixsearch.hasikit.ui.components.FastScrollerBox
+import com.trixsearch.hasikit.util.MediaGrouping
+import com.trixsearch.hasikit.util.Formatters
+import com.trixsearch.hasikit.ui.screens.samuh.groupVideos
+import com.trixsearch.hasikit.ui.screens.samuh.SamuhFolderMenu
 import com.trixsearch.hasikit.ui.navigation.Screen
 import com.trixsearch.hasikit.ui.screens.home.HorizontalVideoCard
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -336,18 +340,18 @@ fun SearchScreen(
             }
             else -> {
                 val searchListState = androidx.compose.foundation.lazy.rememberLazyListState()
-                // v1.1.15 समूह (Samuh): OFF by default (Advanced Settings → Samuh);
-                // when on, near-identical files ("whole name same except the episode
-                // digits") collapse into one folder row so results stay clean.
+                // v1.1.16 समूह (Samuh v2): OFF by default (Advanced Settings → Samuh);
+                // logical folders now (movies by name+year, series by show with
+                // seasons). Tapping a folder OPENS THE FOLDER SCREEN over this
+                // one — back returns to the search results (user spec).
                 val samuhEnabled by com.trixsearch.hasikit.util.SamuhStore.flow(context)
                     .collectAsState(initial = false)
-                var samuhExpanded by androidx.compose.runtime.saveable.rememberSaveable {
-                    androidx.compose.runtime.mutableStateOf(setOf<String>())
-                }
                 val entries = androidx.compose.runtime.remember(results, samuhEnabled) {
-                    if (samuhEnabled) com.trixsearch.hasikit.util.Samuh.group(results) { v ->
-                        v.fileName.ifBlank { v.title }
-                    } else results.map { com.trixsearch.hasikit.util.Samuh.Entry.Single(it) }
+                    if (samuhEnabled) groupVideos(results)
+                    else results.map { MediaGrouping.Entry.Single(it) }
+                }
+                var samuhMenuFolder by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf<MediaGrouping.Entry.Folder<Video>?>(null)
                 }
                 // DRY: the one result-row renderer (plain rows + Samuh members).
                 val renderRow: @Composable (com.trixsearch.hasikit.domain.model.Video) -> Unit = { video ->
@@ -387,31 +391,44 @@ fun SearchScreen(
                 ) {
                     items(entries.size, key = { i ->
                         when (val e = entries[i]) {
-                            is com.trixsearch.hasikit.util.Samuh.Entry.Single -> "search_${e.item.id}"
-                            is com.trixsearch.hasikit.util.Samuh.Entry.Folder -> "samuh_search_${e.key}"
+                            is MediaGrouping.Entry.Single -> "search_${e.item.id}"
+                            is MediaGrouping.Entry.Folder -> "samuh_search_${e.key}"
                         }
                     }) { i ->
                         when (val e = entries[i]) {
-                            is com.trixsearch.hasikit.util.Samuh.Entry.Single -> renderRow(e.item)
-                            is com.trixsearch.hasikit.util.Samuh.Entry.Folder -> {
+                            is MediaGrouping.Entry.Single -> renderRow(e.item)
+                            is MediaGrouping.Entry.Folder -> {
                                 com.trixsearch.hasikit.ui.components.SamuhFolderRow(
-                                    displayName = e.displayName,
-                                    fileCount = e.items.size,
-                                    expanded = e.key in samuhExpanded,
-                                    onToggle = {
-                                        samuhExpanded =
-                                            if (e.key in samuhExpanded) samuhExpanded - e.key
-                                            else samuhExpanded + e.key
-                                    }
+                                    displayName = e.displayTitle,
+                                    fileCount = e.fileCount,
+                                    kind = e.kind,
+                                    totalSizeText = if (e.totalSize > 0) Formatters.formatBytes(e.totalSize) else null,
+                                    badges = e.badges,
+                                    imdbUrl = e.imdbUrl,
+                                    thumbnailUrl = (e.posterItem as? Video)?.thumbnail,
+                                    onClick = {
+                                        // the folder screen opens OVER the search
+                                        // screen; back returns here.
+                                        navController.navigate(
+                                            Screen.SamuhFolder.createRoute(e.key, "search")
+                                        )
+                                    },
+                                    onLongClick = { samuhMenuFolder = e }
                                 )
-                                androidx.compose.animation.AnimatedVisibility(visible = e.key in samuhExpanded) {
-                                    Column { e.items.forEach { member -> renderRow(member) } }
-                                }
                             }
                         }
                     }
                 }
                 } // end FastScrollerBox
+                // v1.1.16: the folder long-press popup — Download all (through the
+                // shared HomeViewModel), every file name, the total size.
+                samuhMenuFolder?.let { sf ->
+                    SamuhFolderMenu(
+                        folder = sf,
+                        onDownloadAll = { toDownload -> toDownload.forEach { homeViewModel.startDownload(it) } },
+                        onDismiss = { samuhMenuFolder = null }
+                    )
+                }
             }
         }
     }

@@ -221,6 +221,9 @@ fun PlayerScreen(
     var overrideUrl by remember { mutableStateOf<String?>(null) }       // from the re-select picker
     var playAttempt by remember { mutableStateOf(0) }                    // bump = retry the play effect
     var grantLostUri by remember { mutableStateOf<String?>(null) }      // shows the recovery dialog
+    // v1.1.16: the failing URI as it was when the dialog opened — feeds the
+    // re-select repair (persist the fresh URI over the broken local_videos row).
+    var grantLostUriSnapshot by remember { mutableStateOf<String?>(null) }
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     var volumeFeedback by remember { mutableStateOf<String?>(null) }
     var brightnessFeedback by remember { mutableStateOf<String?>(null) }
@@ -280,10 +283,16 @@ fun PlayerScreen(
     // same time I should see a full Screen view, right now time and battery shown".
     // The status bar / navigation bar hide together WITH the controls and come back
     // when the controls do (swipe-reveal, BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE).
-    LaunchedEffect(showControls, isLocked) {
+    // v1.1.16 FIX (request: "after locking the player, upper notifications and
+    // down sidebar buttons should hide like it works without player lock"):
+    // the old condition `showControls || isLocked` FORCE-SHOWED the system bars
+    // while locked — the exact opposite. Locked now hides them exactly like the
+    // unlocked-hidden state (locking also sets showControls=false, so the bars
+    // only ever show while the controls are visible).
+    LaunchedEffect(showControls) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (showControls || isLocked) {
+        if (showControls) {
             controller.show(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.systemBarsBehavior =
@@ -824,7 +833,10 @@ fun PlayerScreen(
         // v1.1.15 (local-video grant recovery): the URI could not be opened even
         // through the MediaStore twin — offer granting video access (usually
         // fixes the twin path) or re-selecting the file (fresh persistable grant).
-        if (grantLostUri != null) {
+        // v1.1.16: a snapshot of the failing URI feeds the re-select repair above
+        // (the callback runs after grantLostUri is cleared).
+        grantLostUri?.let { failingUri ->
+            grantLostUriSnapshot = failingUri
             val videoPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
             ) { granted ->
@@ -837,6 +849,12 @@ fun PlayerScreen(
                 grantLostUri = null
                 if (uri != null) {
                     com.trixsearch.hasikit.util.LocalMedia.takePersistableGrant(context, uri)
+                    // v1.1.16 ("it plays that file but without import"): persist the
+                    // re-selected URI into the local_videos row so the import is
+                    // REPAIRED, not just played once — next time it opens directly.
+                    grantLostUriSnapshot?.let { oldUri ->
+                        viewModel.updateLocalVideoUri(oldUri, uri.toString())
+                    }
                     overrideUrl = uri.toString()
                     playAttempt++
                 }
@@ -857,7 +875,7 @@ fun PlayerScreen(
                 dismissButton = {
                     androidx.compose.material3.TextButton(onClick = {
                         runCatching { reselectLauncher.launch(arrayOf("video/*")) }
-                    }) { androidx.compose.material3.Text(com.trixsearch.hasikit.util.t("reselect_video")) }
+                    }) { androidx.compose.material3.Text(t("reselect_video")) }
                 }
             )
         }

@@ -42,6 +42,16 @@ sealed class Screen(val route: String) {
     // v1.1.8 (issue #17): all Update settings live in a dedicated Updates screen
     // (check-now + ALL-VERSIONS changelog + Share this APK — Metrolist structure)
     object UpdatesSettings : Screen("updates_settings")
+    // v1.1.16: the समूह folder screen — opened OVER the search/home screen so
+    // back returns to the list the folder was opened from.
+    object SamuhFolder : Screen("samuh_folder/{key}?src={src}") {
+        fun createRoute(key: String, source: String): String {
+            val encoded = URLEncoder.encode(key, "UTF-8")
+            return "samuh_folder/$encoded?src=$source"
+        }
+
+        fun decodeKey(raw: String): String = URLDecoder.decode(raw, "UTF-8")
+    }
     object Player : Screen("player/{videoId}") {
         fun createRoute(videoId: String): String {
             val encoded = URLEncoder.encode(videoId, "UTF-8")

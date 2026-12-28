@@ -22,6 +22,14 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- v1.1.16 CRITICAL FIX ("import all device videos says permission needed but
+         the system prompt never comes"): READ_MEDIA_VIDEO was NEVER declared in the
+         manifest — on Android 13+ the RequestPermission launcher then instantly
+         returns denied WITHOUT showing any dialog. Declaring it (plus the Android
+         14 partial-access companion) makes the system prompt appear and lets every
+         MediaStore video open grant-free, VLC-style. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <!-- In-app updater (PDF request): install APK updates downloaded via DownloadManager -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

@@ -139,11 +139,14 @@ fun GestureLayer(
 
                         when (axis) {
                             "h" -> {
-                                // Horizontal Seek Sensitivity — SEEK_SWIPE_RANGE_MS controls total range
+                                // Horizontal Seek Sensitivity — SEEK_SWIPE_RANGE_MS controls total range.
+                                // v1.1.16 (request: "on sliding left/right I see two timestamps
+                                // instead of 1"): the drag used to drive BOTH the big
+                                // SeekPreviewOverlay AND a timestamp pill — only the big
+                                // overlay shows now, exactly ONE timestamp on screen.
                                 val delta = (totalX / size.width * SEEK_SWIPE_RANGE_MS).toLong()
                                 val target = (seekBase + delta).coerceIn(0L, duration())
                                 onSeekPreviewNow(target)
-                                onSeekFeedbackNow("${if (delta >= 0) "⏩" else "⏪"} ${com.trixsearch.hasikit.util.Formatters.formatTime(target)}")
                             }
                             "vL" -> {
                                 // Delta relative to gesture start — one swipe = 100%
@@ -161,7 +164,13 @@ fun GestureLayer(
                     // On release: commit seek if horizontal gesture
                     if (axis == "h") {
                         val delta = (totalX / size.width * SEEK_SWIPE_RANGE_MS).toLong()
-                        player.seekTo((seekBase + delta).coerceIn(0L, duration()))
+                        val target = (seekBase + delta).coerceIn(0L, duration())
+                        player.seekTo(target)
+                        // v1.1.16: one timestamp only — the committed time shows briefly
+                        // as a single pill, then clears.
+                        onSeekFeedbackNow(
+                            "${if (delta >= 0) "⏩" else "⏪"} ${com.trixsearch.hasikit.util.Formatters.formatTime(target)}"
+                        )
                         onSeekPreviewNow(null)
                         scope.launchDelayed(800) { onSeekFeedbackNow(null) }
                     } else if (axis == "vL") {
@@ -200,6 +209,10 @@ fun GestureLayer(
                         // v1.1.6 (issue #12): hold-to-2x now works on BOTH sides of the
                         // screen (was right half only). The live speed is remembered and
                         // restored on release by the third pointerInput below.
+                        // v1.1.16 (request): "press and hold for 2x should respond back
+                        // with a vibration when 2x starts" — the SAME intensity the user
+                        // picked in Vibration settings (Haptics.tap()).
+                        com.trixsearch.hasikit.util.Haptics.tap()
                         prevSpeedRef.floatValue = playbackSpeedNow
                         player.setSpeed(2f)
                         onSpeedFeedbackNow("⚡ 2x")

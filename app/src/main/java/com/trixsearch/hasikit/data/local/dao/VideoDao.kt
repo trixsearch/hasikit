@@ -267,6 +267,12 @@ interface VideoDao {
     @Query("SELECT uri FROM local_videos")
     suspend fun localVideoUris(): List<String>
 
+    // v1.1.16: repair an imported video whose SAF grant died — the re-selected
+    // URI REPLACES the broken one so the import keeps working ("plays that file
+    // but without import" fixed: the row now points at the fresh grant).
+    @Query("UPDATE local_videos SET uri = :newUri WHERE uri = :oldUri")
+    suspend fun updateLocalVideoUri(oldUri: String, newUri: String)
+
     @Query("DELETE FROM local_videos WHERE id = :id")
     suspend fun deleteLocalVideo(id: Long)
 

@@ -167,6 +167,9 @@ fun BoxScope.PlayerControls(
     // A-B repeat tap state: null → "A-" → "A-B" → cleared
     var abRepeatA by remember { mutableStateOf<Boolean?>(null) }
     var localSubtitleUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    // v1.1.16: the sleep timer state drives BOTH the button tint and the sheet's
+    // "X min left" label (was scoped inside the removed dropdown Box).
+    val sleepTimer by player.sleepTimer.collectAsState()
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -194,7 +197,7 @@ fun BoxScope.PlayerControls(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+        IconButton(onClick = { Haptics.tap(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
         // v1.1.8 (issue #17 — VLC parity): VLC shows the FILE title in the player —
         // the actual file name when there is one, the video title otherwise.
         Text(
@@ -207,10 +210,10 @@ fun BoxScope.PlayerControls(
             maxLines = 1
         )
         if (PlayerControl.ASPECT_RATIO in enabledControls) {
-            IconButton(onClick = onCycleFitMode) { Icon(Icons.Default.AspectRatio, "Aspect Ratio", tint = Color.White) }
+            IconButton(onClick = { Haptics.tap(); onCycleFitMode() }) { Icon(Icons.Default.AspectRatio, "Aspect Ratio", tint = Color.White) }
         }
         if (PlayerControl.SPEED in enabledControls) {
-            TextButton(onClick = onSpeedSheet) {
+            TextButton(onClick = { Haptics.tap(); onSpeedSheet() }) {
                 Text("${playbackSpeed}x", color = Color.White, fontSize = 13.sp)
             }
         }
@@ -236,11 +239,12 @@ fun BoxScope.PlayerControls(
             CastRouteButton(player = player)
         }
         if (PlayerControl.ROTATE in enabledControls) {
-            IconButton(onClick = onRotate) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
+            IconButton(onClick = { Haptics.tap(); onRotate() }) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
         }
         if (PlayerControl.PIP in enabledControls && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val activity = context as? Activity
             IconButton(onClick = {
+                Haptics.tap()
                 val vw = player.getVideoWidth()
                 val vh = player.getVideoHeight()
                 val rational = if (vw > 0 && vh > 0) {
@@ -311,7 +315,7 @@ fun BoxScope.PlayerControls(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { player.cycleRepeatMode() }) {
+            IconButton(onClick = { Haptics.tap(); player.cycleRepeatMode() }) {
                 Icon(
                     if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                     "Repeat",
@@ -322,6 +326,7 @@ fun BoxScope.PlayerControls(
             // P2: A-B repeat — tap once to set A, again to set B and start looping,
             // a third time clears.
             TextButton(onClick = {
+                Haptics.tap()
                 when {
                     player.abRepeatActive -> { player.clearAbRepeat() }
                     abRepeatA == null -> { abRepeatA = true; player.setRepeatA() }
@@ -339,34 +344,15 @@ fun BoxScope.PlayerControls(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            // P2: sleep timer dropdown (15/30/45/60/off)
-            Box {
-                val sleepTimer by player.sleepTimer.collectAsState()
-                IconButton(onClick = { showSleepMenu = true }) {
-                    Icon(
-                        Icons.Default.Bedtime, "Sleep Timer",
-                        tint = if (sleepTimer != null) MaterialTheme.colorScheme.primary else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                DropdownMenu(expanded = showSleepMenu, onDismissRequest = { showSleepMenu = false }) {
-                    listOf(15, 30, 45, 60).forEach { min ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (sleepTimer != null && sleepTimer?.totalMinutes == min)
-                                        "$min min (${sleepTimer?.minutesLeft} left)"
-                                    else "$min min"
-                                )
-                            },
-                            onClick = { player.setSleepTimer(min); showSleepMenu = false }
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Off") },
-                        onClick = { player.cancelSleepTimer(); showSleepMenu = false }
-                    )
-                }
+            // v1.1.16 (request: "sleep timer should open same pop up like speed in
+            // player"): the old DropdownMenu is replaced by the SAME bottom-sheet
+            // style the speed picker uses (SleepTimerSheet below).
+            IconButton(onClick = { Haptics.tap(); showSleepMenu = true }) {
+                Icon(
+                    Icons.Default.Bedtime, "Sleep Timer",
+                    tint = if (sleepTimer != null) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
             }
             // v1.1.8 (issue #17 — VLC parity): jump-to-time (VLC's exact dialog)
             IconButton(onClick = { Haptics.tap(); showJumpToTime = true }) {
@@ -421,6 +407,21 @@ fun BoxScope.PlayerControls(
         EqualizerSheet(
             controller = controller,
             onDismiss = { showEqualizer = false }
+        )
+    }
+
+    // v1.1.16: the sleep-timer sheet — same bottom-sheet style as the speed
+    // picker (request: "sleep timer should open same pop up like speed").
+    if (showSleepMenu) {
+        SleepTimerSheet(
+            activeTimer = sleepTimer,
+            onPick = { minutes ->
+                Haptics.tap()
+                if (minutes == null) player.cancelSleepTimer()
+                else player.setSleepTimer(minutes)
+                showSleepMenu = false
+            },
+            onDismiss = { showSleepMenu = false }
         )
     }
 }
@@ -517,7 +518,7 @@ private fun PositionBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
         if (hasNextInQueue) {
-            IconButton(onClick = onPlayNext) {
+            IconButton(onClick = { Haptics.tap(); onPlayNext() }) {
                 Icon(Icons.Default.SkipNext, "Play Next", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
@@ -591,6 +592,35 @@ private fun PositionBar(
     }
 }
 
+/**
+ * v1.1.16 (DRY): the ONE option-row renderer shared by the speed and sleep-timer
+ * sheets — identical look, tap feedback and selected-state handling.
+ */
+@Composable
+private fun OptionSheetRow(
+    label: String,
+    selected: Boolean,
+    onPick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .pointerInput(Unit) { detectTapGestures(onTap = { Haptics.tap(); onPick() }) }
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            color = if (selected) Color(0xFF2AABEE) else Color.White,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontSize = 16.sp
+        )
+        if (selected) Icon(Icons.Default.Check, null, tint = Color(0xFF2AABEE), modifier = Modifier.size(20.dp))
+    }
+}
+
 /** Speed bottom sheet. */
 @Composable
 fun SpeedBottomSheet(
@@ -608,24 +638,52 @@ fun SpeedBottomSheet(
         )
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
             items(SPEED_OPTIONS) { speed ->
-                val selected = speed == currentSpeed
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
-                        .pointerInput(Unit) { detectTapGestures(onTap = { Haptics.tap(); onSpeedSelected(speed) }) }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "${speed}x",
-                        color = if (selected) Color(0xFF2AABEE) else Color.White,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 16.sp
-                    )
-                    if (selected) Icon(Icons.Default.Check, null, tint = Color(0xFF2AABEE), modifier = Modifier.size(20.dp))
-                }
+                OptionSheetRow(
+                    label = "${speed}x",
+                    selected = speed == currentSpeed,
+                    onPick = { onSpeedSelected(speed) }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * v1.1.16 — the sleep-timer sheet, the SAME popup style as the speed picker
+ * (request: "sleep timer should open same pop up like speed in player").
+ * Options: Off / 15 / 30 / 45 / 60 min, with "X min left" on the active one.
+ */
+@Composable
+fun SleepTimerSheet(
+    activeTimer: com.trixsearch.hasikit.player.HasikitPlayer.SleepTimerState?,
+    onPick: (Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF1A1A2E)) {
+        Text(
+            com.trixsearch.hasikit.util.t("sleep_timer_title"),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+        )
+        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+            item {
+                OptionSheetRow(
+                    label = com.trixsearch.hasikit.util.t("sleep_off"),
+                    selected = activeTimer == null,
+                    onPick = { onPick(null) }
+                )
+            }
+            items(listOf(15, 30, 45, 60)) { min ->
+                val label = if (activeTimer != null && activeTimer.totalMinutes == min)
+                    com.trixsearch.hasikit.util.t("sleep_minutes_left").replace("%1", activeTimer.minutesLeft.toString())
+                else com.trixsearch.hasikit.util.t("sleep_minutes").replace("%1", min.toString())
+                OptionSheetRow(
+                    label = label,
+                    selected = activeTimer != null && activeTimer.totalMinutes == min,
+                    onPick = { onPick(min) }
+                )
             }
         }
     }

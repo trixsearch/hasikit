@@ -138,6 +138,15 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Custom aspect ratios moved to Player Settings and WIRED INTO the player's aspect cycle (v1.1.15) | ✅ Done |
 | About: "Sanatan Dharma" in bold orange at the bottom of the screen; version badges open Updates settings (v1.1.15) | ✅ Done |
 | Vibration: निम्न (nimna) / मध्यम (madhyam) / उच्च (uchcha) with real-time response (v1.1.15) | ✅ Done |
+| समूह Samuh v2 — LOGICAL folders: movies fold by exact name + year (every Pushpa 2019 variant in ONE folder), series fold by show with SEASON sub-folders (S1/S2/Special), franchises nest (Dragon Ball → Z / Super); works in list AND gallery view; tapping opens a folder SCREEN over the list (back returns); folder posters come from the nearby info-text IMDb link; long-press shows Download-all + every file name + total size (v1.1.16) | ✅ Done |
+| नवीन प्रीव्यू Naveen Preview (BETA) — the Home big preview becomes a smart carousel of 4-5 UNIQUE logical movies/series from the newest uploads (10 different Pushpa uploads = ONE Pushpa card); OFF by default, reactive toggle in Advanced Settings (v1.1.16) | ✅ Done |
+| Player seek shows ONE timestamp while sliding (was two), and the locked player hides the status/navigation bars exactly like the unlocked immersive state (v1.1.16) | ✅ Done |
+| Sleep timer opens the same bottom-sheet style as the speed picker; hold-to-2x answers with a vibration at the exact intensity chosen in Vibration settings, and EVERY player control vibrates (v1.1.16) | ✅ Done |
+| Library LOCAL tab remembered across screen switches (no reset to Downloads) (v1.1.16) | ✅ Done |
+| Local videos VLC-style: real thumbnails on every imported file, persisted permissions, re-select REPAIRS the import (not just a one-off play), multi-select + long-press menu (Play / Select / Share / Remove) (v1.1.16) | ✅ Done |
+| "Import all device videos" fixed at the root — READ_MEDIA_VIDEO (+ Android 14 partial access) declared in the manifest, so the system permission prompt actually appears (v1.1.16) | ✅ Done |
+| Undo Delete — a 3-second UNDO snackbar before any video delete (downloads + local removals); OFF by default, toggle in Storage Management → Safety (v1.1.16) | ✅ Done |
+| Files without title text show their FILE NAME; imported local videos report real SIZE (OpenableColumns) + duration (v1.1.16) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---
