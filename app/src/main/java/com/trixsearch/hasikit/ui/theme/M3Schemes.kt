@@ -97,10 +97,11 @@ private fun neutralVariantTone(seed: Color, t: Int): Color {
 
 // ── Dark expressive scheme ───────────────────────────────────────────────────
 
-fun expressiveDarkScheme(accent: AccentTint): ColorScheme {
-    val seed = AccentPalette.primary(accent)
-    val secondarySeed = AccentPalette.secondary(accent)
-    val tertiarySeed = AccentPalette.tertiary(accent)
+fun expressiveDarkScheme(accent: AccentTint, paletteStyle: com.trixsearch.hasikit.ui.theme.ThemePaletteStyle = com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE): ColorScheme {
+    // v1.1.18 (Metrolist parity): the palette style tunes the seed chroma.
+    val seed = tuneSeed(AccentPalette.primary(accent), paletteStyle)
+    val secondarySeed = tuneSeed(AccentPalette.secondary(accent), paletteStyle)
+    val tertiarySeed = tuneSeed(AccentPalette.tertiary(accent), paletteStyle)
     val primary = tone(seed, 80)
     return darkColorScheme(
         primary = primary,
@@ -143,10 +144,11 @@ fun expressiveDarkScheme(accent: AccentTint): ColorScheme {
 
 // ── Light expressive scheme ─────────────────────────────────────────────────
 
-fun expressiveLightScheme(accent: AccentTint): ColorScheme {
-    val seed = AccentPalette.primary(accent)
-    val secondarySeed = AccentPalette.secondary(accent)
-    val tertiarySeed = AccentPalette.tertiary(accent)
+fun expressiveLightScheme(accent: AccentTint, paletteStyle: com.trixsearch.hasikit.ui.theme.ThemePaletteStyle = com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE): ColorScheme {
+    // v1.1.18 (Metrolist parity): the palette style tunes the seed chroma.
+    val seed = tuneSeed(AccentPalette.primary(accent), paletteStyle)
+    val secondarySeed = tuneSeed(AccentPalette.secondary(accent), paletteStyle)
+    val tertiarySeed = tuneSeed(AccentPalette.tertiary(accent), paletteStyle)
     return lightColorScheme(
         primary = tone(seed, 40),
         onPrimary = Color.White,

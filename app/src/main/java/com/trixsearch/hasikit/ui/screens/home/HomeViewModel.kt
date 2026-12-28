@@ -227,7 +227,10 @@ class HomeViewModel @Inject constructor(
                     infoText = media.infoText,
                     infoUrl = media.infoUrl,
                     // v1.1.17 SRT: the already-downloaded companion subtitle path (if any)
-                    subtitlePath = db?.subtitlePath
+                    subtitlePath = db?.subtitlePath,
+                    // v1.1.18: the uploader's SEASON marker line above the file
+                    // (sticker/format detection) — MediaGrouping's fallback season.
+                    seasonHint = media.seasonHint
                 )
             }
         }
@@ -287,6 +290,20 @@ class HomeViewModel @Inject constructor(
         _searchQuery.value = query
         // drive the search pipeline through the same debounced path as before
         if (query.isBlank()) clearSearch() else searchTelegram(query)
+    }
+
+    /**
+     * v1.1.18 (Metrolist parity — recents record ONLY what was actually searched):
+     * an EXPLICIT submit (IME Search key / a recent chip tap). Runs the search AND
+     * writes the history entry; plain typing keeps previewing without recording.
+     */
+    fun submitSearchQuery(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) return
+        setSearchQuery(q)
+        viewModelScope.launch {
+            if (q.length >= 3) searchHistoryManager.add(q)
+        }
     }
 
     // Guard against concurrent loadAllSources calls — auth collect and userSources collect
@@ -787,9 +804,9 @@ class HomeViewModel @Inject constructor(
             _isSearching.value = true
             _searchResults.value = emptyList()
 
-            // v1.1.2: persisted search history — every real search is recorded so the
-            // search bar can replay recent queries (default shows 3, adjustable to 25).
-            searchHistoryManager.add(query)
+            // v1.1.18 (Metrolist parity): history records ONLY on explicit submit
+            // (setSearchQuery(submitted = true) — the IME Search key or a recent
+            // chip tap) — typing alone no longer writes every intermediate prefix.
             lastQuery = query
 
             // v1.1.2: channel scope for this search (null = all sources)
@@ -1213,6 +1230,18 @@ class HomeViewModel @Inject constructor(
     val savedIds: StateFlow<Set<String>> = combine(repository.getAllFavorites(), repository.getAllWatchLater()) { favs, wl ->
         favs.map { it.videoId }.toSet() + wl.map { it.videoId }.toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    // ── v1.1.18: स्पीड डायल (Speed Dial, Metrolist parity) ─────────────────────
+    /** Pinned video ids — the Home quick row. */
+    val speedDialIds: StateFlow<Set<String>> = com.trixsearch.hasikit.util.SpeedDialStore.flow(appContext)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    /** Pin/unpin a video (long-press menu → "Pin to Speed Dial"). */
+    fun toggleSpeedDial(video: Video) {
+        viewModelScope.launch {
+            com.trixsearch.hasikit.util.SpeedDialStore.toggle(appContext, video.id)
+        }
+    }
 
     // Legacy single-table helpers kept for the Library Saved tab's per-row remove.
     fun addFavorite(video: Video) {

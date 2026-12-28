@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
@@ -78,11 +79,42 @@ fun SeekPreviewOverlay(
 
 /** Centered buffering spinner — hidden while an error panel is visible. */
 @Composable
-fun BufferingIndicator(isBuffering: Boolean, errorVisible: Boolean, modifier: Modifier = Modifier) {
+fun BufferingIndicator(
+    isBuffering: Boolean,
+    errorVisible: Boolean,
+    modifier: Modifier = Modifier,
+    // v1.1.18: the live "Loading… X%" label (0 = hide the label — e.g. while the
+    // URL is still resolving and no bytes have flowed yet).
+    percent: Int = 0
+) {
     if (isBuffering && !errorVisible) {
-        CurvyLoader(modifier = modifier,
-            color = Color.White,
-            strokeWidth = 3.dp)
+        Column(modifier = modifier, horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            CurvyLoader(color = Color.White, strokeWidth = 3.dp)
+            if (percent > 0) {
+                Text(
+                    "${com.trixsearch.hasikit.util.t("player_loading")} $percent%",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 13.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+                // The thin VLC-style progress line under the label.
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .width(140.dp)
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .fillMaxWidth(percent.coerceIn(0, 100) / 100f)
+                            .height(3.dp)
+                            .background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -34,10 +34,13 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
@@ -78,7 +81,9 @@ import com.trixsearch.hasikit.ui.theme.AccentTint
 import com.trixsearch.hasikit.ui.theme.AppTheme
 import com.trixsearch.hasikit.ui.theme.ThemeStyle
 import com.trixsearch.hasikit.util.Haptics
+import com.trixsearch.hasikit.themeDataStore
 import com.trixsearch.hasikit.util.t
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -232,6 +237,9 @@ fun PlayerSettingsScreen(
             // player, it is in beta stage only shown when someone enables it from
             // player settings") — the beta opt-in toggle.
             ChromecastSection()
+            // v1.1.18 (Metrolist parity, DEFAULT OFF): Android Auto — same
+            // toggle pattern as the Chromecast beta gate.
+            AndroidAutoSection()
         }
     }
 }
@@ -345,6 +353,28 @@ private fun ChromecastSection() {
     }
 }
 
+/** v1.1.18 (Metrolist parity, DEFAULT OFF): the Android Auto gate. */
+@Composable
+private fun AndroidAutoSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val enabled by context.settingsDataStore.data
+        .map { AndroidAutoStore.enabled(it) }
+        .collectAsState(initial = false)
+    val scope = rememberCoroutineScope()
+
+    SettingsGroup(t("android_auto_title"), Icons.Default.DirectionsCar) {
+        SettingsToggleRow(
+            icon = Icons.Default.DirectionsCar,
+            title = t("android_auto_title"),
+            subtitle = t("android_auto_hint"),
+            checked = enabled,
+            onCheckedChange = { on ->
+                scope.launch { context.settingsDataStore.edit { it[AndroidAutoStore.KEY] = on } }
+            }
+        )
+    }
+}
+
 /** HapticsSection moved to Advanced Settings (v1.1.12 request:
  * "Move touch vibration settings to Advanced settings") — see
  * AdvancedSettingsScreen, which renders it directly. */
@@ -413,6 +443,9 @@ fun AppearanceSettingsScreen(
     val appTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
     val accentTint by viewModel.accentTint.collectAsState()
+    // v1.1.18: DataStore writer scope for the Metrolist-parity appearance prefs.
+    val editorScope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val themeStyle by viewModel.themeStyle.collectAsState()
     val appFont by viewModel.appFont.collectAsState()
 
@@ -566,6 +599,245 @@ fun AppearanceSettingsScreen(
                             label = { Text(label) }
                         )
                     }
+                }
+            }
+
+            // ── 4. v1.1.18 (Metrolist parity — the FULL option set): palette
+            // style, refresh rate, display density, landscape scaling, multiline
+            // titles, navigation ────────────────────────────────────────────────
+            val paletteStyleName by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.PALETTE_STYLE_KEY] ?: com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE.key }
+                .collectAsState(initial = com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE.key)
+            val refreshRate by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.REFRESH_RATE_KEY] ?: "system" }
+                .collectAsState(initial = "system")
+            val densityScale by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.DENSITY_SCALE_KEY]?.toFloatOrNull() ?: 1f }
+                .collectAsState(initial = 1f)
+            val landscapeScaling by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.LANDSCAPE_SCALING_KEY] ?: false }
+                .collectAsState(initial = false)
+            val multilineTitles by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.MULTILINE_TITLES_KEY] ?: false }
+                .collectAsState(initial = false)
+            val showHomeTab by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.SHOW_HOME_TAB_KEY] ?: true }
+                .collectAsState(initial = true)
+            val showLibraryTab by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.SHOW_LIBRARY_TAB_KEY] ?: true }
+                .collectAsState(initial = true)
+            val showSettingsTab by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.SHOW_SETTINGS_TAB_KEY] ?: true }
+                .collectAsState(initial = true)
+            val defaultTab by context.themeDataStore.data
+                .map { it[com.trixsearch.hasikit.DEFAULT_TAB_KEY] ?: com.trixsearch.hasikit.ui.navigation.Screen.Home.route }
+                .collectAsState(initial = com.trixsearch.hasikit.ui.navigation.Screen.Home.route)
+
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            Text(
+                t("appearance_palette_style"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.TONAL_SPOT to t("palette_tonal_spot"),
+                    com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.VIBRANT to t("palette_vibrant"),
+                    com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE to t("palette_expressive"),
+                    com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.MONOCHROME to t("palette_monochrome"),
+                    com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.NEUTRAL to t("palette_neutral")
+                ).forEach { (style, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = paletteStyleName == style.key,
+                        onClick = {
+                            Haptics.tap()
+                            editorScope.launch {
+                                context.themeDataStore.edit { it[com.trixsearch.hasikit.PALETTE_STYLE_KEY] = style.key }
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            Text(
+                t("appearance_refresh_rate"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "system" to t("refresh_rate_system"),
+                    "max" to t("refresh_rate_maximum"),
+                    "90" to "90 Hz",
+                    "120" to "120 Hz",
+                    "144" to "144 Hz"
+                ).forEach { (mode, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = refreshRate == mode,
+                        onClick = {
+                            Haptics.tap()
+                            editorScope.launch {
+                                context.themeDataStore.edit { it[com.trixsearch.hasikit.REFRESH_RATE_KEY] = mode }
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            Text(
+                t("appearance_density"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    1.0f to t("density_native"),
+                    0.95f to t("density_slightly_compact"),
+                    0.9f to t("density_compact"),
+                    0.85f to t("density_very_compact")
+                ).forEach { (scale, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = kotlin.math.abs(densityScale - scale) < 0.01f,
+                        onClick = {
+                            Haptics.tap()
+                            editorScope.launch {
+                                context.themeDataStore.edit { it[com.trixsearch.hasikit.DENSITY_SCALE_KEY] = scale.toString() }
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            ListItem(
+                headlineContent = { Text(t("appearance_landscape_scaling"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(t("appearance_landscape_scaling_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Default.ScreenRotation,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = landscapeScaling,
+                        onCheckedChange = { on ->
+                            Haptics.tap()
+                            editorScope.launch {
+                                context.themeDataStore.edit { it[com.trixsearch.hasikit.LANDSCAPE_SCALING_KEY] = on }
+                            }
+                        }
+                    )
+                }
+            )
+            ListItem(
+                headlineContent = { Text(t("appearance_multiline_titles"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(t("appearance_multiline_titles_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Default.Notes,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = multilineTitles,
+                        onCheckedChange = { on ->
+                            Haptics.tap()
+                            editorScope.launch {
+                                context.themeDataStore.edit { it[com.trixsearch.hasikit.MULTILINE_TITLES_KEY] = on }
+                            }
+                        }
+                    )
+                }
+            )
+
+            // Navigation — tab visibility + default open tab (Metrolist parity).
+            Text(
+                t("appearance_navigation"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                data class TabChoice(val route: String, val label: String, val visible: Boolean, val set: (Boolean) -> Unit)
+                val homeRoute = com.trixsearch.hasikit.ui.navigation.Screen.Home.route
+                listOf(
+                    TabChoice(homeRoute, t("appearance_show_home_tab"), showHomeTab) { on ->
+                        editorScope.launch { context.themeDataStore.edit { it[com.trixsearch.hasikit.SHOW_HOME_TAB_KEY] = on } }
+                    },
+                    TabChoice(com.trixsearch.hasikit.ui.navigation.Screen.Library.route, t("appearance_show_library_tab"), showLibraryTab) { on ->
+                        editorScope.launch { context.themeDataStore.edit { it[com.trixsearch.hasikit.SHOW_LIBRARY_TAB_KEY] = on } }
+                    },
+                    TabChoice(com.trixsearch.hasikit.ui.navigation.Screen.Settings.route, t("appearance_show_settings_tab"), showSettingsTab) { on ->
+                        editorScope.launch { context.themeDataStore.edit { it[com.trixsearch.hasikit.SHOW_SETTINGS_TAB_KEY] = on } }
+                    }
+                ).forEach { tab ->
+                    androidx.compose.material3.FilterChip(
+                        selected = tab.visible,
+                        onClick = { Haptics.tap(); tab.set(!tab.visible) },
+                        label = { Text(tab.label) }
+                    )
+                }
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    com.trixsearch.hasikit.ui.navigation.Screen.Home.route to t("nav_home"),
+                    com.trixsearch.hasikit.ui.navigation.Screen.Library.route to t("nav_library"),
+                    com.trixsearch.hasikit.ui.navigation.Screen.Settings.route to t("nav_settings")
+                ).filter { (route, _) ->
+                    // Only VISIBLE tabs can be the default (Home always can — the
+                    // easter-egg fallback when everything is hidden).
+                    route == com.trixsearch.hasikit.ui.navigation.Screen.Home.route ||
+                        (route == com.trixsearch.hasikit.ui.navigation.Screen.Library.route && showLibraryTab) ||
+                        (route == com.trixsearch.hasikit.ui.navigation.Screen.Settings.route && showSettingsTab)
+                }.forEach { (route, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = defaultTab == route,
+                        onClick = {
+                            Haptics.tap()
+                            editorScope.launch {
+                                context.themeDataStore.edit { it[com.trixsearch.hasikit.DEFAULT_TAB_KEY] = route }
+                            }
+                        },
+                        label = { Text("${t("appearance_default_tab")}: $label") }
+                    )
                 }
             }
 
@@ -744,6 +1016,24 @@ object CastStore {
 
     fun enabled(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
         prefs[KEY] ?: false
+}
+
+/**
+ * v1.1.18: Android Auto toggle (Metrolist parity — DEFAULT OFF, like Chromecast).
+ * When off, the AndroidAutoService hands out NO session, so head units see nothing.
+ */
+object AndroidAutoStore {
+    val KEY = booleanPreferencesKey("android_auto_enabled")
+
+    fun enabled(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
+        prefs[KEY] ?: false
+
+    /** One-shot blocking read for the service's onGetSession gate (binder thread). */
+    fun blockingEnabled(context: android.content.Context): Boolean = runCatching {
+        kotlinx.coroutines.runBlocking {
+            enabled(context.settingsDataStore.data.first())
+        }
+    }.getOrDefault(false)
 }
 
 object ExternalPlayerStore {

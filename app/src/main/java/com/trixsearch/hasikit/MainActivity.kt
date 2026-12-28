@@ -75,6 +75,55 @@ val APP_FONT_KEY = stringPreferencesKey("app_font")
 // Font → Import from device). Backs the AppFont.LOCAL selection.
 val LOCAL_FONT_PATH_KEY = stringPreferencesKey("local_font_path")
 
+// ── v1.1.18 (Metrolist parity — the full Appearance option set) ──────────────
+// Palette style (seed chroma tuning — see ThemePaletteStyle).
+val PALETTE_STYLE_KEY = stringPreferencesKey("palette_style")
+// Preferred refresh rate: "system" | "max" | "90" | "120" | "144" (Hz, as string).
+val REFRESH_RATE_KEY = stringPreferencesKey("preferred_refresh_rate")
+// Display density scale, stored as a string ("1.0", "0.95", "0.9", "0.85").
+val DENSITY_SCALE_KEY = stringPreferencesKey("display_density_scale")
+// Landscape scaling — extra density reduction in landscape (more content).
+val LANDSCAPE_SCALING_KEY = booleanPreferencesKey("landscape_scaling")
+// Multiline card titles (1 ↔ 2 lines).
+val MULTILINE_TITLES_KEY = booleanPreferencesKey("multiline_titles")
+// Bottom navigation: tab visibility + the tab the app opens on launch.
+val SHOW_HOME_TAB_KEY = booleanPreferencesKey("show_home_tab")
+val SHOW_LIBRARY_TAB_KEY = booleanPreferencesKey("show_library_tab")
+val SHOW_SETTINGS_TAB_KEY = booleanPreferencesKey("show_settings_tab")
+val DEFAULT_TAB_KEY = stringPreferencesKey("default_open_tab")
+
+/** v1.1.18: video-card title lines (1 or 2) — provided app-wide via CompositionLocal. */
+val LocalMultilineTitles = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * v1.1.18 (Metrolist's RefreshRatePreference port): apply the preferred refresh
+ * rate to this window — "system" leaves it alone, "max" picks the highest
+ * supported mode, a number picks that exact Hz (or the nearest below).
+ */
+@Suppress("DEPRECATION")
+private fun android.app.Activity.applyRefreshRatePreference(mode: String) {
+    if (mode == "system") return
+    val display = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        display ?: return
+    } else {
+        @Suppress("DEPRECATION") windowManager.defaultDisplay ?: return
+    }
+    val modes = display.supportedModes
+    val requested = when (mode) {
+        "max" -> modes.maxOfOrNull { it.refreshRate } ?: return
+        else -> mode.toFloatOrNull() ?: return
+    }
+    // Exact match wins; otherwise the highest mode that does not EXCEED it.
+    val best = modes.filter { it.refreshRate <= requested + 1f }.maxByOrNull { it.refreshRate }
+        ?: modes.maxByOrNull { it.refreshRate } ?: return
+    runCatching {
+        val attrs = window.attributes
+        attrs.preferredDisplayModeId = best.modeId
+        window.attributes = attrs
+        Log.d(TAG, "refresh rate applied: ${best.refreshRate}Hz (mode ${best.modeId})")
+    }
+}
+
 // Fix NavController crash: popBackStack with stale destination ID
 // Use Screen.Home.route as the explicit popUpTo target instead of findStartDestination().id
 // which resolves to a resource ID that may not exist in the back stack after navigation
@@ -120,21 +169,35 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
      * v1.1.17: pull the shared/opened video URI out of an inbound intent.
      * ACTION_VIEW carries it in [Intent.getData]; ACTION_SEND carries it in the
      * EXTRA_STREAM extra (the share sheet contract).
+     * v1.1.18: hasikit://watchparty/&lt;CODE&gt; deep links (issue #16) are routed to
+     * the WatchPartyController instead.
      */
     private fun externalVideoFrom(intent: Intent?): android.net.Uri? {
         if (intent == null) return null
-        return when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> androidx.core.content.IntentCompat.getParcelableExtra(
+        if (intent.action == Intent.ACTION_VIEW) {
+            val data = intent.data
+            // v1.1.18: the Watch Party invite deep link — hasikit://watchparty/ABC123.
+            if (data != null && data.scheme == "hasikit" && data.host == "watchparty") {
+                data.lastPathSegment?.let { code ->
+                    com.trixsearch.hasikit.party.WatchPartyController.offerDeepLinkCode(code)
+                    Log.d(TAG, "watch-party deep link code=$code")
+                }
+                return null
+            }
+            return data
+        }
+        if (intent.action == Intent.ACTION_SEND) {
+            return androidx.core.content.IntentCompat.getParcelableExtra(
                 intent, Intent.EXTRA_STREAM, android.net.Uri::class.java
             )
-            else -> null
         }
+        return null
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // v1.1.17: another app sent us a video while Hasikit was already running.
+        // v1.1.18: watch-party deep links land here too (singleTop activity).
         externalVideoFrom(intent)?.let { uri ->
             runCatching {
                 contentResolver.takePersistableUriPermission(
@@ -239,14 +302,83 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AppLanguage.HINDI.code)
             val appLanguage = remember(appLanguageCode) { AppLanguage.fromCode(appLanguageCode) }
 
-            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle, dynamicColor = dynamicColor, appFont = appFont, localFontFile = localFontFile) {
+            // ── v1.1.18 (Metrolist parity): the new Appearance prefs ────────────
+            val paletteStyleName by themeDataStore.data
+                .map { it[PALETTE_STYLE_KEY] ?: com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE.key }
+                .collectAsStateWithLifecycle(initialValue = com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.EXPRESSIVE.key)
+            val paletteStyle = remember(paletteStyleName) {
+                com.trixsearch.hasikit.ui.theme.ThemePaletteStyle.fromKey(paletteStyleName)
+            }
+            val refreshRateMode by themeDataStore.data
+                .map { it[REFRESH_RATE_KEY] ?: "system" }
+                .collectAsStateWithLifecycle(initialValue = "system")
+            val densityScale by themeDataStore.data
+                .map { it[DENSITY_SCALE_KEY]?.toFloatOrNull() ?: 1f }
+                .collectAsStateWithLifecycle(initialValue = 1f)
+            val landscapeScaling by themeDataStore.data
+                .map { it[LANDSCAPE_SCALING_KEY] ?: false }
+                .collectAsStateWithLifecycle(initialValue = false)
+            val multilineTitles by themeDataStore.data
+                .map { it[MULTILINE_TITLES_KEY] ?: false }
+                .collectAsStateWithLifecycle(initialValue = false)
+            val showHomeTab by themeDataStore.data
+                .map { it[SHOW_HOME_TAB_KEY] ?: true }
+                .collectAsStateWithLifecycle(initialValue = true)
+            val showLibraryTab by themeDataStore.data
+                .map { it[SHOW_LIBRARY_TAB_KEY] ?: true }
+                .collectAsStateWithLifecycle(initialValue = true)
+            val showSettingsTab by themeDataStore.data
+                .map { it[SHOW_SETTINGS_TAB_KEY] ?: true }
+                .collectAsStateWithLifecycle(initialValue = true)
+            val defaultTab by themeDataStore.data
+                .map { it[DEFAULT_TAB_KEY] ?: Screen.Home.route }
+                .collectAsStateWithLifecycle(initialValue = Screen.Home.route)
+
+            // v1.1.18: the preferred refresh rate — Metrolist's
+            // applyRefreshRatePreference, applied live on every change.
+            LaunchedEffect(refreshRateMode) {
+                applyRefreshRatePreference(refreshRateMode)
+            }
+
+            // v1.1.18: display density (+ landscape scaling) — Metrolist's
+            // appearanceDensity: the user scale shrinks the UI, landscape scaling
+            // adds a further 0.9× in landscape so more content fits.
+            val systemDensity = androidx.compose.ui.platform.LocalDensity.current
+            val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val effectiveDensity = remember(densityScale, landscapeScaling, isLandscape, systemDensity.density) {
+                val landscapeFactor = if (landscapeScaling && isLandscape) 0.9f else 1f
+                androidx.compose.ui.unit.Density(
+                    systemDensity.density * densityScale * landscapeFactor,
+                    systemDensity.fontScale
+                )
+            }
+
+            HasikitTheme(appTheme = appTheme, accent = accentTint, style = themeStyle, dynamicColor = dynamicColor, appFont = appFont, localFontFile = localFontFile, paletteStyle = paletteStyle) {
                 androidx.compose.runtime.CompositionLocalProvider(
-                    com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage
+                    com.trixsearch.hasikit.util.LocalAppLanguage provides appLanguage,
+                    LocalMultilineTitles provides multilineTitles,
+                    androidx.compose.ui.platform.LocalDensity provides effectiveDensity
                 ) {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
                 val showBottomBar = currentRoute !in HIDE_BOTTOM_NAV_ROUTES
+
+                // v1.1.18 (Metrolist parity — "default open tab"): the app opens
+                // on the tab chosen in Appearance → Navigation (one-shot, after
+                // the graph settles; Home stays the graph's start destination).
+                var defaultTabApplied by remember { androidx.compose.runtime.mutableStateOf(false) }
+                LaunchedEffect(defaultTab) {
+                    if (!defaultTabApplied && defaultTab != Screen.Home.route) {
+                        defaultTabApplied = true
+                        navController.navigate(defaultTab) {
+                            popUpTo(Screen.Home.route) { inclusive = true }
+                        }
+                    } else if (!defaultTabApplied) {
+                        defaultTabApplied = true
+                    }
+                }
 
                 // v1.1.9 — MODULE 3: startup crash prompt. The interceptor in
                 // HasikitApp persisted has_pending_crash on the previous run; ask the
@@ -256,6 +388,35 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 com.trixsearch.hasikit.util.CrashPromptDialog(
                     telegramClientService = telegramClientService
                 )
+
+                // v1.1.18 Watch Party (issue #16): my roster name follows the
+                // logged-in Telegram user; a hasikit://watchparty/<CODE> deep link
+                // connects and opens the room's video in the player.
+                LaunchedEffect(Unit) {
+                    telegramAuthRepository.authState.collect { state ->
+                        val user = (state as? com.trixsearch.hasikit.telegram.domain.model.AuthState.Authenticated)?.user
+                        if (!user?.firstName.isNullOrBlank()) {
+                            com.trixsearch.hasikit.party.WatchPartyController.myDisplayName = user!!.firstName
+                        }
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    com.trixsearch.hasikit.party.WatchPartyController.pendingJoinCode.collect { code ->
+                        if (code != null) {
+                            com.trixsearch.hasikit.party.WatchPartyController.consumeDeepLinkCode()
+                            com.trixsearch.hasikit.party.WatchPartyController.joinParty(
+                                code,
+                                com.trixsearch.hasikit.party.WatchPartyController.myDisplayName
+                            ) { ok, videoId, _ ->
+                                if (ok && videoId.isNotBlank()) {
+                                    runOnUiThread {
+                                        navController.navigate(Screen.Player.createRoute(videoId))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Navigate to external video player if launched via ACTION_VIEW /
                 // ACTION_SEND from another app (v1.1.17: SEND = share sheet too).
@@ -305,11 +466,16 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                 windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
                             ) {
                                 // v1.1.2: translated bottom navigation labels
-                                val items = listOf(
-                                    Triple(Screen.Home, com.trixsearch.hasikit.util.t("nav_home"), Icons.Default.Home),
-                                    Triple(Screen.Library, com.trixsearch.hasikit.util.t("nav_library"), Icons.Default.VideoLibrary),
-                                    Triple(Screen.Settings, com.trixsearch.hasikit.util.t("nav_settings"), Icons.Default.Settings)
-                                )
+                                // v1.1.18 (Metrolist parity — navigation settings):
+                                // tabs are data-driven — each can be hidden from
+                                // Appearance → Navigation (all three hidden keeps
+                                // Home as an easter-egg fallback, like Metrolist).
+                                val items = buildList {
+                                    if (showHomeTab) add(Triple(Screen.Home, com.trixsearch.hasikit.util.t("nav_home"), Icons.Default.Home))
+                                    if (showLibraryTab) add(Triple(Screen.Library, com.trixsearch.hasikit.util.t("nav_library"), Icons.Default.VideoLibrary))
+                                    if (showSettingsTab) add(Triple(Screen.Settings, com.trixsearch.hasikit.util.t("nav_settings"), Icons.Default.Settings))
+                                    if (isEmpty()) add(Triple(Screen.Home, com.trixsearch.hasikit.util.t("nav_home"), Icons.Default.Home))
+                                }
                                 items.forEach { (screen, label, icon) ->
                                     val selected = navBackStackEntry?.destination?.hierarchy
                                         ?.any { it.route == screen.route } == true

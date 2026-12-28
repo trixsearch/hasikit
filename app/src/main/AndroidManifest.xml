@@ -98,6 +98,21 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- v1.1.18 (Metrolist parity, DEFAULT OFF): Android Auto — browse and
+             play the AUDIO of downloaded videos on Auto head units. The toggle
+             (Player Settings → Android Auto) gates the session in onGetSession. -->
+        <service
+            android:name=".auto.AndroidAutoService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- v1.1.4: Pause / Stop actions on the download notification →
              DownloadActionReceiver delegates to HasikitDownloadManager. No
              intent-filter (explicit intents only from the notification actions). -->
@@ -160,6 +175,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
                 <data android:mimeType="application/x-matroska" />
+            </intent-filter>
+            <!-- v1.1.18 Watch Party (issue #16): deep link hasikit://watchparty/&lt;CODE&gt; —
+                 an invite link opens Hasikit with the join code pre-filled. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="hasikit" android:host="watchparty" />
             </intent-filter>
         </activity>
 

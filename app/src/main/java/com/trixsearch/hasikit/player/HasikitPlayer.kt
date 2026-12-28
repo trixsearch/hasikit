@@ -548,15 +548,77 @@ class HasikitPlayer @Inject constructor(
         Log.d(TAG, "[SUBTITLE] local subtitle applied, resuming from ${pos}ms")
     }
 
-    fun pause() { livePlayer()?.pause(); Log.d(TAG, "[PAUSE] pos=${livePlayer()?.currentPosition}ms") }
-    fun resume() { livePlayer()?.play(); Log.d(TAG, "[RESUME] pos=${livePlayer()?.currentPosition}ms") }
+    // ── v1.1.18 Watch Party (issue #16): role-based playback-control lock ───────
+    //
+    // A WATCHER's play/pause/seek/speed controls must be locked ("their playback
+    // controls are locked", UI-locking acceptance criterion). Rather than chasing
+    // every UI path (gesture drags, the seek bar, tap-to-seek, the center
+    // buttons), the lock lives HERE — every playback-control entry point checks
+    // it once. Remote sync commands from the WatchPartyController run with
+    // [partySyncing] = true and pass through untouched (the issue's isSyncing
+    // anti-echo flag). Local volume / brightness / subtitles are NOT routed
+    // through these methods and stay independent, exactly per the spec.
+    @Volatile var partyWatchLock = false
+        private set
+    @Volatile private var partySyncing = false
+
+    /** Set by the WatchPartyController: true while I am a WATCHER in an active room. */
+    fun setPartyWatchLock(locked: Boolean) {
+        partyWatchLock = locked
+    }
+
+    /** Set by the controller around REMOTE command application (anti-echo). */
+    fun setPartySyncing(syncing: Boolean) {
+        partySyncing = syncing
+    }
+
+    /** Fired after every SUCCESSFUL local playback control while a party is live —
+     *  the controller republishes the state instantly (the 1-2 s sync budget). */
+    var partyControlListener: (() -> Unit)? = null
+
+    private fun partyControlBlocked(): Boolean {
+        if (!partyWatchLock || partySyncing) return false
+        // The issue's UX spec: "Watchers attempting to touch the seek bar should
+        // see a toast: 'Only the Host can control playback.'"
+        runCatching {
+            val code = context.getSharedPreferences("hasikit_lang_prefs", android.content.Context.MODE_PRIVATE)
+                .getString("app_language_code", "hi") ?: "hi"
+            android.widget.Toast.makeText(
+                context,
+                com.trixsearch.hasikit.util.tStatic(
+                    com.trixsearch.hasikit.util.AppLanguage.fromCode(code),
+                    "watch_party_host_only"
+                ),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+        return true
+    }
+
+    private fun afterLocalControl() {
+        if (!partySyncing) partyControlListener?.invoke()
+    }
+
+    fun pause() {
+        if (partyControlBlocked()) return
+        livePlayer()?.pause(); Log.d(TAG, "[PAUSE] pos=${livePlayer()?.currentPosition}ms")
+        afterLocalControl()
+    }
+
+    fun resume() {
+        if (partyControlBlocked()) return
+        livePlayer()?.play(); Log.d(TAG, "[RESUME] pos=${livePlayer()?.currentPosition}ms")
+        afterLocalControl()
+    }
 
     // Video completion — restart from beginning (YouTube-style: press play after end = restart)
     fun restartFromBeginning() {
+        if (partyControlBlocked()) return
         Log.d(TAG, "[RESTART] seeking to 0 and playing")
         _isEnded.value = false
         livePlayer()?.seekTo(0L)
         livePlayer()?.play()
+        afterLocalControl()
     }
 
     // Stops playback and resets media without destroying the ExoPlayer instance
@@ -580,6 +642,7 @@ class HasikitPlayer @Inject constructor(
 
     // Bug fix #6: seekTo — log duration, currentPosition, and targetSeekPosition for every seek
     fun seekTo(position: Long) {
+        if (partyControlBlocked()) return
         val player = livePlayer() ?: run { Log.w(TAG, "[SEEK] skipped — no live player"); return }
         val dur = player.duration.coerceAtLeast(0L)
         val clamped = position.coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
@@ -591,6 +654,7 @@ class HasikitPlayer @Inject constructor(
             Player.STATE_READY, Player.STATE_ENDED -> {
                 player.seekTo(clamped)
                 Log.d(TAG, "[SEEK] immediate seek executed to ${clamped}ms")
+                afterLocalControl()
             }
             Player.STATE_BUFFERING, Player.STATE_IDLE -> {
                 // Defer seek until STATE_READY — seeking before ready restarts from 0
@@ -609,9 +673,11 @@ class HasikitPlayer @Inject constructor(
     }
 
     fun setSpeed(speed: Float) {
+        if (partyControlBlocked()) return
         _playbackSpeed.value = speed
         livePlayer()?.playbackParameters = PlaybackParameters(speed)
         Log.d(TAG, "[SPEED] $speed")
+        afterLocalControl()
     }
 
     fun cycleRepeatMode() {

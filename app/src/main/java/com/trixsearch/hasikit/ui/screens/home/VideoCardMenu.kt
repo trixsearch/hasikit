@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,6 +34,9 @@ import com.trixsearch.hasikit.util.Formatters
 import com.trixsearch.hasikit.util.t
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.map
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -56,6 +60,10 @@ import java.io.File
  * Player…) with one tap instead of being stuck.
  */
 const val SAVE_FOR_LATER_TITLE = "रक्षणम् (Save For Later)"
+
+// v1.1.18: Speed Dial pin action titles (Metrolist parity).
+const val PIN_SPEED_DIAL_TITLE = "स्पीड डायल में पिन करें (Pin)"
+const val UNPIN_SPEED_DIAL_TITLE = "स्पीड डायल से हटाएँ (Unpin)"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoActionsSheet(
@@ -76,6 +84,13 @@ fun VideoActionsSheet(
     onSaveToGallery: () -> Unit
 ) {
     val context = LocalContext.current
+    // v1.1.18 (Metrolist Speed Dial parity): the pin state is SELF-CONTAINED —
+    // the sheet reads the store directly, so every card that opens this sheet
+    // (home, gallery, folder) gets the pin action without param threading (DRY).
+    val pinScope = androidx.compose.runtime.rememberCoroutineScope()
+    val pinnedIds by com.trixsearch.hasikit.util.SpeedDialStore.flow(context)
+        .collectAsState(initial = emptySet())
+    val isPinnedToSpeedDial = video.id in pinnedIds
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             // Title + metadata (duration + file size — PDF requested both in the menu)
@@ -109,6 +124,14 @@ fun VideoActionsSheet(
 
             SheetAction(Icons.Default.PlayCircle, "Play") { onDismiss(); onPlay() }
             SheetAction(Icons.Default.Info, "View Info (channel info above this file)") { onDismiss(); onInfo() }
+            // v1.1.18 (Metrolist Speed Dial parity): pin to the Home quick row.
+            SheetAction(
+                if (isPinnedToSpeedDial) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                if (isPinnedToSpeedDial) UNPIN_SPEED_DIAL_TITLE else PIN_SPEED_DIAL_TITLE
+            ) {
+                onDismiss()
+                pinScope.launch { com.trixsearch.hasikit.util.SpeedDialStore.toggle(context, video.id) }
+            }
             // v1.1.6: ONE action — रक्षणम् (Save For Later). Same title in both states
             // (request: "put the exact same title"); only the bookmark icon flips filled/outline.
             SheetAction(

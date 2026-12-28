@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.1.18: Android Auto media support declaration (browse + play downloaded
+     videos' audio on head units; gated by the in-app toggle, default OFF). -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

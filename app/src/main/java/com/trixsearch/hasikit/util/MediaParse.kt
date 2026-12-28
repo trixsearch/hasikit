@@ -84,6 +84,14 @@ object MediaParse {
     private val SPECIAL_TOKEN = Regex("""(?i)\bspecial\b""")
     /** Year: 1920-2049 standalone (resolutions end with 'p', sizes have KB/MB). */
     private val YEAR_TOKEN = Regex("""\b(19[2-9]\d|20[0-4]\d)\b""")
+    /**
+     * v1.1.18: a year GLUED to the title with no space — "Pushpa2020 hin 1080p.mkv".
+     * The word-boundary YEAR_TOKEN cannot see "2020" there, so the two spellings of
+     * ONE movie normalized differently ("pushpa2020" vs "pushpa" + year 2020) and a
+     * single movie became TWO Samuh folders and TWO Naveen cards. This splits a
+     * letter-adjacent year at a word edge so both spellings parse identically.
+     */
+    private val GLUED_YEAR = Regex("""([^\p{N}\s])(19[2-9]\d|20[0-4]\d)(?=\s|$|[^\p{L}\p{N}])""")
     private val RESOLUTION = Regex("""(?i)\b(2160p|1440p|1080p|720p|576p|480p|360p|240p|4k|uhd)\b""")
     private val SOURCE_TAG = Regex(
         """(?i)\b(web[\s._-]?dl|web[\s._-]?rip|hd[\s._-]?rip|blu[\s._-]?ray|br[\s._-]?rip|hdtv|tvhd|dvdrip|dvd|\bhq\b|\bnf\b|ds4k|amzn|dsnp|hotstar|jeeo)\b"""
@@ -156,24 +164,37 @@ object MediaParse {
     // word is a stopword, e.g. "The Movie.mkv" / "Video.mp4"), which crash-looped
     // Home/Samuh/Naveen rendering. Optional wraps the null so misses are cached too.
     private val metaCache = ConcurrentHashMap<String, Optional<Meta>>()
-    private fun cacheKey(fileName: String, caption: String, infoText: String) =
-        "$fileName\u0000$caption\u0000$infoText"
 
     /**
      * Parse one media record. Returns null when nothing title-like can be
      * extracted (caller keeps such items un-clustered).
+     *
+     * v1.1.18: [seasonHint] — the uploader's SEASON/QUALITY marker line above the
+     * files (the sticker-or-text format: "<line sticker> / info / SEASON 1 / files").
+     * It only applies when the filename itself carries no SxxExx/season token.
      */
-    fun parse(fileName: String, caption: String? = null, infoText: String? = null): Meta? {
+    fun parse(
+        fileName: String,
+        caption: String? = null,
+        infoText: String? = null,
+        seasonHint: Int? = null
+    ): Meta? {
         val rawName = fileName.substringBeforeLast('.').trim()
         if (rawName.isBlank()) return null
-        val key = cacheKey(rawName, caption.orEmpty(), infoText.orEmpty())
+        val key = cacheKey(rawName, caption.orEmpty(), infoText.orEmpty(), seasonHint)
         metaCache[key]?.let { return it.orElse(null) }
-        val meta = parseUncached(rawName, caption.orEmpty(), infoText.orEmpty())
+        val meta = parseUncached(rawName, caption.orEmpty(), infoText.orEmpty(), seasonHint)
         metaCache[key] = Optional.ofNullable(meta)
         return meta
     }
 
-    private fun parseUncached(name: String, caption: String, infoText: String): Meta? {
+    private fun cacheKey(fileName: String, caption: String, infoText: String, seasonHint: Int?): String =
+        "$fileName\u0000$caption\u0000$infoText\u0000${seasonHint ?: '-'}"
+
+    private fun parseUncached(rawName: String, caption: String, infoText: String, seasonHint: Int? = null): Meta? {
+        // v1.1.18: split glued years FIRST ("Pushpa2020" → "Pushpa 2020") so the
+        // title/year extraction below sees the same tokens as the spaced spelling.
+        val name = GLUED_YEAR.replace(rawName, "$1 $2")
         // 1. Combine filename + caption (caption fields override ambiguous tokens).
         val combined = "$name\n$caption"
         val scanText = "$combined\n$infoText"
@@ -228,6 +249,10 @@ object MediaParse {
         if (season == null && infoText.isNotBlank()) {
             SEASON_HEADER.find(infoText)?.let { season = it.groupValues[1].toIntOrNull() }
         }
+        // v1.1.18: the uploader's season/quality MARKER line (sticker-or-text
+        // format) — the last resort when neither the filename nor the info text
+        // names a season.
+        if (season == null && seasonHint != null) season = seasonHint
         if (infoText.isNotBlank() && SPECIAL_HEADER.containsMatchIn(infoText) &&
             SEASON_HEADER.find(infoText) == null && season == null
         ) {

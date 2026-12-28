@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Cast
@@ -175,6 +176,8 @@ fun PlayerScreen(
     onOpenFeedback: (() -> Unit)? = null,
     // v1.1.7 (issue #15 pt.7): hand the video to an external player app.
     onOpenInExternal: (() -> Unit)? = null,
+    // v1.1.18 Watch Party: opens another videoId (the host switched the video).
+    onOpenVideoId: (String) -> Unit = {},
     onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
@@ -206,6 +209,9 @@ fun PlayerScreen(
     // pins the controls on screen so they never auto-hide mid-interaction.
     var controlsPinned by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    // v1.1.18 Watch Party (issue #16): the Create/Join sheet + the live room state.
+    var showWatchPartySheet by remember { mutableStateOf(false) }
+    val watchPartyPhase by com.trixsearch.hasikit.party.WatchPartyController.phase.collectAsState()
     var fitMode by remember { mutableStateOf(VideoFitMode.FIT) }
     var fitOverlayText by remember { mutableStateOf<String?>(null) }
     // v1.1.14: localized aspect labels resolved IN COMPOSITION (t() is composable);
@@ -262,6 +268,35 @@ fun PlayerScreen(
     }
     DisposableEffect(Unit) {
         onDispose { equalizerController.release() }
+    }
+
+    // v1.1.18 Watch Party (issue #16): attach THIS player to the party session —
+    // the controller locks watcher controls at the player level, follows host
+    // video switches, and surfaces notices as toasts. Detached on dispose.
+    // (t() is composable — the notice strings resolve HERE, before the effect.)
+    val partyHostOnlyMsg = t("watch_party_host_only")
+    val partyHostLeftMsg = t("watch_party_host_left")
+    val partyKickedMsg = t("watch_party_kicked")
+    DisposableEffect(Unit) {
+        val party = com.trixsearch.hasikit.party.WatchPartyController
+        party.attachPlayer(player)
+        party.onNotice = { key ->
+            val msg = when (key) {
+                "host_only" -> partyHostOnlyMsg
+                "host_left" -> partyHostLeftMsg
+                "kicked" -> partyKickedMsg
+                else -> key
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        party.onNavigateToVideo = { targetVideoId ->
+            if (targetVideoId != videoId) onOpenVideoId(targetVideoId)
+        }
+        onDispose {
+            party.onNotice = null
+            party.onNavigateToVideo = null
+            party.detachPlayer(player)
+        }
     }
 
     // W9 fix: controls auto-hide after CONTROLS_HIDE_DELAY, reset by any interaction
@@ -812,9 +847,25 @@ fun PlayerScreen(
                 .zIndex(6f)
         )
 
+        // v1.1.18 (request: "clicking a file plays it directly, but until it
+        // starts show that the video is loading with a progress bar and a
+        // percentage of how much is loaded"): the center loader now covers the
+        // WHOLE load window — async URL resolution (before the player even
+        // buffers) AND ExoPlayer buffering — and shows "Loading… X%" with the
+        // live buffered percentage while the stream fills.
+        var loadPercent by remember { mutableStateOf(0) }
+        LaunchedEffect(isBuffering, playerInitialized) {
+            if (isBuffering || !playerInitialized) {
+                while (true) {
+                    loadPercent = player.getBufferedPercentage()
+                    delay(250)
+                }
+            }
+        }
         BufferingIndicator(
-            isBuffering = isBuffering,
+            isBuffering = isBuffering || !playerInitialized,
             errorVisible = error != null,
+            percent = if (isBuffering || !playerInitialized) loadPercent else 0,
             modifier = Modifier.align(Alignment.Center)
         )
 
@@ -964,6 +1015,9 @@ fun PlayerScreen(
                         equalizerController = equalizerController,
                         onBack = onBack,
                         onTogglePlay = {
+                            // v1.1.18 Watch Party: the PLAYER blocks watcher controls
+                            // (toast "only the Host can control playback") — every
+                            // control path funnels through the same lock.
                             when {
                                 isEnded -> player.restartFromBeginning()
                                 isPlaying -> player.pause()
@@ -999,6 +1053,9 @@ fun PlayerScreen(
                         },
                         onSpeedSheet = { showSpeedSheet = true },
                         onResetZoom = { videoScale = 1f },
+                        // v1.1.18 Watch Party (issue #16): the groups-icon button in
+                        // the top bar opens the Create/Join sheet.
+                        onWatchParty = { showWatchPartySheet = true },
                         hasNextInQueue = queue.isNotEmpty(),
                         onPlayNext = { queue.firstOrNull()?.let(onPlayVideo) },
                         durationState = durationState,
@@ -1067,6 +1124,49 @@ fun PlayerScreen(
                 currentSpeed = playbackSpeed,
                 onSpeedSelected = { speed -> player.setSpeed(speed); showSpeedSheet = false },
                 onDismiss = { showSpeedSheet = false }
+            )
+        }
+
+        // v1.1.18 Watch Party (issue #16, "संगम दृश्य"): the floating room chip —
+        // code + participant count; tap reopens the sheet (roster, crown, leave).
+        when (val wp = watchPartyPhase) {
+            is com.trixsearch.hasikit.party.WatchPartyController.Phase.Active -> {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(top = 4.dp, end = 8.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .clickable { showWatchPartySheet = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Default.Group,
+                        contentDescription = t("watch_party_title"),
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${wp.code} · ${wp.members.size}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                    )
+                }
+            }
+            else -> Unit
+        }
+
+        // The Watch Party sheet itself.
+        if (showWatchPartySheet) {
+            WatchPartySheet(
+                player = player,
+                videoId = videoId,
+                videoTitle = title,
+                myName = com.trixsearch.hasikit.party.WatchPartyController.myDisplayName,
+                onDismiss = { showWatchPartySheet = false }
             )
         }
     }

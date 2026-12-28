@@ -314,12 +314,39 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         }
 
         // Split the page: videos and info posts, each with their position.
+        // v1.1.18 (the uploader's STICKER FORMAT, from the user's own description:
+        //   "<line sticker> / movie info + IMDb link / SEASON-or-QUALITY sticker /
+        //    [Hindi text] / files… / <line sticker>"):
+        //  - a LINE STICKER opens a new upload BLOCK — where one movie's upload
+        //    starts and the previous one ends;
+        //  - a SHORT text line ("SEASON 1", "सीज़न 3", "S2", "720p") announces the
+        //    season for every file below it, until the next sticker boundary —
+        //    even when the line is too short/doesn't NAME the file (so the
+        //    InfoMatcher name-gate rejects it as info-text, the hint still flows).
+        var blockIndex = 0
+        var seasonHint: Int? = null
         val videos = mutableListOf<Pair<Int, TelegramMedia>>()      // index → media
         val infos = mutableListOf<Triple<Int, String, String?>>()   // index → (text, url)
         page.messages.forEachIndexed { idx, msg ->
-            val info = extractInfoFromMessage(msg)
-            if (info != null) infos += Triple(idx, info.first, info.second)
-            else msg.toTelegramMedia(chatId)?.let { videos += idx to it }
+            when (val content = msg.content) {
+                is TdApi.MessageSticker -> {
+                    blockIndex++
+                    seasonHint = null // a new block never inherits the old season
+                }
+                is TdApi.MessageText -> {
+                    extractInfoFromMessage(msg)?.let { info ->
+                        infos += Triple(idx, info.first, info.second)
+                    }
+                    if (content.text.text.length <= 40) {
+                        com.trixsearch.hasikit.util.MediaParse
+                            .seasonHintFromText(content.text.text)?.let { seasonHint = it }
+                    }
+                }
+                else -> msg.toTelegramMedia(chatId)?.let { m ->
+                    videos += idx to if (seasonHint != null || blockIndex > 0)
+                        m.copy(seasonHint = seasonHint, blockIndex = blockIndex) else m
+                }
+            }
         }
 
         // Does the (index, text, url) info post NAME this media file?

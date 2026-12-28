@@ -36,5 +36,9 @@ data class Video(
     // v1.1.17 SRT: where the downloaded .srt landed beside the video file (set by
     // DownloadWorker once the companion download finishes). The player attaches
     // it automatically so it shows in the subtitle picker.
-    val subtitlePath: String? = null
+    val subtitlePath: String? = null,
+    // v1.1.18 (uploader's sticker/mark format): the SEASON announced by the marker
+    // line above this file in the channel ("SEASON 1" text/sticker). Used by
+    // MediaGrouping only when the file name itself carries no season token.
+    val seasonHint: Int? = null
 )

@@ -21,5 +21,12 @@ data class TelegramMedia(
     val infoUrl: String? = null,
     // v1.1.17 SRT: true for .srt subtitle documents — they are NOT playable videos;
     // the feed uses them as companion subtitles for matching files (SubtitleMatcher).
-    val isSubtitle: Boolean = false
+    val isSubtitle: Boolean = false,
+    // v1.1.18 (uploader's sticker/mark format): the SEASON the nearest marker line
+    // above this file announced ("<line sticker> / info / SEASON 1 / files") — null
+    // when no marker (or the file name itself already carries the season).
+    val seasonHint: Int? = null,
+    // v1.1.18: which sticker-delimited upload BLOCK this file belongs to (line
+    // stickers separate consecutive uploads). 0 = no stickers seen yet.
+    val blockIndex: Int = 0
 )

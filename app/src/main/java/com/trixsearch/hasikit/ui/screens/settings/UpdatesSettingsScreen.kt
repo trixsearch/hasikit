@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Launch
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.IosShare
@@ -425,14 +426,22 @@ private fun ReleaseNotesSheet(
     isCurrent: Boolean,
     onDismiss: () -> Unit
 ) {
+    // v1.1.18 (request: "when we scroll the changes the popup covers the whole
+    // screen in Metrolist; in Hasikit it only stays halfway"): skipPartiallyExpanded
+    // makes the sheet open at FULL expansion — no half-height stop — so long
+    // changelogs read like Metrolist's. The old 460 dp cap is gone too.
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true
+    )
+    val context = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
@@ -472,11 +481,36 @@ private fun ReleaseNotesSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 lineHeight = 20.sp
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
+            // v1.1.18 (request: "in the last it says full changelog, I want that
+            // thing too") — Metrolist's footer link to the complete release
+            // history on GitHub, at the very end of the notes.
+            TextButton(
+                onClick = {
+                    runCatching {
+                        val open = android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://github.com/trixsearch/hasikit/releases")
+                        )
+                        context.startActivity(open)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.AutoMirrored.Filled.OpenInNew,
+                    null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(t("changelog_full_link"), color = MaterialTheme.colorScheme.primary)
+            }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) { Text(t("got_it")) }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

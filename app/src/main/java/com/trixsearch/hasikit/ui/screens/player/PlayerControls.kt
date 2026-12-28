@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -155,7 +156,9 @@ fun BoxScope.PlayerControls(
     // open (AV / equalizer / jump-to-time / sleep) so PlayerScreen disables the
     // controls auto-hide ("when someone interact with any items like equaliser or
     // anything in the player, it should not disappear on that time").
-    onPinControls: (Boolean) -> Unit = {}
+    onPinControls: (Boolean) -> Unit = {},
+    // v1.1.18 Watch Party (issue #16): opens the Create/Join party sheet.
+    onWatchParty: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -244,6 +247,11 @@ fun BoxScope.PlayerControls(
             .collectAsState(initial = false)
         if (castBetaEnabled) {
             CastRouteButton(player = player)
+        }
+        // v1.1.18 Watch Party (issue #16, "संगम दृश्य"): the groups icon in the top
+        // bar — Create Party (host) or join with a 6-character code (watcher).
+        IconButton(onClick = { Haptics.tap(); onWatchParty() }) {
+            Icon(Icons.Default.Group, t("watch_party_title"), tint = Color.White, modifier = Modifier.size(20.dp))
         }
         if (PlayerControl.ROTATE in enabledControls) {
             IconButton(onClick = { Haptics.tap(); onRotate() }) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }

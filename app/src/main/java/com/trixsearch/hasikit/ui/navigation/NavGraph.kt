@@ -371,6 +371,12 @@ fun NavGraph(
                             externalPlayerPackage.ifBlank { null }
                         )
                     },
+                    // v1.1.18 Watch Party: the host switched the video — open it.
+                    onOpenVideoId = { targetId ->
+                        navController.navigate(Screen.Player.createRoute(targetId)) {
+                            popUpTo(Screen.Player.route) { inclusive = true }
+                        }
+                    },
                     onBack = { navController.popBackStack() }
                 )
             } else {

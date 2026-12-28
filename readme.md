@@ -157,6 +157,17 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Vibration intensity shows ONLY while touch vibration is ON (v1.1.17) | ✅ Done |
 | About keeps a single Release badge (the Updates badge opened the same screen) (v1.1.17) | ✅ Done |
 | Library LOCAL tab removed — device videos open straight from the system "Open with" / share sheet, the VLC model (v1.1.17) | ✅ Done |
+| **संगम दृश्य Watch Party (issue #16)** — host/co-host/watcher roles, 6-char room codes, encrypted (AES-GCM) sync over free public MQTT brokers (no server, no account), play/pause/seek/speed sync within 1-2 s, drift correction, watcher control lock with the host-only toast, host election on disconnect, deep links (hasikit://watchparty/CODE), roster UI with crown + Co-Host management (v1.1.18) | ✅ Done |
+| Samuh folders open with a Netflix/Hotstar-style HERO — poster (IMDb art or Telegram thumbnail), title/year/badges, the channel's About text and a View-Info button; per-file thumbnails and the full long-press action menu inside folders (v1.1.18) | ✅ Done |
+| View Info loads the movie POSTER from the IMDb link (same fetcher as folder posters) (v1.1.18) | ✅ Done |
+| Uploader sticker-format detection — line stickers delimit upload blocks and short SEASON marker texts ("SEASON 1", "सीज़न 3") assign seasons to files whose names carry none (v1.1.18) | ✅ Done |
+| Glued-year title fix — "Pushpa2020" and "2020 Pushpa" now parse to ONE movie (one Samuh folder, one Naveen card); search-opened folders never come up empty anymore (the jinn-wedding bug: wrong origin list + dropped fileName in the search pipeline, both fixed) (v1.1.18) | ✅ Done |
+| Player loading indicator with live percentage — "Loading… X%" covers URL resolution AND buffering, with a thin VLC-style progress line (v1.1.18) | ✅ Done |
+| Search: channels never duplicate (@username + numeric id seeds deduped by resolved chat), recent searches record ONLY real submits (IME Search key / chip taps), the search box is a Metrolist-style filled pill (v1.1.18) | ✅ Done |
+| Metrolist-parity Appearance — palette style (Tonal Spot/Vibrant/Expressive/Monochrome/Neutral), preferred refresh rate, display density, landscape scaling, multiline titles, navigation (tab visibility + default open tab) (v1.1.18) | ✅ Done |
+| स्पीड डायल Speed Dial (Metrolist) — long-press any video → pin; a Home quick row with a Surprise tile that plays a random video (v1.1.18) | ✅ Done |
+| Silent auto-install on Android 12+ (Metrolist's setRequireUserAction approach) + full-screen changelog sheet with a "Full changelog" link (v1.1.18) | ✅ Done |
+| Android Auto (BETA, default OFF like Chromecast) — MediaLibraryService exposing downloaded videos' audio to Auto head units (v1.1.18) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---
@@ -210,6 +221,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Audio track selection (multi-track videos)
 - Subtitle track selection (embedded) + external subtitle loading (.srt, .ass, .vtt, .sub)
 - SRT companion subtitles (v1.1.17): channel .srt files match movies by exact base name or the same runtime, download automatically beside the video (VLC sidecar naming) and appear in the subtitle picker by their file name
+- Watch Party संगम दृश्य (v1.1.18, issue #16): create a room from the player's groups icon or join with a 6-char code / hasikit://watchparty deep link — host-controlled synchronized playback over free public MQTT brokers, AES-GCM encrypted, with drift correction, role management and a watcher control lock
 - Subtitle appearance fully customizable (Player Settings → Subtitle Appearance): background on/off with color + opacity, corner radius, TEXT BORDER (an auto-contrast stroke outline around the letters, strength 1–6 dp), drop shadow instead of background, text color, font scale — with a real-time live preview; cues render through a Compose overlay shared with the preview
 - Aspect ratio cycling: Fit, Fill, Stretch, 16:9, 4:3, Zoom
 - Pinch-to-zoom (0.5x–3x) with Reset Zoom — zoom no longer trips the brightness gesture (multi-touch guard keeps the screen lit while scaling)

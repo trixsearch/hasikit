@@ -46,13 +46,17 @@ import androidx.compose.ui.unit.sp
  * v1.1.4 fix ("I see a light line over search bar"): the tonal elevation tint
  * overlay + shadow elevation painted a faint horizontal highlight edge on the
  * translucent pill — both removed; focus feedback is the scale + underlay only.
+ * v1.1.18 (Metrolist parity): IME SEARCH action — pressing the keyboard's search
+ * key SUBMITS the query (onSubmit). Submitting is the only moment a recent-search
+ * entry is written; plain typing previews without recording.
  */
 @Composable
 fun PixelSearchBar(
     value: String,
     onValueChange: (String) -> Unit,
     hint: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSubmit: ((String) -> Unit)? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -96,6 +100,20 @@ fun PixelSearchBar(
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 interactionSource = interaction,
+                keyboardOptions = if (onSubmit != null) {
+                    androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                    )
+                } else {
+                    androidx.compose.foundation.text.KeyboardOptions.Default
+                },
+                keyboardActions = if (onSubmit != null) {
+                    androidx.compose.foundation.text.KeyboardActions(
+                        onSearch = { onSubmit(value) }
+                    )
+                } else {
+                    androidx.compose.foundation.text.KeyboardActions.Default
+                },
                 modifier = Modifier
                     .weight(1f)
                     .background(Brush.linearGradient(

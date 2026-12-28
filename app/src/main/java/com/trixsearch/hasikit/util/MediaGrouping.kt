@@ -99,6 +99,14 @@ object MediaGrouping {
         fun uploadDateOf(item: T): Int
         fun sizeOf(item: T): Long
         fun hasThumbnail(item: T): Boolean
+        /**
+         * v1.1.18 (sticker/mark format): the uploader's SEASON marker line above
+         * the file ("<line sticker> / info / SEASON 1 sticker-or-text / files") —
+         * parsed by [MediaParse.seasonHintFromText] at the repository layer and
+         * used ONLY when the file name itself carries no season token. Default
+         * null keeps every existing call site unchanged.
+         */
+        fun seasonHintOf(item: T): Int? = null
     }
 
     /**
@@ -111,7 +119,8 @@ object MediaGrouping {
 
         val parsed = items.mapNotNull { item ->
             MediaParse.parse(
-                inputs.nameOf(item), inputs.captionOf(item), inputs.infoTextOf(item)
+                inputs.nameOf(item), inputs.captionOf(item), inputs.infoTextOf(item),
+                inputs.seasonHintOf(item)
             )?.let { Parsed(item, it) }
         }
 

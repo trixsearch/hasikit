@@ -75,18 +75,21 @@ enum class ThemeStyle(val key: String) {
     }
 }
 
-private fun darkScheme(accent: AccentTint): ColorScheme {
+private fun darkScheme(accent: AccentTint, paletteStyle: ThemePaletteStyle = ThemePaletteStyle.EXPRESSIVE): ColorScheme {
+    val primary = tuneSeed(AccentPalette.primary(accent), paletteStyle)
+    val secondary = tuneSeed(AccentPalette.secondary(accent), paletteStyle)
+    val tertiary = tuneSeed(AccentPalette.tertiary(accent), paletteStyle)
     val base = AccentPalette.darkBackground(accent)
     return darkColorScheme(
-        primary = AccentPalette.primary(accent),
+        primary = primary,
         onPrimary = if (accent == AccentTint.AMBER || accent == AccentTint.ORANGE) Color(0xFF1A1200) else PixelWhite,
         primaryContainer = AccentPalette.darkSurfaceVariant(accent),
         onPrimaryContainer = AccentPalette.darkOnSurface(accent),
-        secondary = AccentPalette.secondary(accent),
+        secondary = secondary,
         onSecondary = PixelWhite,
-        secondaryContainer = AccentPalette.primary(accent).copy(alpha = 0.28f),
+        secondaryContainer = primary.copy(alpha = 0.28f),
         onSecondaryContainer = AccentPalette.darkOnSurface(accent),
-        tertiary = AccentPalette.tertiary(accent),
+        tertiary = tertiary,
         onTertiary = PixelBlack,
         background = base,
         onBackground = PixelWhite,
@@ -100,29 +103,34 @@ private fun darkScheme(accent: AccentTint): ColorScheme {
     )
 }
 
-private fun lightScheme(accent: AccentTint): ColorScheme = lightColorScheme(
-    primary = AccentPalette.lightPrimary(accent),
-    onPrimary = PixelWhite,
-    primaryContainer = AccentPalette.lightPrimary(accent).copy(alpha = 0.16f),
-    onPrimaryContainer = LightOnPrimaryContainer,
-    secondary = AccentPalette.secondary(accent),
-    onSecondary = PixelBlack,
-    secondaryContainer = AccentPalette.secondary(accent).copy(alpha = 0.15f),
-    onSecondaryContainer = AccentPalette.secondary(accent).copy(alpha = 0.85f),
-    tertiary = AccentPalette.tertiary(accent),
-    onTertiary = PixelBlack,
-    background = LightBackground,
-    onBackground = LightOnSurface,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceVariant,
-    outline = LightOutline,
-    outlineVariant = LightOutline.copy(alpha = 0.6f),
-    surfaceTint = AccentPalette.lightPrimary(accent),
-    error = Color(0xFFD32F2F),
-    onError = PixelWhite
-)
+private fun lightScheme(accent: AccentTint, paletteStyle: ThemePaletteStyle = ThemePaletteStyle.EXPRESSIVE): ColorScheme {
+    val primary = tuneSeed(AccentPalette.lightPrimary(accent), paletteStyle)
+    val secondary = tuneSeed(AccentPalette.secondary(accent), paletteStyle)
+    val tertiary = tuneSeed(AccentPalette.tertiary(accent), paletteStyle)
+    return lightColorScheme(
+        primary = primary,
+        onPrimary = PixelWhite,
+        primaryContainer = primary.copy(alpha = 0.16f),
+        onPrimaryContainer = LightOnPrimaryContainer,
+        secondary = secondary,
+        onSecondary = PixelBlack,
+        secondaryContainer = secondary.copy(alpha = 0.15f),
+        onSecondaryContainer = secondary.copy(alpha = 0.85f),
+        tertiary = tertiary,
+        onTertiary = PixelBlack,
+        background = LightBackground,
+        onBackground = LightOnSurface,
+        surface = LightSurface,
+        onSurface = LightOnSurface,
+        surfaceVariant = LightSurfaceVariant,
+        onSurfaceVariant = LightOnSurfaceVariant,
+        outline = LightOutline,
+        outlineVariant = LightOutline.copy(alpha = 0.6f),
+        surfaceTint = primary,
+        error = Color(0xFFD32F2F),
+        onError = PixelWhite
+    )
+}
 
 /** Glass morphism shape scale (MovieDex / PixelPlayerOSS reference). */
 val PixelShapes = Shapes(
@@ -235,6 +243,43 @@ fun importedFontFamily(file: java.io.File?): androidx.compose.ui.text.font.FontF
     }.getOrNull()
 }
 
+/**
+ * v1.1.18 (Metrolist parity — "copy ALL the appearance options: palette style…"):
+ * how the accent seed is tuned before the scheme is generated, mirroring
+ * Metrolist's ThemePaletteStyle choices:
+ *  - TONAL_SPOT — the calm M3 default (accent chroma slightly tamed)
+ *  - VIBRANT   — fully saturated, punchy primary
+ *  - EXPRESSIVE — a hue-rotated secondary accent (the shipped default look)
+ *  - MONOCHROME — near-gray, colorless surfaces
+ *  - NEUTRAL   — low-chroma, muted
+ */
+enum class ThemePaletteStyle(val key: String) {
+    TONAL_SPOT("tonal_spot"),
+    VIBRANT("vibrant"),
+    EXPRESSIVE("expressive"),
+    MONOCHROME("monochrome"),
+    NEUTRAL("neutral");
+
+    companion object {
+        fun fromKey(key: String?): ThemePaletteStyle =
+            entries.firstOrNull { it.key == key } ?: EXPRESSIVE
+    }
+}
+
+/** v1.1.18: tune an accent seed per palette style (HSV domain — simple, safe). */
+internal fun tuneSeed(color: Color, style: ThemePaletteStyle): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+    when (style) {
+        ThemePaletteStyle.TONAL_SPOT -> hsv[1] = hsv[1] * 0.72f + 0.10f
+        ThemePaletteStyle.VIBRANT -> hsv[1] = hsv[1].coerceAtLeast(0.85f)
+        ThemePaletteStyle.EXPRESSIVE -> { /* the default look, untouched */ }
+        ThemePaletteStyle.MONOCHROME -> hsv[1] = hsv[1] * 0.10f
+        ThemePaletteStyle.NEUTRAL -> hsv[1] = hsv[1] * 0.35f
+    }
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
 @Composable
 fun HasikitTheme(
     appTheme: AppTheme = AppTheme.DARK,
@@ -247,6 +292,8 @@ fun HasikitTheme(
     // v1.1.14: the imported-font file backing the LOCAL selection (Settings →
     // Appearance → Font → Import from device). Null = system fallback.
     localFontFile: java.io.File? = null,
+    // v1.1.18 (Metrolist parity): the palette style tuning the accent seeds.
+    paletteStyle: ThemePaletteStyle = ThemePaletteStyle.EXPRESSIVE,
     content: @Composable () -> Unit
 ) {
     val useDark = when (appTheme) {
@@ -255,11 +302,14 @@ fun HasikitTheme(
         AppTheme.SYSTEM -> isSystemInDarkTheme()
     }
     val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // v1.1.18: the palette style tunes the accent SEEDS inside the generators
+    // (skipped while Material You owns the colors — the wallpaper wins, exactly
+    // like Metrolist).
     val colorScheme = when {
         useDynamic -> if (useDark) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)
         style == ThemeStyle.EXPRESSIVE ->
-            if (useDark) expressiveDarkScheme(accent) else expressiveLightScheme(accent)
-        else -> if (useDark) darkScheme(accent) else lightScheme(accent)
+            if (useDark) expressiveDarkScheme(accent, paletteStyle) else expressiveLightScheme(accent, paletteStyle)
+        else -> if (useDark) darkScheme(accent, paletteStyle) else lightScheme(accent, paletteStyle)
     }
     val baseTypography = if (style == ThemeStyle.EXPRESSIVE) ExpressiveTypography else Typography
     // v1.1.14: remember the imported family so a LOCAL selection re-resolves only

@@ -105,6 +105,12 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val videos by viewModel.videos.collectAsState()
+    // v1.1.18: Speed Dial pins — collected in the composable body (LazyColumn
+    // item lambdas are not composable contexts); the card list keeps PIN order.
+    val speedDialIds by viewModel.speedDialIds.collectAsState()
+    val speedDialVideos = remember(videos, speedDialIds) {
+        speedDialIds.mapNotNull { id -> videos.find { it.id == id } }
+    }
     val continueWatching by viewModel.continueWatching.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
@@ -209,13 +215,31 @@ fun HomeScreen(
     // big preview becomes a carousel of 4-5 UNIQUE logical movies/series from
     // the newest uploads — every Pushpa variant is ONE Pushpa card. Reactive:
     // the DataStore flow shows/hides it without a restart.
+    // v1.1.18 FIX ("Naveen preview is showing me the same movies with different
+    // qualities, it should only show DIFFERENT movies"): folders are now deduped
+    // by their normalized title (displayTitle is already stopword-stripped, so
+    // "pushpa" 2020 and "pushpa" 2021 — the same movie with mismatched year tags
+    // — collapse into ONE card, while "pushpa 2" stays its own movie). The
+    // v1.1.18 MediaParse glued-year fix merges the quality variants at the root;
+    // this pass guarantees the carousel never repeats a movie either way.
     val naveenEnabled by NaveenStore.flow(context).collectAsState(initial = false)
     val naveenFolders = remember(videos, naveenEnabled) {
         if (!naveenEnabled) emptyList()
-        else groupVideos(videos)
-            .filterIsInstance<MediaGrouping.Entry.Folder<Video>>()
-            .sortedByDescending { it.latestUpload }
-            .take(5)
+        else {
+            val seen = LinkedHashMap<String, MediaGrouping.Entry.Folder<Video>>()
+            groupVideos(videos)
+                .filterIsInstance<MediaGrouping.Entry.Folder<Video>>()
+                .sortedByDescending { it.latestUpload }
+                .forEach { folder ->
+                    val identity = folder.displayTitle.trim().lowercase()
+                    val existing = seen[identity]
+                    if (existing == null ||
+                        // Same identity but this folder is richer → it wins.
+                        folder.items.size > existing.items.size
+                    ) seen[identity] = folder
+                }
+            seen.values.take(5)
+        }
     }
 
     // DRY (v1.1.15): the ONE full-card renderer for this screen — search results,
@@ -279,7 +303,10 @@ fun HomeScreen(
                 PixelSearchBar(
                     value = searchQuery,
                     onValueChange = { viewModel.setSearchQuery(it) },
-                    hint = t("search_hint")
+                    hint = t("search_hint"),
+                    // v1.1.18: the IME search key SUBMITS — the only moment a
+                    // recent-search entry is recorded (Metrolist parity).
+                    onSubmit = { viewModel.submitSearchQuery(it) }
                 )
                 // v1.1.2: recent searches — tap to replay, long-press to remove one,
                 // "Clear" wipes them. Shown while the search bar is empty.
@@ -298,7 +325,7 @@ fun HomeScreen(
                         searchHistory.forEach { recent ->
                             androidx.compose.material3.InputChip(
                                 selected = false,
-                                onClick = { viewModel.setSearchQuery(recent) },
+                                onClick = { viewModel.submitSearchQuery(recent) },
                                 label = { Text(recent, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp)) },
                                 leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(14.dp)) }
                             )
@@ -642,6 +669,12 @@ fun HomeScreen(
                     } else {
                         // v1.1.16 (Samuh v2): logical folders — tap opens the FOLDER
                         // SCREEN over this one, long-press shows the Download-all popup.
+                        // v1.1.18 FIX (the "jinn wedding folder shows no files" bug):
+                        // these folders were grouped from the HOME SEARCH RESULTS
+                        // (displayVideos), so they must open with src="home-search" —
+                        // the folder screen used to re-derive them from the FEED,
+                        // which never contains deep-history search hits, and came
+                        // up EMPTY.
                         items(searchEntries.size, key = { i ->
                             when (val e = searchEntries[i]) {
                                 is MediaGrouping.Entry.Single -> "search_${e.item.id}"
@@ -652,7 +685,7 @@ fun HomeScreen(
                                 is MediaGrouping.Entry.Single -> renderVideoRow(e.item)
                                 is MediaGrouping.Entry.Folder -> FolderRowWithMenu(
                                     folder = e,
-                                    onOpen = { openFolder(e, "home") },
+                                    onOpen = { openFolder(e, if (searchQuery.isBlank()) "home" else "home-search") },
                                     onLongPress = { samuhMenuFolder = e }
                                 )
                             }
@@ -681,6 +714,39 @@ fun HomeScreen(
                     }
                 } else if (searchQuery.isBlank() && heroVideo != null) {
                     item { HeroCard(heroVideo) { navController.navigate(Screen.Player.createRoute(heroVideo.id)) } }
+                }
+
+                // ── v1.1.18: स्पीड डायल (Speed Dial, Metrolist parity) ─────────
+                // The pinned-videos quick row: long-press any video → "Pin to
+                // Speed Dial". The Surprise tile plays a random video (Metrolist's
+                // dice). speedDialVideos is computed in the composable body.
+                if (searchQuery.isBlank() && (speedDialVideos.isNotEmpty() || videos.isNotEmpty())) {
+                    item { SectionHeader(t("speed_dial_title")) }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(speedDialVideos, key = { "sd_${it.id}" }) { video ->
+                                SpeedDialCard(video) {
+                                    navController.navigate(Screen.Player.createRoute(video.id))
+                                }
+                            }
+                            if (videos.isNotEmpty()) {
+                                item(key = "sd_surprise") {
+                                    SpeedDialSurpriseTile(
+                                        enabled = videos.isNotEmpty(),
+                                        onRoll = {
+                                            Haptics.tap()
+                                            videos.randomOrNull()?.let {
+                                                navController.navigate(Screen.Player.createRoute(it.id))
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Continue Watching
@@ -1019,9 +1085,29 @@ fun VideoInfoDialog(
         },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // v1.1.18 (request: "if IMDB link is present and someone clicks View
+                // Info, also try to load the poster of that movie"): the poster from
+                // the IMDb link rides at the TOP of the dialog — the same fetcher the
+                // folder posters use (ImdbPoster, negative-cached, never throws).
+                val imdbUrl = info?.url ?: video.infoUrl
+                var posterUrl by remember(imdbUrl) { mutableStateOf<String?>(null) }
+                LaunchedEffect(imdbUrl) {
+                    posterUrl = com.trixsearch.hasikit.util.ImdbPoster.fetchPoster(imdbUrl)
+                }
+                if (posterUrl != null) {
+                    coil.compose.SubcomposeAsyncImage(
+                        model = posterUrl,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                }
                 // Channel info above the file
                 when {
                     loading -> Row(
@@ -1112,6 +1198,74 @@ fun RecentCard(video: Video, onClick: () -> Unit) {
 }
 
 /**
+ * v1.1.18 (Metrolist Speed Dial parity): one pinned-video tile — 108×54 thumb,
+ * one-line title, tap plays.
+ */
+@Composable
+private fun SpeedDialCard(video: Video, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.width(112.dp).clickable { Haptics.tap(); onClick() },
+        shape = RoundedCornerShape(10.dp),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Column {
+            VideoThumbnail(
+                url = video.thumbnail,
+                localVideoPath = video.localPath,
+                modifier = Modifier.fillMaxWidth().height(60.dp)
+            )
+            Text(
+                video.displayTitle(),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/**
+ * v1.1.18: the Surprise tile (Metrolist's dice) — taps play a random video.
+ */
+@Composable
+private fun SpeedDialSurpriseTile(enabled: Boolean, onRoll: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .width(96.dp)
+            .height(84.dp)
+            .clickable(enabled = enabled) { onRoll() },
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                Icons.Default.Casino,
+                contentDescription = t("speed_dial_surprise"),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(30.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                t("speed_dial_surprise"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+        }
+    }
+}
+
+/**
  * v1.1.17 FIX + DRY: the ONE bottom-overlay row for the home cards — title left
  * (weight), duration/size chip right. The old layout placed the title and the
  * badge as independent Box children, both bottom-anchored with no width
@@ -1125,6 +1279,9 @@ private fun CardBottomOverlayRow(
     size: Long,
     modifier: Modifier = Modifier
 ) {
+    // v1.1.18 (Metrolist parity — "multiline song titles"): titles wrap to a
+    // second line when enabled in Appearance.
+    val multiline = com.trixsearch.hasikit.LocalMultilineTitles.current
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1135,7 +1292,7 @@ private fun CardBottomOverlayRow(
             color = Color.White,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            maxLines = if (multiline) 2 else 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
@@ -1184,7 +1341,8 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    // v1.1.18 (Metrolist parity): multiline titles.
+                    maxLines = if (com.trixsearch.hasikit.LocalMultilineTitles.current) 2 else 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -1307,13 +1465,15 @@ fun HorizontalVideoCard(
             Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 // PDF: title scrolls (marquee) while the card is pressed/held so long
                 // names are readable; ellipsis the rest of the time.
+                // v1.1.18 (Metrolist parity): multiline titles — 2 lines when enabled.
+                val titleMaxLines = if (com.trixsearch.hasikit.LocalMultilineTitles.current) 2 else 1
                 Text(
                     video.displayTitle(),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = titleMaxLines,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = if (cardPressed) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
+                    modifier = if (cardPressed && titleMaxLines == 1) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                 )
                 // v1.1.17 FIX: a long channel label used to push the length/size
                 // out of view — the channel ellipsizes inside weight(1f) now.

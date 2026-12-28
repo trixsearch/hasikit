@@ -132,11 +132,22 @@ class UpdateApkManager(private val context: Context) {
      * STATUS_PENDING_USER_ACTION launches the system confirm prompt;
      * failures land in UpdateInstallBroker with the real message.
      * Returns the session id (or -1 on immediate failure).
+     *
+     * v1.1.18 (request: "when Metrolist app downloads it automatically installs,
+     * rather than give a pop up to install"): on Android 12+ the session asks for
+     * NO user action — a self-update signed with the SAME key installs silently
+     * (Metrolist's exact approach). Older Androids keep the one-tap confirm.
      */
     fun installApk(file: File): Int {
         return try {
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Silent self-update: the OS skips the install prompt when the
+                // new APK matches the installed signature (always true here —
+                // every release is signed with the stable upload key).
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
             val sessionId = installer.createSession(params)
             installer.openSession(sessionId).use { session ->
                 FileInputStream(file).use { input ->

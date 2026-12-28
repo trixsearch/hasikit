@@ -67,9 +67,26 @@ class SearchViewModel @Inject constructor(
     private val _selectedSource = MutableStateFlow<String?>(null) // null = All
     val selectedSource: StateFlow<String?> = _selectedSource
 
-    val availableSources: StateFlow<List<TelegramSource>> = sourceConfig.userSourcesFlow
-        .map { userSources -> sourceConfig.officialSources + userSources }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), sourceConfig.officialSources)
+    // v1.1.18 FIX ("All channels, hasikit, the backup channel I am seeing two
+    // times when searching"): the raw config concatenation lists the SAME chat
+    // twice (seed "@testhasikit" + its numeric id "-1001420355232", and a user
+    // source re-added by username AND id) — so every chip doubled and every
+    // query hit the chat twice. Sources are now resolved once and deduped by
+    // chatId (the same rule the Home feed already used).
+    private val _dedupedSources = MutableStateFlow(sourceConfig.officialSources)
+    val availableSources: StateFlow<List<TelegramSource>> = _dedupedSources.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val configured = sourceConfig.officialSources + sourceConfig.userSourcesFlow.first()
+            val seen = LinkedHashMap<Long, TelegramSource>()
+            for (src in configured) {
+                val chatId = resolveChatId(src) ?: continue
+                if (!seen.containsKey(chatId)) seen[chatId] = src
+            }
+            if (seen.isNotEmpty()) _dedupedSources.value = seen.values.toList()
+        }
+    }
 
     // Cache resolved chat IDs per source identifier
     private val chatIdCache = mutableMapOf<String, Long>()
@@ -129,6 +146,19 @@ class SearchViewModel @Inject constructor(
         searchHistoryManager.add(q)
     }
 
+    /**
+     * v1.1.18 (Metrolist parity — "recent search takes ANY text; it should only
+     * record what was actually searched"): an EXPLICIT submit — the IME Search
+     * key / a recent-chip tap. Typing alone no longer writes history; only this
+     * call does.
+     */
+    fun submitSearch(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) return
+        _query.value = q
+        viewModelScope.launch { recordSearchHistory(q) }
+    }
+
     fun removeSearchHistoryEntry(query: String) {
         viewModelScope.launch { searchHistoryManager.remove(query) }
     }
@@ -137,9 +167,9 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch { searchHistoryManager.clear() }
     }
 
-    /** Fill the field with a recent query — the debounce pipeline runs the search. */
+    /** Fill the field with a recent query — v1.1.18: a chip tap is a real submit. */
     fun searchFromHistory(query: String) {
-        _query.value = query
+        submitSearch(query)
     }
 
     // Two-stage search job — started in init block, runs for the lifetime of the ViewModel
@@ -170,10 +200,8 @@ class SearchViewModel @Inject constructor(
                     // Stage 2 — perform Telegram source search for content not yet loaded locally
                     _isTelegramSearching.value = true
                     try {
-                        val allSources = buildList {
-                            addAll(sourceConfig.officialSources)
-                            addAll(sourceConfig.userSourcesFlow.first())
-                        }
+                        // v1.1.18: the DEDUPED source list (same chat never searched twice).
+                        val allSources = _dedupedSources.value
                         val filteredSources = if (selectedSrc == null) allSources
                             else allSources.filter { it.identifier == selectedSrc }
                         val telegramHits = coroutineScope {
@@ -189,9 +217,10 @@ class SearchViewModel @Inject constructor(
                             }.awaitAll().flatten()
                         }
                         _telegramResults.value = telegramHits
-                        // v1.1.10 (Metrolist): a completed search records the query in
-                        // the shared recent-searches store (Home chips + this list read it).
-                        recordSearchHistory(q)
+                        // v1.1.18 (Metrolist parity): history records ONLY on explicit
+                        // submit now (submitSearch) — a debounced keystroke is not a
+                        // search. The old recordSearchHistory(q) here filled the
+                        // recents with every intermediate prefix.
                     } catch (e: Exception) {
                         android.util.Log.e("SearchViewModel", "Telegram search failed", e)
                     } finally {
@@ -215,6 +244,11 @@ class SearchViewModel @Inject constructor(
 // v1.1.15: [chatTitle] is the REAL channel name resolved via TDLib GetChat —
 // the info sheet / card labels must never show the placeholder config name
 // ("Test hasikit channel which is for testing purpose") again.
+// v1.1.18 FIX (the "jinn wedding folder shows no files" bug): the search pipeline
+// used to DROP fileName/caption/infoText/infoUrl/uploadDate — so search results
+// parsed to DIFFERENT Samuh keys than the same videos from the feed, and folders
+// opened from search came up empty. Every grouping-relevant field now flows
+// through, matching the HomeViewModel mapping 1:1.
 private fun TelegramMedia.toVideo(source: TelegramSource, chatTitle: String? = null) = Video(
     id = "${channelId}_${messageId}",
     title = title.ifBlank { fileName },
@@ -225,7 +259,13 @@ private fun TelegramMedia.toVideo(source: TelegramSource, chatTitle: String? = n
     size = size,
     sourceLabel = chatTitle?.takeIf { it.isNotBlank() } ?: source.displayName,
     // Streamability logic — passed from TelegramMedia
-    isStreamable = isStreamable
+    isStreamable = isStreamable,
+    fileName = fileName,
+    caption = caption,
+    uploadDate = uploadDate,
+    infoText = infoText,
+    infoUrl = infoUrl,
+    seasonHint = seasonHint
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -267,7 +307,12 @@ fun SearchScreen(
             ) {
                 Text("Search", style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                // v1.1.18 (Metrolist parity): the search bar is now a FILLED PILL on
+                // surfaceContainerHigh (Metrolist's SearchBarDefaults look) instead of
+                // an outlined field, and carries an IME SEARCH action — pressing it
+                // SUBMITS the query (which is also the only moment a recent-search
+                // entry is written; typing alone never records).
+                androidx.compose.material3.TextField(
                     value = query,
                     onValueChange = { viewModel.setQuery(it) },
                     placeholder = { Text("Search all sources…") },
@@ -279,12 +324,21 @@ fun SearchScreen(
                             }
                         }
                     },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onSearch = { viewModel.submitSearch(query) }
+                    ),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(26.dp),
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    colors = androidx.compose.material3.TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        cursorColor = MaterialTheme.colorScheme.primary
                     )
                 )
                 Spacer(Modifier.height(8.dp))

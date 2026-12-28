@@ -38,8 +38,10 @@ android {
         // z-level bump → SOFT update prompt; x/y bumps stay forced.
         // v1.1.17 — versionCode 19 (strict increase over 1.1.16 code 18). Another
         // z-level bump → SOFT update prompt; x/y bumps stay forced.
-        versionCode = 19
-        versionName = "1.1.17"
+        // v1.1.18 — versionCode 20 (strict increase over 1.1.17 code 19). Another
+        // z-level bump → SOFT update prompt; x/y bumps stay forced.
+        versionCode = 20
+        versionName = "1.1.18"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -147,6 +149,14 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
+    // v1.1.18 Watch Party (issue #16, "Sangam drishya"): MQTT over WebSocket/TLS to
+    // free public brokers — the no-server sync bus. Pure-Java Paho core client
+    // (the old android-service artifact is dead; the plain client is maintained,
+    // tiny and dependency-free). Payloads are AES-GCM encrypted with the room code.
+    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+    // v1.1.18 Android Auto: coroutine → ListenableFuture bridge for the
+    // MediaLibraryService callbacks.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.1")
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.navigation.compose)
