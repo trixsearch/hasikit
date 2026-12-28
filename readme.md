@@ -608,7 +608,7 @@ Documentation updates are required as part of every contribution. A task is not 
 
 ## License
 
-This project is open source. License details to be added.
+This project is open source and Free for Non Profit, you can take permissions for the Profit use and all copyrights are currently under [@trixsearch](https://github.com/trixsearch)
 
 ---
 
