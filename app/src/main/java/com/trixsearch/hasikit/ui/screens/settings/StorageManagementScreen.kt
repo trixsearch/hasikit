@@ -154,7 +154,7 @@ fun StorageManagementScreen(
                         trailingContent = {
                             androidx.compose.material3.Switch(
                                 checked = galleryVisible,
-                                onCheckedChange = { viewModel.setGalleryVisible(it) }
+                                onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); viewModel.setGalleryVisible(it) }
                             )
                         },
                         modifier = Modifier.background(highlightBg)
@@ -191,6 +191,7 @@ fun StorageManagementScreen(
                             androidx.compose.material3.Switch(
                                 checked = undoEnabled ?: false,
                                 onCheckedChange = { on ->
+                                    com.trixsearch.hasikit.util.Haptics.tap()
                                     undoEnabled = on
                                     editorScope.launch {
                                         com.trixsearch.hasikit.util.UndoDeleteStore.setEnabled(undoCtx, on)
@@ -245,7 +246,7 @@ fun StorageManagementScreen(
                         },
                         leadingContent = { Icon(Icons.Default.DeleteSweep, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
-                            Checkbox(checked = clearCache, onCheckedChange = { clearCache = it })
+                            Checkbox(checked = clearCache, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); clearCache = it })
                         }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -255,7 +256,7 @@ fun StorageManagementScreen(
                         supportingContent = { Text("Remove cached video thumbnails", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.HideImage, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
-                            Checkbox(checked = clearThumbnails, onCheckedChange = { clearThumbnails = it })
+                            Checkbox(checked = clearThumbnails, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); clearThumbnails = it })
                         }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -265,7 +266,7 @@ fun StorageManagementScreen(
                         supportingContent = { Text("Remove TDLib streaming cache files", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.VideocamOff, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
-                            Checkbox(checked = clearPlayerCache, onCheckedChange = { clearPlayerCache = it })
+                            Checkbox(checked = clearPlayerCache, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); clearPlayerCache = it })
                         }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -275,7 +276,7 @@ fun StorageManagementScreen(
                         supportingContent = { Text("Delete all downloaded videos and metadata", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
-                            Checkbox(checked = clearDownloads, onCheckedChange = { clearDownloads = it })
+                            Checkbox(checked = clearDownloads, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); clearDownloads = it })
                         }
                     )
                 }

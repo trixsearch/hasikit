@@ -168,6 +168,16 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | स्पीड डायल Speed Dial (Metrolist) — long-press any video → pin; a Home quick row with a Surprise tile that plays a random video (v1.1.18) | ✅ Done |
 | Silent auto-install on Android 12+ (Metrolist's setRequireUserAction approach) + full-screen changelog sheet with a "Full changelog" link (v1.1.18) | ✅ Done |
 | Android Auto (BETA, default OFF like Chromecast) — MediaLibraryService exposing downloaded videos' audio to Auto head units (v1.1.18) | ✅ Done |
+| **Super-folder grouping for REAL release names** — all spellings of one movie collapse into ONE folder: bracket tags ([MS], [4K], [@RowdyStudios], [ARRoW]PSA), @handles, audio-codec/channel/size tags (DDP5.1, AAC 5.1, 450MB), underscore-separated names, glued years, AOT-style abbreviation prefixes and dotted word splits (Aakasam.Lo.Oka.Tara ≡ Aakasamlo Oka Tara); the year is read from inside brackets; caption titles back generic file names ("vid S1E1" + caption "Uncle From Another World") (v1.1.19) | ✅ Done |
+| Super-folder FILTER BAR — inside a movie folder: quality chips, audio-language chips and a size sort toggle (v1.1.19) | ✅ Done |
+| Folder rows show the FULL release name (up to 3 lines) — quality/source details stay visible (v1.1.19) | ✅ Done |
+| Folder hero — the About info text now renders ON the poster over a real blurred glass band (API 31+; scrim below); the View Info button is gone (v1.1.19) | ✅ Done |
+| नवीन Naveen Preview is a Metrolist-Speed-Dial-style 3×3 poster GALLERY (up to 9 unique movies); the separate Speed Dial pin feature was removed (v1.1.19) | ✅ Done |
+| Search matches the file NAME and CAPTION too (the "Uncle From Another World in captions, vid S1E1 as file name" case) (v1.1.19) | ✅ Done |
+| No-results → "Request <query>" — the request form's content name pre-fills with the failed search (v1.1.19) | ✅ Done |
+| Duplicate channel chip rows while searching fixed (feed row hides during search) (v1.1.19) | ✅ Done |
+| Touch vibration fires on EVERY settings toggle/checkbox — all Switch and Checkbox rows across Settings (v1.1.19) | ✅ Done |
+| Update auto-check runs at app start regardless of Telegram session restore (the silent no-check bug), changelog sheet opens halfway and expands under the notch like Metrolist, and the Full-changelog link shows its URL (v1.1.19) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---

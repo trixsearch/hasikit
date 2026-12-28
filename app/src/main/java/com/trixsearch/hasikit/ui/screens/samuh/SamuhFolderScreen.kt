@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +28,12 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -212,6 +218,50 @@ fun SamuhFolderScreen(
             return@Scaffold
         }
 
+        // ── v1.1.19: the SUPER-FOLDER filter state (hoisted ABOVE the LazyColumn —
+        // LazyListScope content is not a composable context) ────────────────────
+        // "under this we can categorise things as per quality, language and size
+        // (filters)" — chips for quality and audio language + a size sort toggle,
+        // derived from each file's parsed Meta (cached by MediaParse).
+        val metas = remember(folder) {
+            folder.items.associate { v ->
+                v.id to com.trixsearch.hasikit.util.MediaParse.parse(
+                    v.fileName.ifBlank { v.title }, v.caption.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+        val qualities = remember(metas) {
+            metas.values.mapNotNull { it?.resolution }.distinct()
+                .sortedBy { QUALITY_ORDER.indexOf(it).let { i -> if (i < 0) 99 else i } }
+        }
+        val languages = remember(metas) {
+            metas.values.flatMap { m -> m?.audioTags ?: emptyList() }.distinct().sorted()
+        }
+        var qualityFilter by remember(folder.key) { mutableStateOf<String?>(null) }
+        var languageFilter by remember(folder.key) { mutableStateOf<String?>(null) }
+        var largeFirst by remember(folder.key) { mutableStateOf(false) }
+        val visibleItems = remember(folder, qualityFilter, languageFilter, largeFirst) {
+            folder.items
+                .filter { v ->
+                    val m = metas[v.id]
+                    val qOk = qualityFilter == null || m?.resolution == qualityFilter
+                    val lOk = languageFilter == null ||
+                        (m?.audioTags?.any { it.equals(languageFilter, ignoreCase = true) } == true)
+                    qOk && lOk
+                }
+                .let { list -> if (largeFirst) list.sortedByDescending { it.size } else list }
+        }
+        // v1.1.17 SRT: the folder's companion subtitle rows (below the variants).
+        val folderSubtitles = remember(folder) {
+            folder.items
+                .mapNotNull { v ->
+                    v.subtitleFileName.takeIf { it.isNotBlank() }?.let { name ->
+                        SubtitleMatcher.baseName(name) to name
+                    }
+                }
+                .distinctBy { it.first }
+        }
+
         val listState = rememberLazyListState()
         FastScrollerBox(listState = listState) {
             LazyColumn(
@@ -221,21 +271,31 @@ fun SamuhFolderScreen(
             ) {
                 // ── v1.1.18: the Netflix/Hotstar HERO header ─────────────────────
                 item(key = "hero") {
-                    FolderHeroHeader(
-                        folder = folder,
-                        onInfo = {
-                            val withInfo = folder.items.firstOrNull { it.infoText != null } ?: folder.items.firstOrNull()
-                            withInfo?.let {
-                                infoVideo = it
-                                homeViewModel.loadVideoInfo(it)
-                            }
-                        }
-                    )
+                    FolderHeroHeader(folder = folder)
                 }
                 when (folder.kind) {
                     MediaGrouping.FolderKind.MOVIE -> {
-                        item(key = "mv_header") { SectionLabel(t("samuh_versions"), folder.fileCount) }
-                        folder.items.forEach { video ->
+                        item(key = "mv_header") {
+                            SectionLabel(
+                                t("samuh_versions"),
+                                if (visibleItems.size != folder.fileCount) visibleItems.size else folder.fileCount
+                            )
+                        }
+                        if (qualities.size >= 2 || languages.size >= 2) {
+                            item(key = "mv_filters") {
+                                MovieFolderFilterBar(
+                                    qualities = qualities,
+                                    languages = languages,
+                                    qualityFilter = qualityFilter,
+                                    languageFilter = languageFilter,
+                                    largeFirst = largeFirst,
+                                    onQuality = { qualityFilter = it },
+                                    onLanguage = { languageFilter = it },
+                                    onToggleSize = { largeFirst = !largeFirst }
+                                )
+                            }
+                        }
+                        visibleItems.forEach { video ->
                             item(key = "mv_${video.id}") {
                                 VariantRow(
                                     video = feedById[video.id] ?: video,
@@ -247,15 +307,8 @@ fun SamuhFolderScreen(
                             }
                         }
                         // v1.1.17 SRT (request: "it also shows the .srt as a subtitle
-                        // file — an odd row"): the folder's companion .srt documents
-                        // render as distinct subtitle rows below the movie variants.
-                        val folderSubtitles = folder.items
-                            .mapNotNull { v ->
-                                v.subtitleFileName.takeIf { it.isNotBlank() }?.let { name ->
-                                    SubtitleMatcher.baseName(name) to name
-                                }
-                            }
-                            .distinctBy { it.first }
+                        // file — an odd row"): the companion .srt documents render as
+                        // distinct subtitle rows below the movie variants.
                         folderSubtitles.forEachIndexed { idx, (_, name) ->
                             item(key = "mv_srt_$idx") { SubtitleFileRow(fileName = name) }
                         }
@@ -359,8 +412,7 @@ fun SamuhFolderScreen(
  */
 @Composable
 private fun FolderHeroHeader(
-    folder: MediaGrouping.Entry.Folder<Video>,
-    onInfo: () -> Unit
+    folder: MediaGrouping.Entry.Folder<Video>
 ) {
     // Best info text among members (the channel's movie description).
     val aboutText = folder.items.firstNotNullOfOrNull { it.infoText?.takeIf { it.isNotBlank() } }
@@ -370,21 +422,26 @@ private fun FolderHeroHeader(
         if (imdbUrl != null) imdbPoster = ImdbPoster.fetchPoster(imdbUrl)
     }
     val posterItem = folder.posterItem
+    val model = imdbPoster ?: posterItem?.thumbnail?.let { raw ->
+        when {
+            raw.startsWith("file://") || raw.startsWith("content://") || raw.startsWith("http") -> raw
+            raw.startsWith("/") -> "file://$raw"
+            else -> raw
+        }
+    }
+    // v1.1.19: the About info writes ON the image's bottom over a frosted/blurred
+    // band (request: "the info of it should be written below the image with a
+    // little blur over the image") — the View Info button is gone; the text is
+    // right there. Real blur needs API 31+; older Androids keep the scrim.
+    val blurSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .height(200.dp)
+            .height(230.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
     ) {
-        val model = imdbPoster ?: posterItem?.thumbnail?.let { raw ->
-            when {
-                raw.startsWith("file://") || raw.startsWith("content://") || raw.startsWith("http") -> raw
-                raw.startsWith("/") -> "file://$raw"
-                else -> raw
-            }
-        }
         if (model != null) {
             coil.compose.SubcomposeAsyncImage(
                 model = model,
@@ -402,15 +459,35 @@ private fun FolderHeroHeader(
                 )
             }
         }
-        // Netflix-style scrim for legibility.
+        // The frosted band: a blurred COPY of the same artwork (API 31+) with a
+        // scrim on top — Netflix-subtitle-glass legibility for the About text.
+        if (model != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .then(
+                        if (blurSupported) Modifier.blur(22.dp) else Modifier
+                    )
+            ) {
+                coil.compose.SubcomposeAsyncImage(
+                    model = model,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
         Box(
             Modifier
-                .fillMaxSize()
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(120.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.55f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.82f)
+                        0f to Color.Black.copy(alpha = 0.15f),
+                        1f to Color.Black.copy(alpha = 0.72f)
                     )
                 )
         )
@@ -419,16 +496,14 @@ private fun FolderHeroHeader(
                 .align(Alignment.BottomStart)
                 .padding(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    folder.displayTitle + (folder.year?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                folder.displayTitle + (folder.year?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (folder.badges.isNotEmpty()) {
                 Text(
                     folder.badges.take(4).joinToString("  ·  "),
@@ -439,24 +514,122 @@ private fun FolderHeroHeader(
                 )
             }
             if (!aboutText.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     aboutText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = Color.White.copy(alpha = 0.92f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { Haptics.tap(); onInfo() }) {
-                Icon(Icons.Default.Info, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(t("folder_view_info"))
-            }
         }
     }
     Spacer(Modifier.height(6.dp))
+}
+
+/** v1.1.19: display order for the quality filter chips (best first). */
+private val QUALITY_ORDER = listOf(
+    "2160p", "1440p", "1080p", "720p", "576p", "540p", "480p", "432p", "360p", "240p"
+)
+
+/**
+ * v1.1.19: the super-folder FILTER BAR — quality chips, language chips and a
+ * size sort toggle (request: "categorise things as per quality, language and
+ * size (filters)").
+ */
+@Composable
+private fun MovieFolderFilterBar(
+    qualities: List<String>,
+    languages: List<String>,
+    qualityFilter: String?,
+    languageFilter: String?,
+    largeFirst: Boolean,
+    onQuality: (String?) -> Unit,
+    onLanguage: (String?) -> Unit,
+    onToggleSize: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+    ) {
+        if (qualities.size >= 2) {
+            Text(
+                t("folder_filter_quality"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = qualityFilter == null,
+                    onClick = { Haptics.tap(); onQuality(null) },
+                    label = { Text(t("folder_filter_all"), style = MaterialTheme.typography.labelSmall) }
+                )
+                qualities.forEach { q ->
+                    FilterChip(
+                        selected = qualityFilter == q,
+                        onClick = { Haptics.tap(); onQuality(q) },
+                        label = { Text(q.uppercase(), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        if (languages.size >= 2) {
+            Text(
+                t("folder_filter_language"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = languageFilter == null,
+                    onClick = { Haptics.tap(); onLanguage(null) },
+                    label = { Text(t("folder_filter_all"), style = MaterialTheme.typography.labelSmall) }
+                )
+                languages.take(8).forEach { l ->
+                    FilterChip(
+                        selected = languageFilter.equals(l, ignoreCase = true),
+                        onClick = { Haptics.tap(); onLanguage(l) },
+                        label = { Text(l.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        FilterChip(
+            selected = largeFirst,
+            onClick = { Haptics.tap(); onToggleSize() },
+            leadingIcon = {
+                Icon(
+                    if (largeFirst) Icons.Default.SwapVert else Icons.Default.Sort,
+                    null,
+                    modifier = Modifier.size(14.dp)
+                )
+            },
+            label = {
+                Text(
+                    t("folder_filter_size") + " · " +
+                        t(if (largeFirst) "folder_sort_large_first" else "folder_sort_small_first"),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        )
+        Spacer(Modifier.height(4.dp))
+    }
 }
 
 /** Season sections of one series: "Season 1 / Special Season / Episodes" → episodes → variants. */
@@ -618,7 +791,11 @@ private fun VariantRow(
             Text(
                 video.fileName.ifBlank { video.title },
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                // v1.1.19 (request: "folder names should show as FULL, not
+                // compromised — they have useful details"): the complete release
+                // name wraps up to 3 lines instead of one ellipsized line.
+                maxLines = 3,
+                softWrap = true,
                 overflow = TextOverflow.Ellipsis
             )
             Row(

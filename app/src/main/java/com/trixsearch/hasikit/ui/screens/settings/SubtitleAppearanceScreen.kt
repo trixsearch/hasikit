@@ -343,6 +343,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(com.trixsearch.hasikit.util.t("sub_background"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Switch(checked = appearance.showBackground && !appearance.useShadow, onCheckedChange = {
+                            com.trixsearch.hasikit.util.Haptics.tap()
                             update { p ->
                                 p[SubtitleAppearanceStore.KEY_SHOW_BG] = it
                                 if (it) p[SubtitleAppearanceStore.KEY_USE_SHADOW] = false
@@ -390,6 +391,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                     supportingContent = { Text(com.trixsearch.hasikit.util.t("sub_shadow_hint")) },
                     trailingContent = {
                         Switch(checked = appearance.useShadow, onCheckedChange = {
+                            com.trixsearch.hasikit.util.Haptics.tap()
                             update { p ->
                                 p[SubtitleAppearanceStore.KEY_USE_SHADOW] = it
                                 if (it) p[SubtitleAppearanceStore.KEY_SHOW_BG] = false
@@ -417,7 +419,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(com.trixsearch.hasikit.util.t("sub_text_border"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Switch(checked = appearance.showBorder, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_SHOW_BORDER] = it } })
+                        Switch(checked = appearance.showBorder, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); update { p -> p[SubtitleAppearanceStore.KEY_SHOW_BORDER] = it } })
                     }
                     if (appearance.showBorder) {
                         Text(com.trixsearch.hasikit.util.t("sub_border_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -529,7 +531,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         ListItem(
                             headlineContent = { Text(com.trixsearch.hasikit.util.t("sub_bold")) },
                             trailingContent = {
-                                Switch(checked = appearance.bold, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_BOLD] = it } })
+                                Switch(checked = appearance.bold, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); update { p -> p[SubtitleAppearanceStore.KEY_BOLD] = it } })
                             }
                         )
                     }
@@ -537,7 +539,7 @@ fun SubtitleAppearanceScreen(navController: NavController) {
                         ListItem(
                             headlineContent = { Text(com.trixsearch.hasikit.util.t("sub_italic"), fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) },
                             trailingContent = {
-                                Switch(checked = appearance.italic, onCheckedChange = { update { p -> p[SubtitleAppearanceStore.KEY_ITALIC] = it } })
+                                Switch(checked = appearance.italic, onCheckedChange = { com.trixsearch.hasikit.util.Haptics.tap(); update { p -> p[SubtitleAppearanceStore.KEY_ITALIC] = it } })
                             }
                         )
                     }

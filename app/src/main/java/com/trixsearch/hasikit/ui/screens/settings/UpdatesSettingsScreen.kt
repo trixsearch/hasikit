@@ -426,12 +426,12 @@ private fun ReleaseNotesSheet(
     isCurrent: Boolean,
     onDismiss: () -> Unit
 ) {
-    // v1.1.18 (request: "when we scroll the changes the popup covers the whole
-    // screen in Metrolist; in Hasikit it only stays halfway"): skipPartiallyExpanded
-    // makes the sheet open at FULL expansion — no half-height stop — so long
-    // changelogs read like Metrolist's. The old 460 dp cap is gone too.
+    // v1.1.19 (request: "Metrolist's changelog does NOT open in full screen —
+    // it opens halfway and scrolling expands it under the notch"): back to the
+    // natural half-expanded state (v1.1.18's skipPartiallyExpanded is removed);
+    // dragging up expands the sheet under the status bar exactly like Metrolist.
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
-        skipPartiallyExpanded = true
+        skipPartiallyExpanded = false
     )
     val context = LocalContext.current
     ModalBottomSheet(
@@ -485,12 +485,15 @@ private fun ReleaseNotesSheet(
             // v1.1.18 (request: "in the last it says full changelog, I want that
             // thing too") — Metrolist's footer link to the complete release
             // history on GitHub, at the very end of the notes.
+            // v1.1.19: the link shows its URL too (request: "full changelog
+            // should show the link of it as well").
+            val fullChangelogUrl = "https://github.com/trixsearch/hasikit/releases"
             TextButton(
                 onClick = {
                     runCatching {
                         val open = android.content.Intent(
                             android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse("https://github.com/trixsearch/hasikit/releases")
+                            android.net.Uri.parse(fullChangelogUrl)
                         )
                         context.startActivity(open)
                     }
@@ -504,7 +507,14 @@ private fun ReleaseNotesSheet(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(t("changelog_full_link"), color = MaterialTheme.colorScheme.primary)
+                Column {
+                    Text(t("changelog_full_link"), color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        fullChangelogUrl,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             TextButton(
                 onClick = onDismiss,

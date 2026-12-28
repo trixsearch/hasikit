@@ -92,21 +92,45 @@ object MediaParse {
      * letter-adjacent year at a word edge so both spellings parse identically.
      */
     private val GLUED_YEAR = Regex("""([^\p{N}\s])(19[2-9]\d|20[0-4]\d)(?=\s|$|[^\p{L}\p{N}])""")
-    private val RESOLUTION = Regex("""(?i)\b(2160p|1440p|1080p|720p|576p|480p|360p|240p|4k|uhd)\b""")
+    private val RESOLUTION = Regex("""(?i)\b(2160p|1440p|1080p|720p|576p|540p|480p|432p|360p|240p|4k|uhd)\b""")
     private val SOURCE_TAG = Regex(
-        """(?i)\b(web[\s._-]?dl|web[\s._-]?rip|hd[\s._-]?rip|blu[\s._-]?ray|br[\s._-]?rip|hdtv|tvhd|dvdrip|dvd|\bhq\b|\bnf\b|ds4k|amzn|dsnp|hotstar|jeeo)\b"""
+        """(?i)\b(web[\s._-]?dl|web[\s._-]?rip|hd[\s._-]?rip|blu[\s._-]?ray|br[\s._-]?rip|bd[\s._-]?rip|\bbd\b|\bhq\b|\bnf\b|ds4k|amzn|dsnp|hotstar|jeeo|web[\s._-]?h?d?)\b"""
     )
     private val CODEC_TAG = Regex("""(?i)\b(x265|x264|h[\s._-]?26[45]|hevc|avc|10bit|8bit|xvid|divx|av1)\b""")
     private val AUDIO_TAG = Regex("""(?i)\b(dual[\s._-]?audio|multi[\s._-]?audio|multi[\s._-]?lang(?:uage)?s?|hindi|english|telugu|tamil|kannada|malayalam|marathi|punjabi|bengali|japanese|korean|chinese|spanish|french|german|original|hin|tel|tam|kan|mal|mar|ben|pun|guj|eng|jap|kor|chi|spa|fre|ger|hi|ta|te)\b""")
     private val SUBS_TAG = Regex("""(?i)\b(e[\s._-]?subs?|with[\s._-]?subs?|without[\s._-]?subs?|no[\s._-]?subs?|unsubbed|subbed|original[\s._-]?language|softcoded|hardcoded)\b""")
+    /**
+     * v1.1.19 (real-world release names): audio codec + channel tags that survive
+     * the old strip — "DDP5.1", "AAC 5.1", "2.0", "DD" — and bitrate/size hints
+     * ("640Kbps", "450MB"). Without these, "A.Cure.For.Wellness.2016.1080p.NF.
+     * WEB-DL.DDP5.1.AV1-Saon" kept "ddp5 1" inside the title and became its own
+     * folder away from the other "A Cure for Wellness" uploads.
+     */
+    private val AUDIO_CODEC_TAG = Regex(
+        """(?i)\b(ddp?|eac3|ac3|aac|opus|flac|dts|truehd|dd)([\s._-]?\d([._]\d)?)?\b"""
+    )
+    /** Channel configurations ("5 1", "2 0" after separator normalization). */
+    private val CHANNEL_TAG = Regex("""\b\d[\s._-]\d\b""")
+    /** Bitrates / sizes: 192Kbps, 640Kbps, 450MB, 1.4GB. */
+    private val SIZE_TAG = Regex("""(?i)\b\d+(\.\d+)?\s?(kbps|mbps|mb|gb)\b""")
+    /** Release-group handles: "@RickyChannel …", "@I_M_D_B_…". */
+    private val HANDLE_TAG = Regex("""(?i)(?:^|\s)@[\w.-]+""")
     /** Domains: anything.tld — downloadhub.net, rowdy.net … */
     private val DOMAIN = Regex(
         """(?i)\b[a-z0-9][\w-]{1,30}\.(?:net|com|in|org|xyz|site|cool|live|to|me|io|cc|tv|online|club|shop|store|icu|wiki|fun|pw|link|zone|space|cyou|sbs|boo|mom|pro|new|app|dev|movies|movie|film|hd|watch)\b(?:\.\w+)?"""
     )
     /** Container/extension tokens inside release names ("pushpa 720p mkv 2019"). */
     private val CONTAINER_TAG = Regex("""(?i)\b(mkv|mp4|avi|mov|webm|flv|wmv|mpg|mpeg|m4v|3gp|mk3d|ts)\b""")
-    private val SEPARATORS = Regex("""[\s._\-–—]+""")
-    private val BRACKETS = Regex("""[\[\{\(]([^\]\}\)]*)[\]\}\)]""")
+    private val SEPARATORS = Regex("""[\s._\-–—+]+""")
+    /**
+     * v1.1.19: ALL bracket groups are release tags, and a word GLUED to the
+     * closing bracket is part of the tag too — "[ARRoW]PSA" must leave nothing
+     * behind (the old pattern left "PSA" in the title, splitting that upload
+     * from its "A Cure for Wellness" siblings).
+     */
+    private val BRACKETS = Regex("""[\[\{\(][^\]\}\)]*[\]\}\)][\w™©®.-]*""")
+    /** A TRAILING unclosed group — "[MS] Show (2026) Hindi HDRip 720p (DD.mkv". */
+    private val UNCLOSED_TRAILING_GROUP = Regex("""[\[\{\(][^\]\}\)]*$""")
     private val AKA_ALIAS = Regex("""(?i)\baka\b\s+([\w\s]{1,24})""")
     /** "SEASON 01" / "Season 2" / "सीज़न 3" headers in channel info text. */
     private val SEASON_HEADER = Regex("""(?i)(?:season|सीज़न|सीजन)[\s._-]*(\d{1,2})\b""")
@@ -194,7 +218,16 @@ object MediaParse {
     private fun parseUncached(rawName: String, caption: String, infoText: String, seasonHint: Int? = null): Meta? {
         // v1.1.18: split glued years FIRST ("Pushpa2020" → "Pushpa 2020") so the
         // title/year extraction below sees the same tokens as the spaced spelling.
-        val name = GLUED_YEAR.replace(rawName, "$1 $2")
+        // v1.1.19 (real-world names): separators normalize to spaces BEFORE any
+        // token matching — the token regexes use \b boundaries and "_" is a word
+        // character, so "Parivarik_ManuRanjan_2026_720p_HEVC" used to keep
+        // "2026", "720p" and "hevc" INSIDE the title and never matched its
+        // spaced twin "[MS] Parivarik ManuRanjan (2026) Hindi HDRip 720p".
+        // DOMAIN runs BEFORE separator normalization — it needs the dots
+        // ("downloadhub.net" would otherwise survive as the words "downloadhub net").
+        var name = GLUED_YEAR.replace(rawName, "$1 $2")
+        name = DOMAIN.replace(name, " ")
+        name = SEPARATORS.replace(name, " ")
         // 1. Combine filename + caption (caption fields override ambiguous tokens).
         val combined = "$name\n$caption"
         val scanText = "$combined\n$infoText"
@@ -272,27 +305,52 @@ object MediaParse {
         // 3. Title = what remains after every structural token is removed.
         // The FILENAME is the title authority (captions usually repeat the release
         // name plus emoji noise); structured caption fields were consumed above.
+        //
+        // v1.1.19 (real-world release names — the user's actual channel files):
+        //  - ALL bracket groups go — "[MS]", "[@RowdyStudios]", "[4K]", "(DD",
+        //    "[ARRoW]PSA", "[YTS.AG]" are release tags, never title words. The old
+        //    rule kept any bracket without a season/year inside, so "[MS] Parivarik
+        //    ManuRanjan" normalized to "ms parivarik manuranjan" and split from its
+        //    spaced twin. A trailing UNCLOSED group (truncated "(DD.mkv") goes too.
+        //  - @handles ("@RickyChannel", "@I_M_D_B_") and audio-codec/channel/size
+        //    tags ("DDP5.1", "AAC 5.1", "450MB") are stripped as well.
         var title = name
-        BRACKETS.findAll(title).forEach { bracketText ->
-            // Keep bracket content only if it holds no structural token.
-            if (SEASON_EPISODE.containsMatchIn(bracketText.value) ||
-                SEASON_ONLY.containsMatchIn(bracketText.value) ||
-                YEAR_TOKEN.containsMatchIn(bracketText.value)
-            ) title = title.replace(bracketText.value, " ")
-        }
+        // v1.1.19: the year is captured from the PRE-BRACKET name — release names
+        // put it in brackets ("Movie Name (2026)"), and the bracket strip below
+        // used to delete it before the extraction ever saw it.
+        val year = YEAR_TOKEN.findAll(name).mapNotNull { it.groupValues[1].toIntOrNull() }
+            .toList().lastOrNull()
+        title = BRACKETS.replace(title, " ")
+        title = UNCLOSED_TRAILING_GROUP.replace(title, " ")
         listOf(
             SEASON_EPISODE, SEASON_EPISODE_SPACE, EPISODE_ONLY, SEASON_ONLY,
             PART_TOKEN, RESOLUTION, SOURCE_TAG, CODEC_TAG, AUDIO_TAG, SUBS_TAG,
+            AUDIO_CODEC_TAG, CHANNEL_TAG, SIZE_TAG, HANDLE_TAG,
             DOMAIN, AKA_ALIAS, SPECIAL_TOKEN
         ).forEach { rx -> title = rx.replace(title, " ") }
-        // Year: strip from the title but remember it (movies).
-        val year = YEAR_TOKEN.findAll(title).mapNotNull { it.groupValues[1].toIntOrNull() }
-            .toList().lastOrNull()
         title = YEAR_TOKEN.replace(title, " ")
         title = CONTAINER_TAG.replace(title, " ")
         title = SEPARATORS.replace(title, " ")
 
-        val normTitle = normalizeTitle(title)
+        // v1.1.19: abbreviation prefix — "AOT Aakasamlo Oka Tara": "AOT" is the
+        // initials of the following words. Dropping it merges the file with its
+        // full-name siblings (the exact real-world report).
+        title = dropAbbreviationPrefix(title.trim())
+
+        // v1.1.19: stray single letters — "@I_M_D_B_A_Cure_for_Wellness" leaves
+        // "i m d b" behind; with ≥2 real words present they are junk, not title.
+        title = dropSingleLetterNoise(title)
+
+        // v1.1.19 (the "Uncle From Another World" case): when the FILE NAME is a
+        // generic placeholder ("vid S1E1.mkv") but the CAPTION names the real
+        // title, the caption becomes the identity — the uploader's own format
+        // from the user's report. Season/episode stay from the scan text.
+        val titleFromName = normalizeTitle(title)
+        val normTitle = when {
+            titleFromName.isNotBlank() && titleFromName !in GENERIC_FILE_TITLES -> titleFromName
+            else -> captionTitleFrom(caption) ?: titleFromName
+        }
+
         if (normTitle.isBlank()) {
             // Completely unparseable → fall back to the raw name's words so the
             // item at least keeps a stable identity (never "unknown folder 7").
@@ -325,8 +383,81 @@ object MediaParse {
         )
     }
 
+    /** v1.1.19: placeholder file names whose real title lives in the caption. */
+    private val GENERIC_FILE_TITLES = setOf(
+        "vid", "video", "file", "movie", "film", "unnamed", "untitled",
+        "new", "video 1", "document", "doc"
+    )
+
+    /**
+     * v1.1.19: extract a series/movie title from a CAPTION ("Uncle From Another
+     * World Episode 1" → "uncle from another world"). Strips episode/season/tags
+     * the same way the filename path does; needs ≥2 words to count.
+     */
+    private fun captionTitleFrom(caption: String): String? {
+        if (caption.isBlank()) return null
+        var t = BRACKETS.replace(caption, " ")
+        listOf(
+            SEASON_EPISODE, SEASON_EPISODE_SPACE, EPISODE_ONLY, SEASON_ONLY,
+            PART_TOKEN, RESOLUTION, SOURCE_TAG, CODEC_TAG, AUDIO_TAG, SUBS_TAG,
+            AUDIO_CODEC_TAG, CHANNEL_TAG, SIZE_TAG, HANDLE_TAG, DOMAIN,
+            SPECIAL_TOKEN
+        ).forEach { rx -> t = rx.replace(t, " ") }
+        t = YEAR_TOKEN.replace(t, " ")
+        t = CONTAINER_TAG.replace(t, " ")
+        t = SEPARATORS.replace(t, " ")
+        val norm = dropSingleLetterNoise(dropAbbreviationPrefix(t.trim()))
+            .let { normalizeTitle(it) }
+        return norm.takeIf { it.split(" ").size >= 2 }
+    }
+
     private fun cleanTag(raw: String) =
         raw.lowercase().replace(SEPARATORS, " ").trim()
+
+    /**
+     * v1.1.19: "AOT Aakasamlo Oka Tara" — when the first word (2–5 letters) is the
+     * INITIALS of the next 2–4 words, it is an abbreviation of the title, not part
+     * of it. Drop it so the file joins its full-name siblings in ONE folder.
+     */
+    private fun dropAbbreviationPrefix(title: String): String {
+        val words = title.split(" ").filter { it.isNotBlank() }
+        if (words.size < 3) return title
+        val first = words.first()
+        if (first.length !in 2..5) return title
+        val initials = words.drop(1).take(4)
+            .mapNotNull { it.firstOrNull()?.lowercaseChar() }
+            .joinToString("")
+        return if (initials.length >= 2 && first.equals(initials, ignoreCase = true)) {
+            words.drop(1).joinToString(" ")
+        } else title
+    }
+
+    /**
+     * v1.1.19: "@I_M_D_B_…" leaves stray single letters ("i m d b") in the title.
+     * Only a RUN of ≥2 CONSECUTIVE single letters is treated as noise — an
+     * isolated "Z" is a real title word ("Dragon Ball Z", kept since v1.1.16),
+     * and "I Robot" is all short words with no run.
+     */
+    private fun dropSingleLetterNoise(title: String): String {
+        val words = title.split(" ").filter { it.isNotBlank() }
+        if (words.size < 3) return title
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < words.size) {
+            if (words[i].length == 1) {
+                // Measure the run of consecutive single letters.
+                var j = i
+                while (j < words.size && words[j].length == 1) j++
+                if (j - i >= 2) {
+                    i = j // junk run ("i m d b") — skip it
+                    continue
+                }
+            }
+            out.add(words[i])
+            i++
+        }
+        return if (out.isEmpty()) title else out.joinToString(" ")
+    }
 
     /** Title-case a normalized key for display ("dragon ball z" → "Dragon Ball Z"). */
     fun titleCase(norm: String): String =

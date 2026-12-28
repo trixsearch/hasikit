@@ -105,12 +105,6 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val videos by viewModel.videos.collectAsState()
-    // v1.1.18: Speed Dial pins — collected in the composable body (LazyColumn
-    // item lambdas are not composable contexts); the card list keeps PIN order.
-    val speedDialIds by viewModel.speedDialIds.collectAsState()
-    val speedDialVideos = remember(videos, speedDialIds) {
-        speedDialIds.mapNotNull { id -> videos.find { it.id == id } }
-    }
     val continueWatching by viewModel.continueWatching.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
@@ -394,7 +388,11 @@ fun HomeScreen(
                 // v1.1.2 home chips: channels with NO content vanish; a single content
                 // channel shows ONLY its own chip (no "All Sources" button); multiple
                 // channels get All Sources + per-channel chips.
-                if (availableSources.size == 1) {
+                // v1.1.19 FIX ("I am seeing two 'All channels, Hasikit, The backup
+                // channel' lines while searching"): the FEED chips used to render
+                // alongside the SEARCH-scoped chips above — two identical rows.
+                // The feed row hides while a search query is active.
+                if (searchQuery.isBlank() && availableSources.size == 1) {
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -408,7 +406,7 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Default.PlayCircle, null, Modifier.size(14.dp)) }
                         )
                     }
-                } else if (availableSources.size > 1) {
+                } else if (searchQuery.isBlank() && availableSources.size > 1) {
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
@@ -658,7 +656,9 @@ fun HomeScreen(
                                         modifier = Modifier.padding(horizontal = 32.dp)
                                     )
                                     Spacer(Modifier.height(4.dp))
-                                    Button(onClick = { navController.navigate(Screen.RequestContent.route) }) {
+                                    // v1.1.19: the failed query pre-fills the request
+                                    // form's content name.
+                                    Button(onClick = { navController.navigate(Screen.RequestContent.prefillRoute(searchQuery)) }) {
                                         Icon(Icons.Default.MovieFilter, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(t("request_content"))
@@ -702,51 +702,36 @@ fun HomeScreen(
                 // Continue Watching → Recently Added.
                 if (searchQuery.isBlank() && naveenEnabled && naveenFolders.isNotEmpty()) {
                     item { SectionHeader(t("section_naveen")) }
+                    // v1.1.19 (request: "speed dial in Metrolist looks like a 3x3
+                    // GALLERY view — I want the same but for my Newly Uploaded"):
+                    // the Naveen carousel is now a Metrolist-SpeedDial-style GRID —
+                    // rows of 3 rounded poster tiles (up to 9 folders), replacing
+                    // the old horizontal carousel.
                     item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(naveenFolders, key = { "naveen_${it.key}" }) { folder ->
-                                NaveenPreviewCard(folder) { openFolder(folder, "home") }
+                            naveenFolders.take(9).chunked(3).forEach { rowFolders ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowFolders.forEach { folder ->
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            NaveenGridTile(folder) { openFolder(folder, "home") }
+                                        }
+                                    }
+                                    // pad the last row so tiles keep equal width
+                                    repeat(3 - rowFolders.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                         }
                     }
                 } else if (searchQuery.isBlank() && heroVideo != null) {
                     item { HeroCard(heroVideo) { navController.navigate(Screen.Player.createRoute(heroVideo.id)) } }
-                }
-
-                // ── v1.1.18: स्पीड डायल (Speed Dial, Metrolist parity) ─────────
-                // The pinned-videos quick row: long-press any video → "Pin to
-                // Speed Dial". The Surprise tile plays a random video (Metrolist's
-                // dice). speedDialVideos is computed in the composable body.
-                if (searchQuery.isBlank() && (speedDialVideos.isNotEmpty() || videos.isNotEmpty())) {
-                    item { SectionHeader(t("speed_dial_title")) }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(speedDialVideos, key = { "sd_${it.id}" }) { video ->
-                                SpeedDialCard(video) {
-                                    navController.navigate(Screen.Player.createRoute(video.id))
-                                }
-                            }
-                            if (videos.isNotEmpty()) {
-                                item(key = "sd_surprise") {
-                                    SpeedDialSurpriseTile(
-                                        enabled = videos.isNotEmpty(),
-                                        onRoll = {
-                                            Haptics.tap()
-                                            videos.randomOrNull()?.let {
-                                                navController.navigate(Screen.Player.createRoute(it.id))
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
 
                 // Continue Watching
@@ -1198,69 +1183,150 @@ fun RecentCard(video: Video, onClick: () -> Unit) {
 }
 
 /**
- * v1.1.18 (Metrolist Speed Dial parity): one pinned-video tile — 108×54 thumb,
- * one-line title, tap plays.
+ * v1.1.16 — the Samuh folder as a GALLERY card (Home gallery view — request:
+ * "Samuh feature should work in gallery view also"): poster art with a file
+ * count chip, tap opens the folder screen, long-press the popup.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun SpeedDialCard(video: Video, onClick: () -> Unit) {
+private fun FolderGalleryCard(
+    folder: MediaGrouping.Entry.Folder<Video>,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Card(
-        modifier = Modifier.width(112.dp).clickable { Haptics.tap(); onClick() },
-        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = { Haptics.tap(); onClick() }, onLongClick = { Haptics.tap(); onLongPress() }),
+        shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
         Column {
-            VideoThumbnail(
-                url = video.thumbnail,
-                localVideoPath = video.localPath,
-                modifier = Modifier.fillMaxWidth().height(60.dp)
-            )
-            Text(
-                video.displayTitle(),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-            )
+            Box(modifier = Modifier.fillMaxWidth().height(140.dp)) {
+                com.trixsearch.hasikit.ui.components.FolderPoster(
+                    imdbUrl = folder.imdbUrl,
+                    thumbnailUrl = (folder.posterItem as? Video)?.thumbnail,
+                    kind = folder.kind,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                ) {
+                    Text(
+                        t("samuh_files_count").replace("%1", folder.fileCount.toString()),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(
+                    folder.displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (folder.totalSize > 0) {
+                    Text(
+                        Formatters.formatBytes(folder.totalSize),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
 
 /**
- * v1.1.18: the Surprise tile (Metrolist's dice) — taps play a random video.
+ * v1.1.19: ONE Naveen grid tile — the Metrolist Speed-Dial look for the
+ * "Newly Uploaded" section: a rounded poster tile (fillMaxWidth × 150dp),
+ * artwork crop, bottom scrim with the folder title + file count, and a quality
+ * badge when present. Replaces the old horizontal carousel card.
  */
 @Composable
-private fun SpeedDialSurpriseTile(enabled: Boolean, onRoll: () -> Unit) {
+private fun NaveenGridTile(
+    folder: MediaGrouping.Entry.Folder<Video>,
+    onClick: () -> Unit
+) {
     Card(
         modifier = Modifier
-            .width(96.dp)
-            .height(84.dp)
-            .clickable(enabled = enabled) { onRoll() },
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-        ),
+            .fillMaxWidth()
+            .height(150.dp)
+            .clickable { Haptics.tap(); onClick() },
+        shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                Icons.Default.Casino,
-                contentDescription = t("speed_dial_surprise"),
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(30.dp)
+        Box {
+            // Poster: any member's Telegram thumbnail (posterItem carries the best).
+            folder.posterItem?.thumbnail?.let { raw ->
+                val model = when {
+                    raw.startsWith("file://") || raw.startsWith("content://") || raw.startsWith("http") -> raw
+                    raw.startsWith("/") -> "file://$raw"
+                    else -> raw
+                }
+                coil.compose.SubcomposeAsyncImage(
+                    model = model,
+                    contentDescription = folder.displayTitle,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } ?: Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.PlayCircle, null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.8f)
+                        )
+                    )
             )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                t("speed_dial_surprise"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 6.dp)
-            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    folder.displayTitle,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        t("samuh_files_count").replace("%1", folder.fileCount.toString()),
+                        color = Color.White.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                    folder.year?.let {
+                        Text(
+                            "· $it",
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1784,162 +1850,6 @@ private fun FolderRowWithMenu(
     )
 }
 
-/**
- * v1.1.16 — the Samuh folder as a GALLERY card (Home gallery view — request:
- * "Samuh feature should work in gallery view also"): poster art with a file
- * count chip, tap opens the folder screen, long-press the popup.
- */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun FolderGalleryCard(
-    folder: MediaGrouping.Entry.Folder<Video>,
-    onClick: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = { Haptics.tap(); onClick() }, onLongClick = { Haptics.tap(); onLongPress() }),
-        shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-        Column {
-            Box(modifier = Modifier.fillMaxWidth().height(140.dp)) {
-                com.trixsearch.hasikit.ui.components.FolderPoster(
-                    imdbUrl = folder.imdbUrl,
-                    thumbnailUrl = (folder.posterItem as? Video)?.thumbnail,
-                    kind = folder.kind,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Surface(
-                    color = Color.Black.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                ) {
-                    Text(
-                        t("samuh_files_count").replace("%1", folder.fileCount.toString()),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Text(
-                    folder.displayTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (folder.totalSize > 0) {
-                    Text(
-                        Formatters.formatBytes(folder.totalSize),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * v1.1.16 नवीन प्रीव्यू — the Naveen Preview carousel card: ONE logical movie or
- * series from the newest uploads. Big 16:9 poster (IMDb art → Telegram thumb),
- * title, kind + year, episode/version count and the top quality badges. Tap
- * opens the collapsed folder (seasons / variants inside).
- */
-@Composable
-private fun NaveenPreviewCard(
-    folder: MediaGrouping.Entry.Folder<Video>,
-    onClick: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .width(260.dp)
-            .clickable { Haptics.tap(); onClick() },
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(3.dp)
-    ) {
-        Column {
-            Box(modifier = Modifier.fillMaxWidth().height(146.dp)) {
-                com.trixsearch.hasikit.ui.components.FolderPoster(
-                    imdbUrl = folder.imdbUrl,
-                    thumbnailUrl = (folder.posterItem as? Video)?.thumbnail,
-                    kind = folder.kind,
-                    modifier = Modifier.fillMaxSize()
-                )
-                // gradient scrim + title overlay (hero-card style)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(80.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        folder.displayTitle,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        buildString {
-                            append(
-                                when (folder.kind) {
-                                    MediaGrouping.FolderKind.MOVIE -> t("samuh_kind_movie")
-                                    MediaGrouping.FolderKind.SERIES -> t("samuh_kind_series")
-                                    MediaGrouping.FolderKind.FRANCHISE -> t("samuh_kind_franchise")
-                                }
-                            )
-                            append("  •  ")
-                            append(t("samuh_files_count").replace("%1", folder.fileCount.toString()))
-                        },
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1
-                    )
-                }
-                Icon(
-                    Icons.Default.PlayCircle,
-                    null,
-                    tint = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.align(Alignment.Center).size(42.dp)
-                )
-            }
-            // quality badges row
-            if (folder.badges.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    folder.badges.take(3).forEach { badge ->
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 // ── P1 visual: hero/featured rail ─────────────────────────────────────────────
 // Full-width 16:9 banner using the newest feed item, gradient scrim, title and

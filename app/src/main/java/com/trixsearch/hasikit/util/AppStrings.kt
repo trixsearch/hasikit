@@ -266,6 +266,13 @@ object AppStrings {
         "watch_party_failed" to "Could not connect — check your internet and try again",
         // v1.1.18: Metrolist-parity changelog link
         "changelog_full_link" to "Full changelog",
+        // v1.1.19: super-folder filters (quality / language / size)
+        "folder_filter_quality" to "Quality",
+        "folder_filter_language" to "Language",
+        "folder_filter_size" to "Size",
+        "folder_sort_small_first" to "Small → Large",
+        "folder_sort_large_first" to "Large → Small",
+        "folder_filter_all" to "All",
         // v1.1.18: Metrolist-parity appearance settings
         "appearance_palette_style" to "Palette Style",
         "appearance_refresh_rate" to "Preferred Refresh Rate",
@@ -292,12 +299,6 @@ object AppStrings {
         "palette_expressive" to "Expressive",
         "palette_monochrome" to "Monochrome",
         "palette_neutral" to "Neutral",
-        // v1.1.18: Speed dial (Metrolist)
-        "speed_dial_title" to "Speed Dial",
-        "speed_dial_hint" to "Long-press any video → Pin to Speed Dial",
-        "speed_dial_surprise" to "Surprise Me",
-        "pin_to_speed_dial" to "Pin to Speed Dial",
-        "unpin_from_speed_dial" to "Unpin from Speed Dial",
         // v1.1.18: Android Auto
         "android_auto_title" to "Android Auto",
         "android_auto_hint" to "Browse and play your downloaded videos' audio on Android Auto head units (Beta)",
@@ -826,6 +827,13 @@ object AppStrings {
         "watch_party_failed" to "जुड़ नहीं पाए — इंटरनेट जाँचकर फिर कोशिश करें",
         // v1.1.18: Metrolist-parity changelog link
         "changelog_full_link" to "पूरा चैंजलॉग",
+        // v1.1.19: super-folder filters (quality / language / size)
+        "folder_filter_quality" to "क्वालिटी",
+        "folder_filter_language" to "भाषा",
+        "folder_filter_size" to "साइज़",
+        "folder_sort_small_first" to "छोटा → बड़ा",
+        "folder_sort_large_first" to "बड़ा → छोटा",
+        "folder_filter_all" to "सभी",
         // v1.1.18: Metrolist-parity appearance settings
         "appearance_palette_style" to "पैलेट स्टाइल",
         "appearance_refresh_rate" to "पसंदीदा रिफ़्रेश रेट",
@@ -852,12 +860,6 @@ object AppStrings {
         "palette_expressive" to "एक्सप्रेसिव",
         "palette_monochrome" to "मोनोक्रोम",
         "palette_neutral" to "न्यूट्रल",
-        // v1.1.18: Speed dial (Metrolist)
-        "speed_dial_title" to "स्पीड डायल",
-        "speed_dial_hint" to "किसी वीडियो पर दबाकर रखें → स्पीड डायल में पिन करें",
-        "speed_dial_surprise" to "कुछ भी चला दो",
-        "pin_to_speed_dial" to "स्पीड डायल में पिन करें",
-        "unpin_from_speed_dial" to "स्पीड डायल से हटाएँ",
         // v1.1.18: Android Auto
         "android_auto_title" to "Android Auto",
         "android_auto_hint" to "Android Auto हेड यूनिट पर डाउनलोड किए वीडियो का ऑडियो ब्राउज़/प्ले करें (बीटा)",

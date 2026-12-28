@@ -127,8 +127,20 @@ fun NavGraph(
         composable(Screen.Settings.route) {
             SettingsScreen(navController)
         }
-        composable(Screen.RequestContent.route) {
-            RequestContentScreen(navController)
+        composable(
+            Screen.RequestContent.route,
+            arguments = listOf(navArgument("q") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            })
+        ) { entry ->
+            // v1.1.19: the ?q= prefill — a "no results → Request Content" hop
+            // carries the search query into the content-name field.
+            val prefill = entry.arguments?.getString("q")?.let {
+                java.net.URLDecoder.decode(it, "UTF-8")
+            }.orEmpty()
+            RequestContentScreen(navController, prefillQuery = prefill)
         }
         // v1.1.3: full in-app chat screen with @hasikit_m_bot (was a t.me link)
         composable(Screen.MaintainerChat.route) {

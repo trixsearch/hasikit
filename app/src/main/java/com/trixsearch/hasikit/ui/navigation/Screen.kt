@@ -11,7 +11,13 @@ sealed class Screen(val route: String) {
     object Library : Screen("library")
     object Settings : Screen("settings")
     object Auth : Screen("auth")
-    object RequestContent : Screen("request_content")
+    // v1.1.19: optional ?q= prefill — "no results → Request Content" carries the
+    // search query into the content-name field.
+    object RequestContent : Screen("request_content?q={q}") {
+        fun plainRoute(): String = "request_content"
+        fun prefillRoute(query: String): String =
+            "request_content?q=" + URLEncoder.encode(query, "UTF-8")
+    }
     // v1.1.3: in-app chat with the maintainer bot (replaces the external t.me link)
     object MaintainerChat : Screen("maintainer_chat")
     object Language : Screen("language")

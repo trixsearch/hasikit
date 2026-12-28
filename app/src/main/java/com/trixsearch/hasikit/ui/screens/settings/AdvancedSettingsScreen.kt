@@ -167,6 +167,7 @@ fun AdvancedSettingsScreen(
                             Switch(
                                 checked = globalEnabled,
                                 onCheckedChange = { on ->
+                                    com.trixsearch.hasikit.util.Haptics.tap()
                                     globalSearch = on
                                     editorScope.launch {
                                         context.settingsDataStore.edit {
@@ -201,6 +202,7 @@ fun AdvancedSettingsScreen(
                             Switch(
                                 checked = samuhEnabled,
                                 onCheckedChange = { on ->
+                                    com.trixsearch.hasikit.util.Haptics.tap()
                                     samuh = on
                                     editorScope.launch {
                                         com.trixsearch.hasikit.util.SamuhStore.setEnabled(context, on)
@@ -251,6 +253,7 @@ fun AdvancedSettingsScreen(
                             Switch(
                                 checked = naveenEnabled,
                                 onCheckedChange = { on ->
+                                    com.trixsearch.hasikit.util.Haptics.tap()
                                     naveen = on
                                     editorScope.launch {
                                         com.trixsearch.hasikit.util.NaveenStore.setEnabled(context, on)

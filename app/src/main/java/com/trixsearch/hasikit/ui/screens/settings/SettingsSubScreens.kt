@@ -347,6 +347,7 @@ private fun ChromecastSection() {
             subtitle = t("cast_beta_hint"),
             checked = enabled,
             onCheckedChange = { on ->
+                com.trixsearch.hasikit.util.Haptics.tap()
                 scope.launch { context.settingsDataStore.edit { it[CastStore.KEY] = on } }
             }
         )
@@ -369,6 +370,7 @@ private fun AndroidAutoSection() {
             subtitle = t("android_auto_hint"),
             checked = enabled,
             onCheckedChange = { on ->
+                com.trixsearch.hasikit.util.Haptics.tap()
                 scope.launch { context.settingsDataStore.edit { it[AndroidAutoStore.KEY] = on } }
             }
         )
@@ -1074,6 +1076,7 @@ private fun ExternalPlayerSection() {
             subtitle = t("use_external_player_hint"),
             checked = useExternal,
             onCheckedChange = { on ->
+                com.trixsearch.hasikit.util.Haptics.tap()
                 scope.launch {
                     context.settingsDataStore.edit { it[ExternalPlayerStore.KEY_USE] = on }
                     com.trixsearch.hasikit.util.ContinuousLogger.log(
@@ -1201,6 +1204,7 @@ fun ParallelDownloadsSection() {
                 androidx.compose.material3.Switch(
                     checked = parallel,
                     onCheckedChange = { on ->
+                        com.trixsearch.hasikit.util.Haptics.tap()
                         scope.launch {
                             context.settingsDataStore.edit {
                                 it[com.trixsearch.hasikit.download.DownloadGate.KEY_PARALLEL_DOWNLOADS] = on
@@ -1261,6 +1265,7 @@ fun PlayerControlsSection(
                     androidx.compose.material3.Switch(
                         checked = enabled,
                         onCheckedChange = { on ->
+                            com.trixsearch.hasikit.util.Haptics.tap()
                             scope.launch {
                                 val updated = com.trixsearch.hasikit.player.ControlLayout.toggle(
                                     playerControlLayoutRaw, control

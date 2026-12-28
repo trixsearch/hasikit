@@ -140,6 +140,82 @@ object MediaGrouping {
                     series.getOrPut("series|${p.meta.normTitle}") { mutableListOf() }.add(p)
             }
         }
+
+        // ── v1.1.19: the SUPER-FOLDER merge (real-world release names) ─────────
+        // Even after the v1.1.19 parser upgrades, some release variants keep a
+        // stray tag word in the title — "@RickyChannel A.Cure.For.Wellness…",
+        // "…WEB-DL.DDP5.1.AV1-Saon", "…ESubs ~ EFX" — or split one name across
+        // dots ("Aakasam.Lo.Oka.Tara" vs "Aakasamlo Oka Tara"). Same movie,
+        // different strings.
+        // TWO merge rules, BOTH requiring the buckets to carry the SAME explicit
+        // year on every member (a year-less or mismatched pair NEVER merges —
+        // that is what keeps "Pushpa" (2021) away from "Pushpa 2" (2024) and
+        // "Dragon Ball" away from "Dragon Ball Super: Broly"):
+        //  1. CONCAT equality — titles identical once spaces are removed
+        //     ("aakasamlo oka tara" ≡ "aakasam lo oka tara").
+        //  2. Word-set SUBSET — one title's words fully contain the other's
+        //     ("cure for wellness" ⊂ "cure for wellness efx"); the smaller side
+        //     needs ≥2 words.
+        // Union-find clusters them; the CANONICAL name of a cluster is the title
+        // carried by the MOST members (tie → shorter), so one weird "@handle"
+        // upload never renames the whole movie folder.
+        run {
+            val keys = moviesByTitle.keys.toList()
+            if (keys.size >= 2) {
+                val parent = IntArray(keys.size) { it }
+                fun find(x: Int): Int {
+                    var r = x
+                    while (parent[r] != r) r = parent[r]
+                    return r
+                }
+                val wordSets = keys.map { it.split(" ").filter { w -> w.isNotBlank() }.toSet() }
+                val concat = keys.map { it.filter { c -> !c.isWhitespace() } }
+                // "Every member states the same year" — the strict year signature.
+                val yearSigs = keys.map { k ->
+                    val ys = moviesByTitle[k]!!.mapNotNull { it.meta.year }.distinct()
+                    if (ys.size == 1) ys.first() else null
+                }
+                for (i in keys.indices) {
+                    for (j in i + 1 until keys.size) {
+                        val yi = yearSigs[i]; val yj = yearSigs[j]
+                        if (yi == null || yj == null || yi != yj) continue
+                        val a = wordSets[i]; val b = wordSets[j]
+                        val smaller = if (a.size <= b.size) a else b
+                        val bigger = if (a.size <= b.size) b else a
+                        val subset = smaller.size >= 2 && bigger.containsAll(smaller)
+                        val sameConcat = concat[i] == concat[j]
+                        if (subset || sameConcat) parent[find(i)] = find(j)
+                    }
+                }
+                // cluster root -> member indexes (original order preserved)
+                val clusters = LinkedHashMap<Int, MutableList<Int>>()
+                keys.indices.forEach { clusters.getOrPut(find(it)) { mutableListOf() }.add(it) }
+                val merged = LinkedHashMap<String, MutableList<Parsed<T>>>()
+                clusters.values.forEach { members ->
+                    if (members.size == 1) {
+                        val k = keys[members.first()]
+                        merged[k] = moviesByTitle[k]!!
+                        return@forEach
+                    }
+                    // Canonical: most members carry it; tie → fewer words; then first.
+                    val canonical = members.maxWithOrNull { x, y ->
+                        val cx = moviesByTitle[keys[x]]!!.size
+                        val cy = moviesByTitle[keys[y]]!!.size
+                        when {
+                            cx != cy -> cx - cy
+                            wordSets[x].size != wordSets[y].size -> wordSets[y].size - wordSets[x].size
+                            else -> y - x // earlier index wins
+                        }
+                    } ?: members.first()
+                    val bucket = mutableListOf<Parsed<T>>()
+                    members.forEach { bucket.addAll(moviesByTitle[keys[it]]!!) }
+                    merged[keys[canonical]] = bucket
+                }
+                moviesByTitle.clear()
+                moviesByTitle.putAll(merged)
+            }
+        }
+
         val movies = LinkedHashMap<String, MutableList<Parsed<T>>>()
         moviesByTitle.forEach { (title, members) ->
             val years = members.mapNotNull { it.meta.year }.distinct()

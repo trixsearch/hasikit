@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.*
@@ -190,9 +191,15 @@ class SearchViewModel @Inject constructor(
                         return@collectLatest
                     }
 
-                    // Stage 1 — search locally in already loaded/cached videos immediately
+                    // Stage 1 — search locally in already loaded/cached videos immediately.
+                    // v1.1.19 (the "Uncle From Another World" case): the real title
+                    // often lives in the file NAME or the CAPTION while the title
+                    // field holds something generic ("vid S1E1") — all three fields
+                    // are matched now.
                     val localHits = _localVideoCache.value.filter {
                         it.title.contains(q, ignoreCase = true) ||
+                        it.fileName.contains(q, ignoreCase = true) ||
+                        it.caption.contains(q, ignoreCase = true) ||
                         it.sourceLabel.contains(q, ignoreCase = true)
                     }
                     _localResults.value = localHits
@@ -389,6 +396,21 @@ fun SearchScreen(
                         Icon(Icons.Default.SearchOff, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         Text("No results for \"$query\"", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        // v1.1.19: request it — the query pre-fills the content name.
+                        androidx.compose.material3.Button(
+                            onClick = {
+                                navController.navigate(Screen.RequestContent.prefillRoute(query))
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.MovieFilter,
+                                null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Request \"$query\"")
+                        }
                     }
                 }
             }

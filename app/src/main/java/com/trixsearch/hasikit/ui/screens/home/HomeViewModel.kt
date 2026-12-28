@@ -359,6 +359,13 @@ class HomeViewModel @Inject constructor(
     @Volatile private var mainChannelChecked = false
 
     init {
+        // v1.1.19 FIX ("updates are not detecting automatically in the app"): the
+        // startup check used to wait for AuthState.Authenticated — a slow/hung
+        // Telegram session restore meant NO update check that whole session.
+        // Metrolist checks at app start unconditionally; the update feed is a
+        // plain GitHub call with nothing to do with Telegram auth, so it runs
+        // immediately when the Home ViewModel (the start destination) is created.
+        checkForUpdate()
         viewModelScope.launch {
             authRepository.authState.collect { state ->
                 if (state is AuthState.Authenticated) {
@@ -366,10 +373,10 @@ class HomeViewModel @Inject constructor(
                         loadAllSources(isStartup = true)
                         if (AUTO_REFRESH_SECONDS > 0) startAutoRefresh()
                     }
-                    // PDF: run once per ViewModel lifetime — update check + channel gate
+                    // PDF: run once per ViewModel lifetime — channel gate + the
+                    // periodic update watcher.
                     if (!mainChannelChecked) {
                         mainChannelChecked = true
-                        checkForUpdate()
                         watchForDayChange()
                         checkMainChannelGate()
                     }
@@ -1231,17 +1238,9 @@ class HomeViewModel @Inject constructor(
         favs.map { it.videoId }.toSet() + wl.map { it.videoId }.toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    // ── v1.1.18: स्पीड डायल (Speed Dial, Metrolist parity) ─────────────────────
-    /** Pinned video ids — the Home quick row. */
-    val speedDialIds: StateFlow<Set<String>> = com.trixsearch.hasikit.util.SpeedDialStore.flow(appContext)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
-
-    /** Pin/unpin a video (long-press menu → "Pin to Speed Dial"). */
-    fun toggleSpeedDial(video: Video) {
-        viewModelScope.launch {
-            com.trixsearch.hasikit.util.SpeedDialStore.toggle(appContext, video.id)
-        }
-    }
+    // v1.1.19: the Speed Dial pin store was REMOVED — the user's ask was a
+    // Metrolist-style 3x3 GALLERY for "Newly Uploaded" (the Naveen grid), not a
+    // separate pin feature.
 
     // Legacy single-table helpers kept for the Library Saved tab's per-row remove.
     fun addFavorite(video: Video) {

@@ -293,11 +293,15 @@ private fun YearPickerDialog(
 @Composable
 fun RequestContentScreen(
     navController: NavController,
+    // v1.1.19: the search query that found nothing rides along — the content
+    // name starts pre-filled with it (request: "copy the search box name into
+    // content name").
+    prefillQuery: String = "",
     viewModel: RequestContentViewModel = hiltViewModel()
 ) {
     val sendState by viewModel.sendState.collectAsState()
 
-    var contentName by remember { mutableStateOf("") }
+    var contentName by remember { mutableStateOf(prefillQuery) }
     var selectedType by remember { mutableStateOf<String?>(null) }
     // Year stored as Int? — null means not selected (optional field)
     var selectedYear by remember { mutableStateOf<Int?>(null) }
