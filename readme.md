@@ -38,7 +38,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 
 | Language | Player Settings | Telegram Sources |
 |---|---|---|
-| ![Language](screenshots/language.jpg) | ![Player Settings](screenshots/playersettings.jpg) | ![Telegram Sources](screenshots/telegramsourcessettings.jpg) |
+| ![Language](screenshots/language.jpg) | ![Player Settings](screenshots/playersettings.jpg) | ![Telegram Sources](screenshots/SourcesScreen.jpg) |
 
 | Storage Management | Local Videos — Add & Play |
 |---|---|
