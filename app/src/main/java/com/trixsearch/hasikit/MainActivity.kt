@@ -95,6 +95,9 @@ private val HIDE_BOTTOM_NAV_ROUTES = setOf(
 // be a subclass of FragmentActivity" crashed the app on every cast-button tap
 // (user log, 16:22:28). FragmentActivity extends ComponentActivity, so the
 // whole Compose/Hilt stack keeps working unchanged.
+// v1.1.17: launchMode=singleTop so a stream of ACTION_VIEW / ACTION_SEND
+// hand-offs (Files "open with", share sheet) reuses THIS activity through
+// onNewIntent instead of stacking a fresh activity per video.
 class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     @Inject lateinit var player: HasikitPlayer
@@ -106,6 +109,42 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> Log.d(TAG, "POST_NOTIFICATIONS granted=$granted") }
+
+    // v1.1.17: the external playback request from OTHER apps — ACTION_VIEW
+    // ("open with", VLC-style) AND ACTION_SEND (share sheet). A mutable state
+    // (not a val captured from onCreate) so onNewIntent can hand in a fresh URI
+    // while the activity is already alive.
+    private val externalVideoUri = androidx.compose.runtime.mutableStateOf<android.net.Uri?>(null)
+
+    /**
+     * v1.1.17: pull the shared/opened video URI out of an inbound intent.
+     * ACTION_VIEW carries it in [Intent.getData]; ACTION_SEND carries it in the
+     * EXTRA_STREAM extra (the share sheet contract).
+     */
+    private fun externalVideoFrom(intent: Intent?): android.net.Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> androidx.core.content.IntentCompat.getParcelableExtra(
+                intent, Intent.EXTRA_STREAM, android.net.Uri::class.java
+            )
+            else -> null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // v1.1.17: another app sent us a video while Hasikit was already running.
+        externalVideoFrom(intent)?.let { uri ->
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            Log.d(TAG, "onNewIntent external video: $uri")
+            externalVideoUri.value = uri
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,13 +161,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         enableEdgeToEdge()
 
         // Handle external video intent (ACTION_VIEW from other apps)
-        val externalVideoUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
+        externalVideoUri.value = externalVideoFrom(intent)
         // v1.1.15 (local-video fix): ACTION_VIEW grants are TRANSIENT — they die
         // with the activity, and replaying the same URI then failed with a Source
         // error (EACCES). Take the persistable grant when the sender offers one so
         // the URI survives recreation; when it doesn't, the player falls back to
         // the MediaStore twin (see LocalMedia).
-        externalVideoUri?.let { uri ->
+        externalVideoUri.value?.let { uri ->
             runCatching {
                 contentResolver.takePersistableUriPermission(
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -218,13 +257,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     telegramClientService = telegramClientService
                 )
 
-                // Navigate to external video player if launched via ACTION_VIEW
-                LaunchedEffect(externalVideoUri) {
-                    if (externalVideoUri != null) {
+                // Navigate to external video player if launched via ACTION_VIEW /
+                // ACTION_SEND from another app (v1.1.17: SEND = share sheet too).
+                val externalUri by externalVideoUri
+                LaunchedEffect(externalUri) {
+                    if (externalUri != null) {
                         // v1.1.6: the uri rides INSIDE the route (URL-encoded), so the
                         // PlayerScreen owns playback — the old pre-started playback died
                         // on the first recomposition of this effect.
-                        val videoId = "external_${externalVideoUri.toString()}"
+                        val videoId = "external_${externalUri.toString()}"
                         navController.navigate(Screen.Player.createRoute(videoId)) {
                             popUpTo(Screen.Home.route)
                         }

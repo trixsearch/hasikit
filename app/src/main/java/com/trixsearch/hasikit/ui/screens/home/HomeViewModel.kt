@@ -51,6 +51,9 @@ private const val UPDATE_CHANNEL_ID = "hasikit_updates"
 private const val UPDATE_NOTIFICATION_ID = 2_200_000
 private const val PAGE_SIZE = 25
 private const val PREFETCH_THRESHOLD = 10
+// v1.1.17: how many consecutive media-less pages loadMore walks past before it
+// gives up for this call (info-post stretches inside big channels).
+private const val MAX_EMPTY_PAGE_SKIPS = 5
 private const val AUTO_REFRESH_SECONDS = 60L
 
 data class SourcePage(
@@ -168,8 +171,21 @@ class HomeViewModel @Inject constructor(
         val filteredPages = if (sourceFilter == null) pages else pages.filter { it.chatId == sourceFilter }
         val seenFileIds = mutableSetOf<Long>()
         val seenTitleSize = mutableSetOf<String>()
-        filteredPages.flatMap { page ->
+        // v1.1.17 SRT: .srt channel documents are collected here (never rendered as
+        // videos) and paired with the movie files AFTER the list is built — exact
+        // base-name twins plus the same-runtime variants (SubtitleMatcher).
+        val channelSubtitles = mutableListOf<com.trixsearch.hasikit.util.SubtitleMatcher.Subtitle>()
+        val built = filteredPages.flatMap { page ->
             page.media.mapNotNull { media ->
+                if (media.isSubtitle) {
+                    if (media.fileId != 0L) {
+                        channelSubtitles += com.trixsearch.hasikit.util.SubtitleMatcher.Subtitle(
+                            fileName = media.fileName,
+                            fileId = media.fileId.toString()
+                        )
+                    }
+                    return@mapNotNull null
+                }
                 val id = "${media.channelId}_${media.messageId}"
                 if (media.fileId != 0L && !seenFileIds.add(media.fileId)) return@mapNotNull null
                 val titleSizeKey = "${media.title.lowercase().trim()}_${media.size}"
@@ -209,10 +225,13 @@ class HomeViewModel @Inject constructor(
                     telegramLink = tgLink,
                     uploadDate = media.uploadDate,
                     infoText = media.infoText,
-                    infoUrl = media.infoUrl
+                    infoUrl = media.infoUrl,
+                    // v1.1.17 SRT: the already-downloaded companion subtitle path (if any)
+                    subtitlePath = db?.subtitlePath
                 )
             }
         }
+        com.trixsearch.hasikit.util.SubtitleMatcher.attach(built, channelSubtitles)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // ── v1.1.7 (issue #15 pt.3 + pt.4): SEARCH RESULTS CATALOG ──────────────────
@@ -372,7 +391,7 @@ class HomeViewModel @Inject constructor(
                     val source = allSources.find { it.displayName == existingPage.source.displayName }
                         ?: return@map existingPage
                     val freshPage = channelRepository.getChannelMedia(existingPage.chatId, 0L, PAGE_SIZE)
-                        .getOrNull()?.first ?: return@map existingPage
+                        .getOrNull()?.media ?: return@map existingPage
                     val existingIds = existingPage.media.map { it.messageId }.toSet()
                     val newItems = freshPage.filter { it.messageId !in existingIds }
                     if (newItems.isEmpty()) return@map existingPage
@@ -387,97 +406,108 @@ class HomeViewModel @Inject constructor(
 
     private fun loadAllSources(isStartup: Boolean = false) {
         viewModelScope.launch {
-            if (isLoadingAllSources) return@launch
-            isLoadingAllSources = true
-            _isLoading.value = true
-            _error.value = null
-            _noAccessMessage.value = null
+            loadAllSourcesBlocking(isStartup)
+        }
+    }
 
-            // [FEED_STARTUP] log source fetch start
-            Log.d(TAG, "[FEED_STARTUP] loadAllSources start isStartup=$isStartup")
+    /**
+     * v1.1.17 (DRY): the loadAllSources BODY as a plain suspend function — the
+     * fire-and-forget [loadAllSources] wrapper launches it, while the pull-to-
+     * refresh [refresh] awaits it so the Chromium-style spinner runs exactly as
+     * long as the reload does. coroutineScope provides the parallel-async scope
+     * the old viewModelScope.launch block used to give.
+     */
+    private suspend fun loadAllSourcesBlocking(isStartup: Boolean = false): Unit = coroutineScope {
+        if (isLoadingAllSources) return@coroutineScope
+        isLoadingAllSources = true
+        _isLoading.value = true
+        _error.value = null
+        _noAccessMessage.value = null
 
-            val allSources = buildList {
-                addAll(sourceConfig.officialSources)
-                addAll(sourceConfig.userSourcesFlow.first())
+        // [FEED_STARTUP] log source fetch start
+        Log.d(TAG, "[FEED_STARTUP] loadAllSources start isStartup=$isStartup")
+
+        val allSources = buildList {
+            addAll(sourceConfig.officialSources)
+            addAll(sourceConfig.userSourcesFlow.first())
+        }
+        Log.d(TAG, "[FEED_STARTUP] sources=${allSources.map { it.displayName }}")
+
+        val resolvedPages = allSources.map { source ->
+            async {
+                val chatId = channelRepository.resolveSource(source)
+                    .onSuccess { id ->
+                        Log.i(TAG, "Resolved source '${source.displayName}' chatId=$id")
+                    }
+                    .onFailure { e ->
+                        Log.w(TAG, "Cannot access source '${source.displayName}': ${e.message}")
+                    }
+                    .getOrNull() ?: return@async null
+                // PDF fix: resolve the real chat title once per source so the
+                // filter chip and card labels show the channel's actual name.
+                val realTitle = channelRepository.getChatTitle(chatId).getOrNull()
+                loadPage(source, chatId, reset = true, chatTitle = realTitle)
             }
-            Log.d(TAG, "[FEED_STARTUP] sources=${allSources.map { it.displayName }}")
+        }.awaitAll().filterNotNull()
+            // Two source entries can resolve to the same chat (e.g. seed
+            // "@testhasikit" and its numeric chat id "-1001420355232", or an
+            // env-configured channel that duplicates a seed) — keep one feed
+            // page per chat.
+            .distinctBy { it.chatId }
 
-            val resolvedPages = allSources.map { source ->
+        // v1.1.2 re-login fix: right after AuthorizationStateReady TDLib is still
+        // reopening its chat database — GetChats/GetChat/CreateSupergroupChat can
+        // transiently fail for every source, which produced the "you currently do
+        // not have access" dead end after logging out and back in (content only
+        // appeared after a full restart). Warm the chat list and retry a few times
+        // before declaring no access.
+        var resolved = resolvedPages
+        var attempts = 0
+        while (resolved.isEmpty() && attempts < 3 &&
+            authRepository.authState.value is AuthState.Authenticated && isActive
+        ) {
+            attempts++
+            Log.w(TAG, "[FEED_STARTUP] all sources failed on pass $attempts — warming chat list and retrying in ${attempts * 2}s")
+            runCatching { channelRepository.getForwardableChats(50) } // forces GetChats round trip
+            kotlinx.coroutines.delay(attempts * 2000L)
+            val retryPages = allSources.map { source ->
                 async {
-                    val chatId = channelRepository.resolveSource(source)
-                        .onSuccess { id ->
-                            Log.i(TAG, "Resolved source '${source.displayName}' chatId=$id")
-                        }
-                        .onFailure { e ->
-                            Log.w(TAG, "Cannot access source '${source.displayName}': ${e.message}")
-                        }
-                        .getOrNull() ?: return@async null
-                    // PDF fix: resolve the real chat title once per source so the
-                    // filter chip and card labels show the channel's actual name.
+                    val chatId = channelRepository.resolveSource(source).getOrNull() ?: return@async null
                     val realTitle = channelRepository.getChatTitle(chatId).getOrNull()
                     loadPage(source, chatId, reset = true, chatTitle = realTitle)
                 }
-            }.awaitAll().filterNotNull()
-                // Two source entries can resolve to the same chat (e.g. seed
-                // "@testhasikit" and its numeric chat id "-1001420355232", or an
-                // env-configured channel that duplicates a seed) — keep one feed
-                // page per chat.
-                .distinctBy { it.chatId }
-
-            // v1.1.2 re-login fix: right after AuthorizationStateReady TDLib is still
-            // reopening its chat database — GetChats/GetChat/CreateSupergroupChat can
-            // transiently fail for every source, which produced the "you currently do
-            // not have access" dead end after logging out and back in (content only
-            // appeared after a full restart). Warm the chat list and retry a few times
-            // before declaring no access.
-            var resolved = resolvedPages
-            var attempts = 0
-            while (resolved.isEmpty() && attempts < 3 &&
-                authRepository.authState.value is AuthState.Authenticated && coroutineContext.isActive
-            ) {
-                attempts++
-                Log.w(TAG, "[FEED_STARTUP] all sources failed on pass $attempts — warming chat list and retrying in ${attempts * 2}s")
-                runCatching { channelRepository.getForwardableChats(50) } // forces GetChats round trip
-                kotlinx.coroutines.delay(attempts * 2000L)
-                val retryPages = allSources.map { source ->
-                    async {
-                        val chatId = channelRepository.resolveSource(source).getOrNull() ?: return@async null
-                        val realTitle = channelRepository.getChatTitle(chatId).getOrNull()
-                        loadPage(source, chatId, reset = true, chatTitle = realTitle)
-                    }
-                }.awaitAll().filterNotNull().distinctBy { it.chatId }
-                resolved = retryPages
-            }
-
-            if (resolved.isEmpty()) {
-                _noAccessMessage.value = "You currently do not have access to any Hasikit content sources."
-            } else {
-                // Set pages first so videos StateFlow emits immediately with the full first page
-                _sourcePages.value = resolved
-                invalidateResultCache()
-                // Fetch thumbnails in background — feed is already visible while thumbnails load
-                fetchThumbnails(resolved.flatMap { it.media })
-            }
-
-            val totalFetched = resolved.sumOf { it.media.size }
-            Log.d(TAG, "[FEED_STARTUP] loadAllSources complete: sources=${resolved.size} totalVideos=$totalFetched")
-
-            // isLoading=false only after pages are set so skeleton shows until data is ready.
-            // Keep isLoading=true during startup retry so skeleton stays visible until full feed loads.
-            if (isStartup && !startupRetryScheduled && totalFetched < PAGE_SIZE && resolved.isNotEmpty()) {
-                startupRetryScheduled = true
-                Log.d(TAG, "[FEED_STARTUP] cold-start undercount detected (got $totalFetched < $PAGE_SIZE) — scheduling retry in 2s")
-                // Do NOT set isLoading=false yet — keep skeleton visible during retry
-                delay(2000L)
-                Log.d(TAG, "[FEED_STARTUP] retry firing")
-                isLoadingAllSources = false
-                loadAllSources(isStartup = false)
-                return@launch
-            }
-
-            _isLoading.value = false
-            isLoadingAllSources = false
+            }.awaitAll().filterNotNull().distinctBy { it.chatId }
+            resolved = retryPages
         }
+
+        if (resolved.isEmpty()) {
+            _noAccessMessage.value = "You currently do not have access to any Hasikit content sources."
+        } else {
+            // Set pages first so videos StateFlow emits immediately with the full first page
+            _sourcePages.value = resolved
+            invalidateResultCache()
+            // Fetch thumbnails in background — feed is already visible while thumbnails load
+            fetchThumbnails(resolved.flatMap { it.media })
+        }
+
+        val totalFetched = resolved.sumOf { it.media.size }
+        Log.d(TAG, "[FEED_STARTUP] loadAllSources complete: sources=${resolved.size} totalVideos=$totalFetched")
+
+        // isLoading=false only after pages are set so skeleton shows until data is ready.
+        // Keep isLoading=true during startup retry so skeleton stays visible until full feed loads.
+        if (isStartup && !startupRetryScheduled && totalFetched < PAGE_SIZE && resolved.isNotEmpty()) {
+            startupRetryScheduled = true
+            Log.d(TAG, "[FEED_STARTUP] cold-start undercount detected (got $totalFetched < $PAGE_SIZE) — scheduling retry in 2s")
+            // Do NOT set isLoading=false yet — keep skeleton visible during retry
+            delay(2000L)
+            Log.d(TAG, "[FEED_STARTUP] retry firing")
+            isLoadingAllSources = false
+            loadAllSourcesBlocking(isStartup = false)
+            return@coroutineScope
+        }
+
+        _isLoading.value = false
+        isLoadingAllSources = false
     }
 
     private suspend fun loadPage(
@@ -496,12 +526,17 @@ class HomeViewModel @Inject constructor(
 
         return channelRepository.getChannelMedia(chatId, offsetId, PAGE_SIZE)
             .getOrNull()
-            ?.let { (page, rawCount) ->
+            ?.let { fetched ->
+                val page = fetched.media
                 val allMedia = if (reset) page else (existing?.media ?: emptyList()) + page
-                val oldestMessageId = allMedia.minOfOrNull { it.messageId } ?: offsetId
+                // v1.1.17 FIX (pagination dead-end): the cursor is the OLDEST RAW
+                // message id (info/text posts included, straight from the repo) —
+                // the old media-only min() never advanced on pages without playable
+                // media, so the feed refetched the same offset forever.
+                val oldestMessageId = fetched.oldestRawMessageId
                 // hasMore based on rawCount so non-video messages don't prematurely stop pagination
-                val hasMore = rawCount >= PAGE_SIZE
-                Log.d(TAG, "loadPage '${source.displayName}' fetched=${page.size} raw=$rawCount total=${allMedia.size} oldestMsgId=$oldestMessageId hasMore=$hasMore")
+                val hasMore = fetched.rawCount >= PAGE_SIZE
+                Log.d(TAG, "loadPage '${source.displayName}' fetched=${page.size} raw=${fetched.rawCount} total=${allMedia.size} oldestMsgId=$oldestMessageId hasMore=$hasMore")
 
                 // W5 fix: index every fetched feed page into Room (videos + FTS4) so local
                 // Stage-1 search returns real hits. Previously only explicitly interacted
@@ -579,7 +614,17 @@ class HomeViewModel @Inject constructor(
             val updated = pages.map { page ->
                 if (!page.hasMore) return@map page
                 Log.d(TAG, "Fetching next page for '${page.source.displayName}' cursor=${page.lastMessageId}")
-                val result = loadPage(page.source, page.chatId, reset = false, chatTitle = page.chatTitle) ?: page
+                // v1.1.17 (pagination keeps moving): a page that yields ZERO new
+                // playable items (a stretch of info/text posts) no longer stalls
+                // the feed — keep fetching older pages, up to MAX_EMPTY_PAGE_SKIPS
+                // in a row, until real content arrives or the channel ends.
+                var result = loadPage(page.source, page.chatId, reset = false, chatTitle = page.chatTitle) ?: page
+                var emptySkips = 0
+                while (result.media.size == page.media.size && result.hasMore && emptySkips < MAX_EMPTY_PAGE_SKIPS) {
+                    emptySkips++
+                    Log.d(TAG, "loadMore: page with no new media for '${page.source.displayName}' — fetching older (skip $emptySkips)")
+                    result = loadPage(page.source, page.chatId, reset = false, chatTitle = page.chatTitle) ?: result
+                }
                 Log.d(TAG, "After fetch '${page.source.displayName}': loaded=${result.media.size} newCursor=${result.lastMessageId} hasMore=${result.hasMore}")
                 result
             }
@@ -591,22 +636,55 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** v1.1.17: true while a MANUAL (pull-to-refresh) reload runs — drives the
+     *  Chromium-style spinner. Unlike [isLoading] it does not depend on the feed
+     *  being non-empty (the old `isLoading && videos.isNotEmpty()` could never be
+     *  true during a refresh because refresh() empties the feed first). */
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing
+
     fun refresh() {
         // Reset both guards so a manual refresh always fetches fresh data
         isLoadingAllSources = false
         startupRetryScheduled = false
+        // v1.1.17: a MANUAL refresh (pull-to-refresh) means "reload the page"
+        // Chromium-style — the in-memory THUMBNAIL cache is dropped too, so
+        // covers whose thumbnail fetch failed earlier (TDLib busy / flood limit)
+        // get a real second chance instead of showing the placeholder forever.
+        _thumbnailCache.value = emptyMap()
+        _failedThumbnails.value = emptySet()
+        _isRefreshing.value = true
         _sourcePages.value = emptyList()
-        loadAllSources(isStartup = false)
+        viewModelScope.launch {
+            try {
+                loadAllSourcesBlocking(isStartup = false)
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
     }
 
     // P1/W11 fix: thumbnails are fetched in PARALLEL (Semaphore cap 4 — was a strictly
     // sequential forEach of TDLib calls), and the thumbnail cache StateFlow is flushed in
     // BATCHES (every 8 arrivals + one final) instead of once per thumbnail — the old
     // O(N²) total recombine churn was the feed's biggest recomposition storm.
+    //
+    // v1.1.17 ("some file covers never load, even after refreshing"): each thumbnail
+    // now gets ONE immediate retry (TDLib thumbnail downloads fail spuriously under
+    // load), and a twice-failed id lands in a negative cache so it stops burning
+    // requests on every loadMore — until the user PULL-TO-REFRESHES or clears the
+    // thumbnail cache, which wipes the negative cache and gives every cover a fresh
+    // chance (Chromium reload semantics).
+    private val _failedThumbnails = MutableStateFlow<Set<Long>>(emptySet())
+
     private fun fetchThumbnails(mediaList: List<TelegramMedia>) {
         viewModelScope.launch(Dispatchers.IO) {
             val toFetch = mediaList
-                .filter { it.thumbnailFileId != null && !_thumbnailCache.value.containsKey(it.thumbnailFileId) }
+                .filter {
+                    it.thumbnailFileId != null &&
+                        !_thumbnailCache.value.containsKey(it.thumbnailFileId) &&
+                        it.thumbnailFileId !in _failedThumbnails.value
+                }
                 .distinctBy { it.thumbnailFileId }
             if (toFetch.isEmpty()) return@launch
 
@@ -618,10 +696,18 @@ class HomeViewModel @Inject constructor(
                     launch {
                         semaphore.withPermit {
                             val fileId = media.thumbnailFileId ?: return@withPermit
-                            val path = channelRepository.downloadThumbnail(fileId)
+                            var path = channelRepository.downloadThumbnail(fileId)
+                            if (path == null) {
+                                kotlinx.coroutines.delay(800)
+                                path = channelRepository.downloadThumbnail(fileId)
+                            }
                             Log.d(TAG, "[THUMBNAIL] fetched fileId=$fileId path=$path")
-                            if (path != null) batch.add(fileId to path)
-                            if (batch.size >= 8) flushThumbnailBatch(batch)
+                            if (path != null) {
+                                batch.add(fileId to path)
+                                if (batch.size >= 8) flushThumbnailBatch(batch)
+                            } else {
+                                _failedThumbnails.update { it + fileId }
+                            }
                         }
                     }
                 }
@@ -645,6 +731,7 @@ class HomeViewModel @Inject constructor(
     fun invalidateAndReloadThumbnails() {
         Log.d(TAG, "[THUMBNAIL] invalidateAndReloadThumbnails — clearing cache and re-fetching")
         _thumbnailCache.value = emptyMap()
+        _failedThumbnails.value = emptySet()
         val allMedia = _sourcePages.value.flatMap { it.media }
         fetchThumbnails(allMedia)
     }

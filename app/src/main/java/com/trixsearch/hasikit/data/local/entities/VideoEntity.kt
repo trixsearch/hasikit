@@ -31,7 +31,13 @@ data class VideoEntity(
     // Added v5: channel info message above the file (director/IMDb link etc) — shown
     // when the user opens "View Info" on a card. Nullable: most rows have none.
     val infoText: String? = null,
-    val infoUrl: String? = null
+    val infoUrl: String? = null,
+    // Added v7 (v1.1.17 SRT): the matched companion subtitle document from the channel
+    // (TDLib file id + its file name) and, once the companion download finished, the
+    // local path of the .srt that landed beside the video file.
+    val subtitleFileId: String = "",
+    val subtitleFileName: String = "",
+    val subtitlePath: String? = null
 )
 
 fun VideoEntity.toDomain() = Video(
@@ -50,7 +56,10 @@ fun VideoEntity.toDomain() = Video(
     fileName = fileName,
     caption = caption,
     infoText = infoText,
-    infoUrl = infoUrl
+    infoUrl = infoUrl,
+    subtitleFileId = subtitleFileId,
+    subtitleFileName = subtitleFileName,
+    subtitlePath = subtitlePath
 )
 
 fun Video.toEntity() = VideoEntity(
@@ -70,5 +79,8 @@ fun Video.toEntity() = VideoEntity(
     fileName = fileName,
     caption = caption,
     infoText = infoText,
-    infoUrl = infoUrl
+    infoUrl = infoUrl,
+    subtitleFileId = subtitleFileId,
+    subtitleFileName = subtitleFileName,
+    subtitlePath = subtitlePath
 )

@@ -165,6 +165,9 @@ fun PlayerScreen(
     fileName: String = "",
     thumbnail: String? = null,
     sourceLabel: String = "",
+    // v1.1.17 SRT: the .srt the DownloadWorker saved beside the video file — the
+    // player attaches it as a side-loaded track so it shows in the subtitle picker.
+    companionSubtitlePath: String? = null,
     queue: List<com.trixsearch.hasikit.domain.model.Video> = emptyList(),
     onPlayVideo: (com.trixsearch.hasikit.domain.model.Video) -> Unit = {},
     // v1.1.7 (issue #15 pt.9): navigate to the maintainer chat with a pre-filled
@@ -553,7 +556,7 @@ fun PlayerScreen(
                 // P1 Seek UX: pre-extract ~10 evenly spaced preview frames off-thread
                 viewModel.preloadSeekThumbnails(videoId, resolvedFilePath, player.getDuration())
             }
-            player.playVideo(url = finalUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null)
+            player.playVideo(url = finalUrl, startPosition = startPos, videoId = videoId, title = title, thumbnailPath = null, companionSubtitlePath = companionSubtitlePath)
             // v1.1.2 History-tab fix: record the video into watch_history the moment
             // playback actually starts — SKIPPED for external/gallery videos.
             if (!isExternalVideo) {
@@ -1070,9 +1073,19 @@ fun PlayerScreen(
 }
 
 /**
- * P1 Queue/Up Next logic (vega WATCHED_FRACTION pattern), extracted so it is testable
- * and callable from the progress tick: at ~90 % pre-buffer the next item, at 95 %
- * auto-advance via [onPlayVideo] (which navigates to the next player entry).
+ * P1 Queue/Up Next logic, extracted so it is testable and callable from the
+ * progress tick.
+ *
+ * v1.1.17 CRITICAL FIX (VLC parity — "a 2h36 video completes at 2h28 and the
+ * last part never plays"): the old code auto-advanced to the next queue video
+ * at WATCHED_FRACTION_AUTO_ADVANCE = 95 %, which literally cut the final ~5 %
+ * of every movie (2h28 of 2h36 = 94.9 % — exactly the reported symptom) and,
+ * because the jump also saved progress as fully watched, restarting the video
+ * landed straight back at the early "end". VLC NEVER leaves a video before its
+ * real STATE_ENDED — the queue now advances ONLY on the genuine end (handled by
+ * the isEnded effect above). This tick keeps ONE job: quietly pre-buffering the
+ * next queue item at ~90 % (a 1 MB TDLib window) so the next episode starts
+ * instantly — it does not touch playback of the current one.
  */
 fun maybeAdvanceQueue(
     player: HasikitPlayer,
@@ -1088,13 +1101,7 @@ fun maybeAdvanceQueue(
     if (duration <= 0L) return
     val fraction = position.toFloat() / duration.toFloat()
     val next = queue.firstOrNull() ?: return
-    if (fraction >= WATCHED_FRACTION_AUTO_ADVANCE) {
-        if (autoplayNext) {
-            Log.d(TAG, "[QUEUE] auto-advancing to next video at fraction=$fraction")
-            viewModel.saveProgress(currentVideoId, duration, duration)
-            onPlayVideo(next)
-        }
-    } else if (fraction >= PREBUFFER_FRACTION) {
+    if (fraction >= PREBUFFER_FRACTION) {
         Log.d(TAG, "[QUEUE] pre-buffering next video fileId=${next.telegramFileId}")
         viewModel.prebuffer(next.telegramFileId)
     }

@@ -28,7 +28,10 @@ import com.trixsearch.hasikit.data.local.entities.WatchProgressEntity
     // Version 4: added fileName/caption columns to videos + FTS4 virtual table videos_fts
     // Version 5: added nullable infoText/infoUrl columns to videos (channel info-above-file)
     // Version 6: downloads.queuedAt (stable queue order) + local_videos (VLC-style import)
-    version = 6,
+    // Version 7 (v1.1.17 SRT): videos.subtitleFileId/subtitleFileName/subtitlePath —
+    // the matched companion .srt document from the channel and its local path once
+    // downloaded beside the video.
+    version = 7,
     exportSchema = false
 )
 abstract class HasikitDatabase : RoomDatabase() {
@@ -159,6 +162,19 @@ abstract class HasikitDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE UNIQUE INDEX IF NOT EXISTS `index_local_videos_uri` ON `local_videos` (`uri`)"
                 )
+            }
+        }
+
+        // Migration 6→7 (v1.1.17 SRT): three columns on `videos` for the companion
+        // subtitle — the channel .srt document (file id + name, matched by exact
+        // base name or the same-runtime variant rule, see SubtitleMatcher) and the
+        // local path the companion download lands at. Defaults keep every existing
+        // row valid; no data is rewritten.
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `subtitleFileId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `subtitleFileName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `subtitlePath` TEXT")
             }
         }
     }

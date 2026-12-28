@@ -226,6 +226,15 @@ object AppStrings {
         "download_parallel_hint" to "Parallel — all queued files download simultaneously (bandwidth is shared)",
         "download_sequential_hint" to "One by one (default) — each file gets the full connection speed",
         "player_controls" to "Player Controls",
+        // v1.1.17 (VLC-minimal player): the three-dots overflow menu entries
+        "player_more_options" to "More options",
+        "player_ab_repeat" to "A-B Repeat",
+        "player_jump_to_time" to "Jump to time",
+        "player_equalizer" to "Equalizer",
+        // v1.1.17 SRT: subtitle-file rows in folders and download hints
+        "subtitle_file_badge" to "Subtitle",
+        "subtitle_matched_by_duration" to "same length — subtitle will be used",
+        "subtitle_downloaded_with_video" to "Subtitle downloads automatically with this video",
         "subtitle_appearance" to "Subtitle Appearance",
         "subtitle_appearance_hint" to "Background, opacity, radius, border, shadow, text color, font size — live preview",
         "player_control_shown" to "Shown in player top bar",
@@ -711,6 +720,15 @@ object AppStrings {
         "download_parallel_hint" to "समानांतर — सभी कतार की फ़ाइलें एक साथ डाउनलोड होती हैं (बैंडविड्थ बँटती है)",
         "download_sequential_hint" to "एक-एक करके (डिफ़ॉल्ट) — हर फ़ाइल को पूरी कनेक्शन स्पीड मिलती है",
         "player_controls" to "प्लेयर कंट्रोल्स",
+        // v1.1.17 (VLC-minimal player): the three-dots overflow menu entries
+        "player_more_options" to "अधिक विकल्प",
+        "player_ab_repeat" to "A-B रिपीट",
+        "player_jump_to_time" to "समय पर जाएँ",
+        "player_equalizer" to "इक्वलाइज़र",
+        // v1.1.17 SRT: subtitle-file rows in folders and download hints
+        "subtitle_file_badge" to "उपशीर्षक",
+        "subtitle_matched_by_duration" to "समान अवधि — उपशीर्षक साथ में चलेगा",
+        "subtitle_downloaded_with_video" to "इस वीडियो के साथ उपशीर्षक अपने-आप डाउनलोड होगा",
         "subtitle_appearance" to "सबटाइटल रूप-रंग",
         "subtitle_appearance_hint" to "बैकग्राउंड, ओपैसिटी, रेडियस, बॉर्डर, शैडो, टेक्स्ट रंग, फ़ॉन्ट आकार — लाइव प्रीव्यू",
         "player_control_shown" to "प्लेयर टॉप बार में दिखता है",

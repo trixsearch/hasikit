@@ -126,9 +126,12 @@ class SettingsViewModel @Inject constructor(
     // v1.1.3: accent tint — Settings → Appearance → Accent Color (MovieDex
     // setAccentColor pattern). MainActivity reads the same key and rebuilds the
     // whole Material color scheme from the selected tint.
+    // v1.1.17 FIX: the initial value is now RANDOM — MainActivity treats a MISSING
+    // accent key as RANDOM (the shipped default), so the old PURPLE initial made
+    // the picker flash the wrong swatch selected on every fresh install.
     val accentTint: StateFlow<AccentTint> = context.themeDataStore.data
         .map { prefs -> AccentTint.fromKey(prefs[ACCENT_KEY]) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccentTint.PURPLE)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccentTint.RANDOM)
 
     fun setAccentTint(tint: AccentTint) {
         viewModelScope.launch {
@@ -1239,21 +1242,9 @@ internal fun RequestSection(onClick: () -> Unit) {
     }
 }
 
-@Composable
-internal fun AppearanceSection(appTheme: AppTheme, onThemeClick: () -> Unit) {
-    SettingsGroup(t("settings_appearance"), Icons.Default.Palette) {
-        SettingsClickRow(
-            icon = Icons.Default.DarkMode,
-            title = t("theme"),
-            subtitle = when (appTheme) {
-                AppTheme.DARK -> t("theme_dark")
-                AppTheme.LIGHT -> t("theme_light")
-                AppTheme.SYSTEM -> t("theme_system")
-            },
-            onClick = onThemeClick
-        )
-    }
-}
+// v1.1.17: AppearanceSection was REMOVED — the Appearance sub-screen now renders
+// the Metrolist-style theme selector inline (preview cards + accent swatches),
+// so the old "Theme → dialog" launcher row is dead code.
 
 @Composable
 internal fun PlayerSection(
@@ -1488,40 +1479,46 @@ internal fun HapticsSection() {
                 Haptics.setEnabled(context, v)
             }
         )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        ListItem(
-            headlineContent = { Text(t("haptics_level"), fontWeight = FontWeight.Medium) },
-            supportingContent = { Text(t("haptics_level_hint"), style = MaterialTheme.typography.bodySmall) },
-            leadingContent = { Icon(currentLevel.icon, null, tint = MaterialTheme.colorScheme.primary) },
-            trailingContent = {
-                // Sanskrit name ALWAYS present — "निम्न (Nimna)" style
-                Text(currentLevel.label, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-        )
-        // The intensity "progress bar" — the M3 Expressive WAVY slider, 4 steps
-        WavySlider(
-            value = currentLevel.ordinal.toFloat(),
-            onValueChange = { v ->
-                val snapped = HapticLevel.entries[v.toInt().coerceIn(0, HapticLevel.entries.lastIndex)]
-                if (snapped != level) pick(snapped)
-            },
-            onValueChangeFinished = { level?.let { Haptics.setLevel(context, it) } },
-            valueRange = 0f..HapticLevel.entries.lastIndex.toFloat(),
-            steps = HapticLevel.entries.size - 2,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        // The four levels as icon chips — half moon / full moon / sun / angry sun
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            HapticLevel.entries.forEach { l ->
-                FilterChip(
-                    selected = l == currentLevel,
-                    onClick = { pick(l) },
-                    label = { Text(l.devanagari, style = MaterialTheme.typography.labelMedium) },
-                    leadingIcon = { Icon(l.icon, null, Modifier.size(16.dp)) }
-                )
+        // v1.1.17 (request: "Vibration intensity settings should only be shown when
+        // touch vibration settings is turned ON"): the whole intensity block — level
+        // row, wavy slider and level chips — appears ONLY while the master touch
+        // vibration switch is ON. Turned OFF there is nothing left to configure.
+        if (on) {
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            ListItem(
+                headlineContent = { Text(t("haptics_level"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(t("haptics_level_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = { Icon(currentLevel.icon, null, tint = MaterialTheme.colorScheme.primary) },
+                trailingContent = {
+                    // Sanskrit name ALWAYS present — "निम्न (Nimna)" style
+                    Text(currentLevel.label, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            )
+            // The intensity "progress bar" — the M3 Expressive WAVY slider, 4 steps
+            WavySlider(
+                value = currentLevel.ordinal.toFloat(),
+                onValueChange = { v ->
+                    val snapped = HapticLevel.entries[v.toInt().coerceIn(0, HapticLevel.entries.lastIndex)]
+                    if (snapped != level) pick(snapped)
+                },
+                onValueChangeFinished = { level?.let { Haptics.setLevel(context, it) } },
+                valueRange = 0f..HapticLevel.entries.lastIndex.toFloat(),
+                steps = HapticLevel.entries.size - 2,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            // The four levels as icon chips — half moon / full moon / sun / angry sun
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HapticLevel.entries.forEach { l ->
+                    FilterChip(
+                        selected = l == currentLevel,
+                        onClick = { pick(l) },
+                        label = { Text(l.devanagari, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = { Icon(l.icon, null, Modifier.size(16.dp)) }
+                    )
+                }
             }
         }
     }
@@ -1590,13 +1587,15 @@ internal fun AboutSection(onOpenChat: () -> Unit, onOpenUpdates: () -> Unit = {}
                 // v1.1.15 (request: "in the about session version if someone click
                 // in release button, he will navigate to updates settings") — the
                 // version/release badge row opens the Updates settings screen.
+                // v1.1.17: the separate "Updates" badge was removed — it opened the
+                // exact same screen as "Release" (both redirect to Updates), so the
+                // row keeps just the version + Release badges.
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.clickable { onOpenUpdates() }
                 ) {
                     AboutInfoBadge("v" + BuildConfig.VERSION_NAME, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
                     AboutInfoBadge(t("about_release_badge"), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-                    AboutInfoBadge(t("about_view_updates"), MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
                 }
             }
         }

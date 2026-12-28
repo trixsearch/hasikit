@@ -147,6 +147,19 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | "Import all device videos" fixed at the root — READ_MEDIA_VIDEO (+ Android 14 partial access) declared in the manifest, so the system permission prompt actually appears (v1.1.16) | ✅ Done |
 | Undo Delete — a 3-second UNDO snackbar before any video delete (downloads + local removals); OFF by default, toggle in Storage Management → Safety (v1.1.16) | ✅ Done |
 | Files without title text show their FILE NAME; imported local videos report real SIZE (OpenableColumns) + duration (v1.1.16) | ✅ Done |
+| **CRASH-LOOP root-cause fix (log-proven)** — IMDb poster misses and stopword-only filenames crashed Home/Samuh/Naveen on EVERY render; both caches are null-safe now, and the Samuh/Naveen crashes are gone at the source (v1.1.17) | ✅ Done |
+| **Videos play to their TRUE end (VLC parity)** — the premature 95% queue auto-advance that cut a 2h36 movie at 2h28 was removed; the queue advances only on the real STATE_ENDED and the ended overlay offers Replay (v1.1.17) | ✅ Done |
+| **Open-with + Share-sheet VLC-style** — VLC-pattern VIEW intent-filters (content/file/http/https/rtsp + application/x-matroska & friends) and new ACTION_SEND / SEND_MULTIPLE filters: Hasikit now appears in the system "Open with" list AND the share sheet of every app; singleTop + onNewIntent handles back-to-back hand-offs (v1.1.17) | ✅ Done |
+| **SRT companion subtitles** — channel .srt documents render as distinct subtitle rows inside Samuh folders, match movies by exact base name OR same runtime (the 720p tamil-tel twin gets the 1080p hin subtitle), download automatically beside the video (VLC sidecar naming), and appear in the player's subtitle picker (v1.1.17) | ✅ Done |
+| Minimal VLC-style player — a hairline 3dp progress line with a small dot thumb (custom Canvas seekbar), and A-B Repeat / Jump-to-time / Equalizer tucked into the three-dots overflow menu (v1.1.17) | ✅ Done |
+| Lock slider zero-lag — the knob snaps to the finger while dragging (VLC 1:1 feel); the spring only animates the release (v1.1.17) | ✅ Done |
+| Metrolist-style Theme & Appearance — inline two-tone preview cards (System/Light/Dark), accent swatches in a wrapping FlowRow (hidden while Material You is on, exactly like Metrolist), font chips that wrap, no more auto-popping dialog; the accent picker no longer flashes the wrong swatch (v1.1.17) | ✅ Done |
+| Home panel overlap fixed — Recently Added / Downloads / Continue Watching titles and the duration+size chip share one bottom row, and list-card channel labels ellipsize without pushing length/size out of view (v1.1.17) | ✅ Done |
+| Pagination keeps moving — near-bottom trigger re-fires while it holds, the cursor uses the oldest RAW message (info-post-only pages no longer stall the feed), and media-less pages are walked past automatically (v1.1.17) | ✅ Done |
+| Chromium-style pull-to-refresh — a dedicated isRefreshing state actually shows the wavy spinner for the whole reload, and a manual refresh also retries every previously failed thumbnail (with one immediate retry + negative caching between refreshes) (v1.1.17) | ✅ Done |
+| Vibration intensity shows ONLY while touch vibration is ON (v1.1.17) | ✅ Done |
+| About keeps a single Release badge (the Updates badge opened the same screen) (v1.1.17) | ✅ Done |
+| Library LOCAL tab removed — device videos open straight from the system "Open with" / share sheet, the VLC model (v1.1.17) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---
@@ -199,6 +212,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 - Repeat mode: Off / Repeat One
 - Audio track selection (multi-track videos)
 - Subtitle track selection (embedded) + external subtitle loading (.srt, .ass, .vtt, .sub)
+- SRT companion subtitles (v1.1.17): channel .srt files match movies by exact base name or the same runtime, download automatically beside the video (VLC sidecar naming) and appear in the subtitle picker by their file name
 - Subtitle appearance fully customizable (Player Settings → Subtitle Appearance): background on/off with color + opacity, corner radius, TEXT BORDER (an auto-contrast stroke outline around the letters, strength 1–6 dp), drop shadow instead of background, text color, font scale — with a real-time live preview; cues render through a Compose overlay shared with the preview
 - Aspect ratio cycling: Fit, Fill, Stretch, 16:9, 4:3, Zoom
 - Pinch-to-zoom (0.5x–3x) with Reset Zoom — zoom no longer trips the brightness gesture (multi-touch guard keeps the screen lit while scaling)
@@ -239,7 +253,7 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 ### Player Controls
 - Top bar: Back, File Title (marquee), Aspect Ratio, Speed, merged Audio & Subtitles button, Rotate, PiP
 - Center: Rewind 10s, Play/Pause/Replay, Forward 10s
-- Bottom: Seek bar with time labels (left = current, right = total/tap for −time-left), Skip Next (queue), Jump to time, Equalizer, Repeat, A-B repeat, Sleep timer, Reset Zoom, Lock
+- Bottom (v1.1.17, VLC-minimal): hairline 3dp seek bar with time labels (left = current, right = total/tap for −time-left), Skip Next (queue), Repeat, Sleep timer, Reset Zoom, Lock — plus a three-dots (⋮) overflow holding A-B repeat, Jump to time and the Equalizer
 - Feedback pills for seek time, volume %, brightness %, speed, aspect ratio
 - Safe area insets — icons clear punch hole and notch
 

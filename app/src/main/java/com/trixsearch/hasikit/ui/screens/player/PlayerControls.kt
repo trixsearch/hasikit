@@ -11,8 +11,10 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PlayArrow
@@ -66,8 +69,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,8 +82,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
@@ -98,9 +103,9 @@ import com.trixsearch.hasikit.player.ControlLayout
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.player.PlayerControl
 import com.trixsearch.hasikit.player.TrackInfo
-import com.trixsearch.hasikit.ui.components.WavySlider
 import com.trixsearch.hasikit.util.Formatters
 import com.trixsearch.hasikit.util.Haptics
+import com.trixsearch.hasikit.util.t
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -159,10 +164,12 @@ fun BoxScope.PlayerControls(
     // v1.1.8 (issue #17 — VLC parity): jump-to-time dialog + equalizer sheet
     var showJumpToTime by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    // v1.1.17 (VLC-minimal): the three-dots overflow menu state
+    var showOverflow by remember { mutableStateOf(false) }
     // v1.1.13: hoisted sheet visibility — PlayerScreen pins the controls while any
     // of them is open (the auto-hide must never swallow an interaction mid-use).
-    LaunchedEffect(showAvSheet, showSleepMenu, showJumpToTime, showEqualizer) {
-        onPinControls(showAvSheet || showSleepMenu || showJumpToTime || showEqualizer)
+    LaunchedEffect(showAvSheet, showSleepMenu, showJumpToTime, showEqualizer, showOverflow) {
+        onPinControls(showAvSheet || showSleepMenu || showJumpToTime || showEqualizer || showOverflow)
     }
     // A-B repeat tap state: null → "A-" → "A-B" → cleared
     var abRepeatA by remember { mutableStateOf<Boolean?>(null) }
@@ -310,6 +317,12 @@ fun BoxScope.PlayerControls(
             seekThumbnail = seekThumbnail,
             onScrubbingChange = onScrubbingChange
         )
+        // v1.1.17 (VLC-minimal player, request: "hide AB and equalizer, jump in
+        // time player options into the three dots in player, make the player as
+        // minimalistic as possible"): the bottom bar keeps ONLY the essentials —
+        // Repeat, Sleep timer, (conditional) Reset Zoom, Lock. A-B repeat,
+        // Jump-to-time and the Equalizer moved into the three-dots overflow menu,
+        // exactly how VLC tucks rare tools away so the bar stays clean.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -323,27 +336,6 @@ fun BoxScope.PlayerControls(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            // P2: A-B repeat — tap once to set A, again to set B and start looping,
-            // a third time clears.
-            TextButton(onClick = {
-                Haptics.tap()
-                when {
-                    player.abRepeatActive -> { player.clearAbRepeat() }
-                    abRepeatA == null -> { abRepeatA = true; player.setRepeatA() }
-                    else -> { abRepeatA = false; player.setRepeatB() }
-                }
-            }) {
-                Text(
-                    when {
-                        player.abRepeatActive -> "A-B"
-                        abRepeatA == true -> "A-"
-                        else -> "AB"
-                    },
-                    color = if (player.abRepeatActive || abRepeatA == true) MaterialTheme.colorScheme.primary else Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
             // v1.1.16 (request: "sleep timer should open same pop up like speed in
             // player"): the old DropdownMenu is replaced by the SAME bottom-sheet
             // style the speed picker uses (SleepTimerSheet below).
@@ -354,20 +346,59 @@ fun BoxScope.PlayerControls(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            // v1.1.8 (issue #17 — VLC parity): jump-to-time (VLC's exact dialog)
-            IconButton(onClick = { Haptics.tap(); showJumpToTime = true }) {
-                Icon(Icons.Default.Schedule, "Jump to time", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-            // v1.1.8 (issue #17 — VLC parity): the equalizer
-            IconButton(onClick = { Haptics.tap(); showEqualizer = true }) {
-                Icon(Icons.Default.GraphicEq, "Equalizer", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
             if (kotlin.math.abs(videoScale - 1f) > 0.05f) {
                 TextButton(onClick = onResetZoom) { Text("Reset Zoom", color = Color.White, fontSize = 11.sp) }
             }
             // Lock button — tap to lock
             IconButton(onClick = { Haptics.tap(); onLock() }) {
                 Icon(Icons.Default.LockOpen, "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            // v1.1.17: the three-dots overflow — A-B repeat / Jump to time / Equalizer
+            Box {
+                IconButton(onClick = { Haptics.tap(); showOverflow = true }) {
+                    Icon(Icons.Default.MoreVert, t("player_more_options"), tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                    DropdownMenuItem(
+                        text = { Text(t("player_ab_repeat")) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Repeat, null,
+                                tint = if (player.abRepeatActive || abRepeatA == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        trailingIcon = {
+                            Text(
+                                when {
+                                    player.abRepeatActive -> "A-B"
+                                    abRepeatA == true -> "A-"
+                                    else -> ""
+                                },
+                                color = if (player.abRepeatActive || abRepeatA == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        onClick = {
+                            Haptics.tap()
+                            showOverflow = false
+                            when {
+                                player.abRepeatActive -> { player.clearAbRepeat(); abRepeatA = null }
+                                abRepeatA == null -> { abRepeatA = true; player.setRepeatA() }
+                                else -> { abRepeatA = false; player.setRepeatB() }
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("player_jump_to_time")) },
+                        leadingIcon = { Icon(Icons.Default.Schedule, null) },
+                        onClick = { Haptics.tap(); showOverflow = false; showJumpToTime = true }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("player_equalizer")) },
+                        leadingIcon = { Icon(Icons.Default.GraphicEq, null) },
+                        onClick = { Haptics.tap(); showOverflow = false; showEqualizer = true }
+                    )
+                }
             }
         }
     }
@@ -477,15 +508,6 @@ private fun PositionBar(
     // P1 Seek UX: frame preview for the scrub position (null before extraction finishes)
     val previewFrame = if (scrubbing) seekThumbnail(scrubPosition) else null
 
-    fun seekToFraction(fraction: Float) {
-        val dur = videoDuration.coerceAtLeast(1L)
-        val target = (fraction * dur).toLong().coerceIn(0L, dur)
-        Haptics.tap()
-        scrubbing = false
-        scrubPosition = target
-        player.seekTo(target)
-    }
-
     Column {
         if (previewFrame != null) {
             Box(
@@ -536,40 +558,29 @@ private fun PositionBar(
                 Text(" · ${bufferedPct}%", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp, maxLines = 1)
             }
         }
-        // v1.1.6: plain (non-wavy) slider per the issue + TAP-TO-SEEK on the whole
-        // area — wherever the user taps, playback jumps there.
-        Box(
+        // v1.1.17 (VLC parity, request: "progress bar line of player is too thick,
+        // make it little thin, see how vlc player makes it"): the chunky Material3
+        // slider is replaced by a custom VLC-style hairline seekbar — a 3 dp track
+        // with a small dot thumb that grows slightly while dragging, tap-to-seek
+        // anywhere and buffered-range shading, all in one Canvas.
+        VlcSeekBar(
+            positionMs = displayedPosition,
+            durationMs = videoDuration,
+            bufferedPct = bufferedPct,
+            scrubbing = scrubbing,
+            onScrubStart = { scrubbing = true },
+            onScrub = { scrubPosition = it },
+            onCommit = { target ->
+                Haptics.tap()
+                scrubbing = false
+                scrubPosition = target
+                player.seekTo(target)
+            },
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 8.dp)
-                .pointerInput(videoDuration) {
-                    detectTapGestures { offset ->
-                        val w = size.width.toFloat()
-                        if (w > 0f) seekToFraction((offset.x / w).coerceIn(0f, 1f))
-                    }
-                }
-        ) {
-            Slider(
-                value = displayedPosition.toFloat().coerceIn(0f, videoDuration.toFloat().coerceAtLeast(1f)),
-                onValueChange = { v ->
-                    // W9: preview only — no player.seekTo during the drag
-                    scrubbing = true
-                    scrubPosition = v.toLong()
-                },
-                onValueChangeFinished = {
-                    // Commit the seek once, on release
-                    Haptics.tap()
-                    scrubbing = false
-                    player.seekTo(scrubPosition)
-                },
-                valueRange = 0f..videoDuration.toFloat().coerceAtLeast(1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = Color.Gray
-                )
-            )
-        }
+                .height(26.dp)
+        )
         // v1.1.8 (issue #17 — VLC parity): VLC shows the current timestamp on the
         // LEFT and the total length OR the time left on the RIGHT — tapping the
         // right clock flips between the two, exactly like VLC's seekbar row.
@@ -591,6 +602,109 @@ private fun PositionBar(
         }
     }
 }
+
+/**
+ * v1.1.17 (VLC parity): the hairline progress line VLC uses — a 3 dp track with a
+ * small dot thumb (growing slightly while held), buffered-range shading and
+ * tap-to-seek / drag-to-scrub gestures. Replaces the thick Material3 Slider
+ * ("progress bar line of player is too thick … see how vlc player makes it").
+ * Pure Canvas — no framework Slider metrics, so the thickness is exact.
+ */
+@Composable
+private fun VlcSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    bufferedPct: Int,
+    scrubbing: Boolean,
+    onScrubStart: () -> Unit,
+    onScrub: (Long) -> Unit,
+    onCommit: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dur = durationMs.coerceAtLeast(1L)
+    val fraction = (positionMs.coerceIn(0L, dur).toFloat() / dur).coerceIn(0f, 1f)
+    val bufferedFraction = (bufferedPct.coerceIn(0, 100) / 100f).coerceIn(fraction, 1f)
+    val active = MaterialTheme.colorScheme.primary
+    val bufferedColor = Color.White.copy(alpha = 0.45f)
+    val inactiveColor = Color.White.copy(alpha = 0.30f)
+    // VLC: the thumb is a small dot that grows while held.
+    val thumbRadius = if (scrubbing) 7.dp else 5.dp
+    var lastScrubTarget by remember { mutableLongStateOf(0L) }
+
+    fun targetFor(x: Float, w: Float): Long =
+        ((x / w).coerceIn(0f, 1f) * dur).toLong().coerceIn(0L, dur)
+
+    Box(
+        modifier = modifier
+            .pointerInput(dur) {
+                detectTapGestures { offset ->
+                    lastScrubTarget = targetFor(offset.x, size.width.toFloat())
+                    onCommit(lastScrubTarget)
+                }
+            }
+            .pointerInput(dur) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        onScrubStart()
+                        lastScrubTarget = targetFor(offset.x, size.width.toFloat())
+                        onScrub(lastScrubTarget)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        lastScrubTarget = targetFor(change.position.x, size.width.toFloat())
+                        onScrub(lastScrubTarget)
+                    },
+                    onDragEnd = { onCommit(lastScrubTarget) },
+                    onDragCancel = { onCommit(lastScrubTarget) }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cy = size.height / 2f
+            val trackPx = 3.dp.toPx()
+            val corner = CornerRadius(trackPx / 2f, trackPx / 2f)
+            // full inactive track
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(0f, cy - trackPx / 2f),
+                size = Size(size.width, trackPx),
+                cornerRadius = corner
+            )
+            // buffered range (only past the playhead is meaningful)
+            if (bufferedFraction > fraction) {
+                drawRoundRect(
+                    color = bufferedColor,
+                    topLeft = Offset(0f, cy - trackPx / 2f),
+                    size = Size(size.width * bufferedFraction, trackPx),
+                    cornerRadius = corner
+                )
+            }
+            // played range
+            if (fraction > 0f) {
+                drawRoundRect(
+                    color = active,
+                    topLeft = Offset(0f, cy - trackPx / 2f),
+                    size = Size(size.width * fraction, trackPx),
+                    cornerRadius = corner
+                )
+            }
+            // thumb dot
+            drawCircle(
+                color = active,
+                radius = thumbRadius.toPx(),
+                center = Offset(size.width * fraction, cy)
+            )
+            // a hairline white ring makes the dot read on busy frames (VLC detail)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.85f),
+                radius = thumbRadius.toPx() + 1.dp.toPx(),
+                center = Offset(size.width * fraction, cy),
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+    }
+}
+
 
 /**
  * v1.1.16 (DRY): the ONE option-row renderer shared by the speed and sleep-timer

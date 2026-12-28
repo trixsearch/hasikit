@@ -38,8 +38,9 @@ const val GESTURE_LOCK_THRESHOLD_PX = 20f
 // Double Tap Zone — left 40% = backward, center 20% = play/pause, right 40% = forward
 const val DOUBLE_TAP_LEFT_ZONE = 0.40f
 const val DOUBLE_TAP_RIGHT_ZONE = 0.60f
-// Queue/Up Next — auto-advance fraction and pre-buffer threshold (vega WATCHED_FRACTION)
-const val WATCHED_FRACTION_AUTO_ADVANCE = 0.95f
+// Queue/Up Next — pre-buffer threshold for the next queue item. v1.1.17: the
+// premature 95 % auto-advance constant was REMOVED (VLC parity — see
+// maybeAdvanceQueue); the queue advances only on the video's real STATE_ENDED.
 const val PREBUFFER_FRACTION = 0.90f
 
 // v1.1.8 (issue #17 — VLC parity): a horizontal swipe of at least this many px on

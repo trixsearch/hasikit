@@ -6,6 +6,21 @@ import com.trixsearch.hasikit.telegram.domain.model.TelegramMedia
 interface TelegramChannelRepository {
 
     /**
+     * v1.1.17: one page of channel media.
+     *  - [media] — the playable media (videos + v1.1.17 subtitle documents)
+     *  - [rawCount] — how many raw messages the page held (hasMore signal)
+     *  - [oldestRawMessageId] — the OLDEST raw message id in the batch, including
+     *    info/text posts. This is the pagination cursor: computing it from media
+     *    alone dead-ended the feed on pages that contained no playable media at
+     *    all (the same offset was refetched forever).
+     */
+    data class ChannelMediaPage(
+        val media: List<TelegramMedia>,
+        val rawCount: Int,
+        val oldestRawMessageId: Long
+    )
+
+    /**
      * Resolve a source to a numeric chat ID.
      * Handles @username, numeric chat IDs, and private invite links.
      */
@@ -17,14 +32,12 @@ interface TelegramChannelRepository {
     /**
      * Load up to [limit] media messages from [chatId].
      * Pass [offsetMessageId] = 0 for the first page.
-     * Returns Pair(mediaList, rawMessageCount) — rawCount is used to determine hasMore
-     * so non-video messages don't prematurely stop pagination.
      */
     suspend fun getChannelMedia(
         chatId: Long,
         offsetMessageId: Long = 0,
         limit: Int = 50
-    ): Result<Pair<List<TelegramMedia>, Int>>
+    ): Result<ChannelMediaPage>
 
     /**
      * Search the channel history by [query].

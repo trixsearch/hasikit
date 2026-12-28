@@ -68,7 +68,13 @@ class VideoRepositoryImpl @Inject constructor(
             duration = if (newRow.duration > 0) newRow.duration else existing.duration,
             infoText = newRow.infoText ?: existing.infoText,
             infoUrl = newRow.infoUrl ?: existing.infoUrl,
-            sourceLabel = if (newRow.sourceLabel.isNotBlank()) newRow.sourceLabel else existing.sourceLabel
+            sourceLabel = if (newRow.sourceLabel.isNotBlank()) newRow.sourceLabel else existing.sourceLabel,
+            // v1.1.17 SRT: companion subtitle facts are DB-precious — the channel
+            // feed may stop carrying the .srt document on a later page, and the
+            // downloaded subtitlePath only ever exists here. Never wipe them.
+            subtitleFileId = if (newRow.subtitleFileId.isNotBlank()) newRow.subtitleFileId else existing.subtitleFileId,
+            subtitleFileName = if (newRow.subtitleFileName.isNotBlank()) newRow.subtitleFileName else existing.subtitleFileName,
+            subtitlePath = newRow.subtitlePath ?: existing.subtitlePath
         )
     }
 

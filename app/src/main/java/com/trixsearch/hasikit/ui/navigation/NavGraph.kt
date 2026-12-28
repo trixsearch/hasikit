@@ -353,6 +353,8 @@ fun NavGraph(
                     // v1.1.2: feed the History-tab row its display metadata
                     thumbnail = video.thumbnail,
                     sourceLabel = video.sourceLabel,
+                    // v1.1.17 SRT: the companion subtitle saved beside the video file
+                    companionSubtitlePath = video.subtitlePath,
                     queue = queue,
                     onPlayVideo = { next ->
                         navController.navigate(Screen.Player.createRoute(next.id)) {

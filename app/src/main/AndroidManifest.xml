@@ -109,6 +109,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Hasikit"
             android:windowSoftInputMode="adjustResize"
             android:supportsPictureInPicture="true"
@@ -118,26 +119,47 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- v1.1.17 (request: "when I click any video in my files app and
+                 'open with' shows every app EXCEPT Hasikit, Hasikit should be
+                 there like VLC"): the old filters only declared mimeTypes.
+                 Stock/OEM file managers (OPPO/OnePlus "My Files", DocumentsUI)
+                 build their "Open with" list by matching scheme+mimeType, and a
+                 mimeType-only filter is skipped by several of them — which is
+                 exactly why VLC appeared and Hasikit didn't. This is the VLC
+                 manifest pattern: explicit content/file schemes plus the full
+                 video and container mime set (mkv files are often handed out as
+                 application/x-matroska, NOT video/x-matroska). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:scheme="rtsp" />
                 <data android:mimeType="video/*" />
+                <data android:mimeType="application/x-matroska" />
+                <data android:mimeType="application/x-mpegurl" />
+                <data android:mimeType="application/vnd.apple.mpegurl" />
+                <data android:mimeType="application/mp4" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
+            <!-- v1.1.17 (request: "when I share a video from any app, Hasikit
+                 should be in the share sheet to open it"): ACTION_SEND /
+                 SEND_MULTIPLE for video files — the system share sheet lists
+                 every app with these filters, which Hasikit never declared. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/x-matroska" />
             </intent-filter>
             <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="video/mp4" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="video/x-matroska" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="video/webm" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/x-matroska" />
             </intent-filter>
         </activity>
 

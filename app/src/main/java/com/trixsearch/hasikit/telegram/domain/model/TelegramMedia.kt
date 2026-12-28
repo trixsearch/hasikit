@@ -18,5 +18,8 @@ data class TelegramMedia(
     // getChannelMedia when the preceding message is a text post)
     val infoText: String? = null,
     // v1.1.2: first URL entity of that info message (IMDb link etc.)
-    val infoUrl: String? = null
+    val infoUrl: String? = null,
+    // v1.1.17 SRT: true for .srt subtitle documents — they are NOT playable videos;
+    // the feed uses them as companion subtitles for matching files (SubtitleMatcher).
+    val isSubtitle: Boolean = false
 )

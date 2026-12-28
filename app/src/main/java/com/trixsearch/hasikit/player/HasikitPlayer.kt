@@ -389,7 +389,7 @@ class HasikitPlayer @Inject constructor(
         }
     }
 
-    fun playVideo(url: String, startPosition: Long = 0L, videoId: String = "", title: String = "", thumbnailPath: String? = null) {
+    fun playVideo(url: String, startPosition: Long = 0L, videoId: String = "", title: String = "", thumbnailPath: String? = null, companionSubtitlePath: String? = null) {
         _error.value = null
         // Clear ended state when a new video starts
         _isEnded.value = false
@@ -404,6 +404,16 @@ class HasikitPlayer @Inject constructor(
         // 48-char cut ended exactly at the provider authority, hiding the document
         // id that says whether the grant/MediaStore fallback applies).
         com.trixsearch.hasikit.util.DiagLog.log(TAG, "[PLAY] VIDEO_ID=$videoId SOURCE=${if (isLocal) "LOCAL" else "REMOTE"} URL=${url.take(160)} START=${startPosition}ms")
+
+        // v1.1.17 SRT (VLC sidecar parity): attach the companion subtitle BEFORE
+        // the MediaItem is built, so it rides the very first prepare() and shows
+        // up in the subtitle picker as a normal track carrying the file's name.
+        //   - explicit path: the .srt the DownloadWorker saved beside the video
+        //   - sibling scan:  a "<video>.srt" living next to a file:// URL
+        val sidecarSubtitle = resolveSidecarSubtitle(url, companionSubtitlePath)
+        if (sidecarSubtitle != null) {
+            Log.d(TAG, "[SUBTITLE] sidecar attached: $sidecarSubtitle")
+        }
 
         // MediaSession — build metadata with app name, title, and thumbnail for lock screen/notification
         val metadataBuilder = MediaMetadata.Builder()
@@ -443,7 +453,24 @@ class HasikitPlayer @Inject constructor(
 
         val mediaItem = MediaItem.Builder()
             .setUri(url)
-            .apply { if (mime != null) setMimeType(mime) }
+            .apply {
+                if (mime != null) setMimeType(mime)
+                // v1.1.17 SRT: the sidecar becomes a selectable text track — the
+                // sheet lists it by its file name, selection works like any
+                // embedded track. No DEFAULT flag: the user turns it on from the
+                // player, exactly like VLC's subtitle track list.
+                if (sidecarSubtitle != null) {
+                    setSubtitleConfigurations(
+                        listOf(
+                            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(sidecarSubtitle.uri))
+                                .setMimeType(sidecarSubtitle.mime)
+                                .setLabel(sidecarSubtitle.label)
+                                .setLanguage("srt")
+                                .build()
+                        )
+                    )
+                }
+            }
             .setMediaMetadata(metadataBuilder.build())
             .build()
 
@@ -454,6 +481,52 @@ class HasikitPlayer @Inject constructor(
             play()
             Log.d(TAG, "[PLAY] prepare()+play() called")
         } ?: Log.e(TAG, "[PLAY] ExoPlayer is null")
+    }
+
+    /** v1.1.17 SRT: a side-loaded companion subtitle resolved for this playback. */
+    private data class SidecarSubtitle(val uri: String, val mime: String, val label: String)
+
+    /**
+     * v1.1.17 SRT (VLC sidecar parity): find the subtitle that belongs to this
+     * video — either the explicit path the DownloadWorker recorded beside the
+     * file, or (belt-and-braces, VLC's exact convention) a ".srt/.vtt" sibling
+     * carrying the same base name as the played file:// URL. Returns null when
+     * nothing usable exists — never throws, playback is never blocked by it.
+     */
+    private fun resolveSidecarSubtitle(url: String, companionSubtitlePath: String?): SidecarSubtitle? {
+        fun forPath(rawPath: String): SidecarSubtitle? = runCatching {
+            val uri = android.net.Uri.parse(rawPath)
+            val ext = (uri.lastPathSegment ?: rawPath).substringAfterLast('.', "").lowercase()
+            val mime = when (ext) {
+                "vtt" -> MimeTypes.TEXT_VTT
+                "ass", "ssa" -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
+            val label = (uri.lastPathSegment ?: rawPath).substringAfterLast('/')
+            SidecarSubtitle(rawPath, mime, label)
+        }.getOrNull()
+
+        // 1. The recorded companion path (works for file:// AND content://).
+        if (!companionSubtitlePath.isNullOrBlank()) {
+            val candidate = if (companionSubtitlePath.startsWith("content://") ||
+                companionSubtitlePath.startsWith("file://")
+            ) companionSubtitlePath else "file://$companionSubtitlePath"
+            val exists = candidate.startsWith("content://") ||
+                runCatching { java.io.File(android.net.Uri.parse(candidate).path ?: "").exists() }.getOrDefault(false)
+            if (exists) return forPath(candidate)
+        }
+
+        // 2. VLC sibling convention: "<video>.srt" next to a local file.
+        if (url.startsWith("file://")) {
+            val videoFile = runCatching { java.io.File(android.net.Uri.parse(url).path ?: return null) }.getOrNull() ?: return null
+            val parent = videoFile.parentFile ?: return null
+            val base = videoFile.nameWithoutExtension
+            for (ext in listOf("srt", "vtt")) {
+                val sibling = java.io.File(parent, "$base.$ext")
+                if (sibling.isFile) return forPath(sibling.toURI().toString())
+            }
+        }
+        return null
     }
 
     // Load local subtitle file — rebuilds MediaItem with subtitle configuration

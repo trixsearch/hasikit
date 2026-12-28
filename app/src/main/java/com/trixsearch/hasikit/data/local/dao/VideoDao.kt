@@ -109,6 +109,8 @@ interface VideoDao {
                v.isStreamable AS v_isStreamable, v.uploadDate AS v_uploadDate,
                v.fileName AS v_fileName, v.caption AS v_caption,
                v.infoText AS v_infoText, v.infoUrl AS v_infoUrl,
+               v.subtitleFileId AS v_subtitleFileId, v.subtitleFileName AS v_subtitleFileName,
+               v.subtitlePath AS v_subtitlePath,
                wp.videoId AS wp_videoId, wp.lastPosition AS wp_lastPosition,
                wp.duration AS wp_duration, wp.lastWatchedAt AS wp_lastWatchedAt
         FROM videos v

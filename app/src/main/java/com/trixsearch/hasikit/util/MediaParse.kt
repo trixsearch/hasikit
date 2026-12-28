@@ -1,5 +1,6 @@
 package com.trixsearch.hasikit.util
 
+import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -150,7 +151,11 @@ object MediaParse {
     )
 
     // ── per-item parse cache (spec: never re-parse a big library on every render) ──
-    private val metaCache = ConcurrentHashMap<String, Meta?>()
+    // v1.1.17 CRITICAL FIX: ConcurrentHashMap REJECTS null values — `metaCache[key]
+    // = meta` threw NPE whenever parseUncached returned null (a filename whose every
+    // word is a stopword, e.g. "The Movie.mkv" / "Video.mp4"), which crash-looped
+    // Home/Samuh/Naveen rendering. Optional wraps the null so misses are cached too.
+    private val metaCache = ConcurrentHashMap<String, Optional<Meta>>()
     private fun cacheKey(fileName: String, caption: String, infoText: String) =
         "$fileName\u0000$caption\u0000$infoText"
 
@@ -162,9 +167,9 @@ object MediaParse {
         val rawName = fileName.substringBeforeLast('.').trim()
         if (rawName.isBlank()) return null
         val key = cacheKey(rawName, caption.orEmpty(), infoText.orEmpty())
-        metaCache[key]?.let { return it }
+        metaCache[key]?.let { return it.orElse(null) }
         val meta = parseUncached(rawName, caption.orEmpty(), infoText.orEmpty())
-        metaCache[key] = meta
+        metaCache[key] = Optional.ofNullable(meta)
         return meta
     }
 

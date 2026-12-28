@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -24,7 +25,12 @@ object ImdbPoster {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
 
-    private val cache = ConcurrentHashMap<String, String?>()
+    // v1.1.17 CRITICAL FIX (log-proven crash-loop, 2026-12-28 16:56–16:57):
+    // ConcurrentHashMap REJECTS null values — `cache[id] = poster` threw NPE the
+    // first time IMDb had no poster (log: "poster for tt33044571 → null"), and
+    // because the failure was never cached the app crash-looped on EVERY home
+    // render. Optional wraps the null so misses are cached too (negative cache).
+    private val cache = ConcurrentHashMap<String, Optional<String>>()
     private val OG_IMAGE = Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""")
     private val IMDB_ID = Regex("""/(?:title|video)/?(tt\d{6,10})""", RegexOption.IGNORE_CASE)
 
@@ -39,7 +45,7 @@ object ImdbPoster {
      */
     suspend fun fetchPoster(imdbUrl: String?): String? = withContext(Dispatchers.IO) {
         val id = imdbId(imdbUrl) ?: return@withContext null
-        if (cache.containsKey(id)) return@withContext cache[id]
+        cache[id]?.let { return@withContext it.orElse(null) }
         val poster = runCatching {
             withTimeout(TIMEOUT_MS) {
                 val url = java.net.URL("https://www.imdb.com/title/$id/")
@@ -59,7 +65,7 @@ object ImdbPoster {
             }
         }.getOrNull()
         Log.d(TAG, "poster for $id → ${poster?.take(60)}")
-        cache[id] = poster
+        cache[id] = Optional.ofNullable(poster)
         poster
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Folder
@@ -50,6 +51,7 @@ import com.trixsearch.hasikit.util.Formatters
 import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.MediaGrouping
 import com.trixsearch.hasikit.util.Samuh
+import com.trixsearch.hasikit.util.SubtitleMatcher
 import com.trixsearch.hasikit.util.t
 
 /**
@@ -177,11 +179,28 @@ fun SamuhFolderScreen(
                                 )
                             }
                         }
+                        // v1.1.17 SRT (request: "it also shows the .srt as a subtitle
+                        // file — an odd row"): the folder's companion .srt documents
+                        // render as distinct subtitle rows below the movie variants.
+                        val folderSubtitles = folder.items
+                            .mapNotNull { v ->
+                                v.subtitleFileName.takeIf { it.isNotBlank() }?.let { name ->
+                                    SubtitleMatcher.baseName(name) to name
+                                }
+                            }
+                            .distinctBy { it.first }
+                        folderSubtitles.forEachIndexed { idx, (_, name) ->
+                            item(key = "mv_srt_$idx") { SubtitleFileRow(fileName = name) }
+                        }
                     }
                     MediaGrouping.FolderKind.SERIES -> {
                         item(key = "sv_header") { SectionLabel(folder.displayTitle, folder.fileCount) }
                         item(key = "sv_seasons") {
-                            SeasonsBlock(series = folder.series.first()) { video -> play(video) }
+                            // v1.1.17: firstOrNull guard — an (impossible-by-construction)
+                            // empty series list must not crash the folder screen.
+                            folder.series.firstOrNull()?.let { series ->
+                                SeasonsBlock(series = series) { video -> play(video) }
+                            }
                         }
                     }
                     MediaGrouping.FolderKind.FRANCHISE -> {
@@ -315,7 +334,12 @@ private fun VariantRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // v1.1.17 SRT: the subtitle hint may be long — let the meta row wrap
+                // instead of pushing the play/download buttons off-screen.
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 if (!label.isNullOrBlank()) {
                     Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
@@ -333,6 +357,21 @@ private fun VariantRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                // v1.1.17 SRT: a companion subtitle rides along with this download —
+                // exact name match shows the plain hint, a same-runtime variant
+                // (the tamil-tel 720p case) says WHY it applies.
+                if (video.subtitleFileName.isNotBlank()) {
+                    val videoBase = SubtitleMatcher.baseName(video.fileName.ifBlank { video.title })
+                    val srtBase = SubtitleMatcher.baseName(video.subtitleFileName)
+                    Text(
+                        if (videoBase == srtBase) t("subtitle_downloaded_with_video")
+                        else t("subtitle_matched_by_duration"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         IconButton(onClick = { Haptics.tap(); onPlay() }) {
@@ -344,6 +383,43 @@ private fun VariantRow(
                 "Download",
                 tint = if (video.isDownloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * v1.1.17 SRT: the "odd" subtitle-file row inside a Samuh folder — visually
+ * distinct from the video variants (caption icon, tinted badge, no play button):
+ * "Pushpa2020 hin 1080p.srt — उपशीर्षक". The .srt downloads automatically
+ * together with the matching movie (DownloadWorker companion download).
+ */
+@Composable
+private fun SubtitleFileRow(fileName: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Default.ClosedCaption,
+            null,
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(
+                fileName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                t("subtitle_file_badge") + " · " + t("subtitle_downloaded_with_video"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary
             )
         }
     }

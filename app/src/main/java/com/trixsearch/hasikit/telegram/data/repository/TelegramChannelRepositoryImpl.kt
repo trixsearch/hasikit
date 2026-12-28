@@ -299,12 +299,18 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         chatId: Long,
         offsetMessageId: Long,
         limit: Int
-    ): Result<Pair<List<TelegramMedia>, Int>> {
+    ): Result<TelegramChannelRepository.ChannelMediaPage> {
         Log.d(TAG, "getChannelMedia chatId=$chatId offset=$offsetMessageId limit=$limit")
         val page = fetchHistoryPage(chatId, offsetMessageId, limit)
             ?: return Result.failure(Exception("getChatHistory failed"))
         if (page.messages.isEmpty()) {
-            return Result.success(Pair(emptyList(), 0))
+            return Result.success(
+                TelegramChannelRepository.ChannelMediaPage(
+                    media = emptyList(),
+                    rawCount = 0,
+                    oldestRawMessageId = offsetMessageId
+                )
+            )
         }
 
         // Split the page: videos and info posts, each with their position.
@@ -347,8 +353,17 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         // rawCount: actual messages returned by TDLib before video filter
         // hasMore must be based on rawCount so non-video messages don't stop pagination
         val rawCount = page.messages.size
-        Log.d(TAG, "getChannelMedia total=${page.totalCount} raw=$rawCount media=${media.size} infoMatched=${media.count { it.infoText != null }} offsetId=$offsetMessageId")
-        return Result.success(Pair(media, rawCount))
+        // v1.1.17: the pagination cursor is the OLDEST RAW message id (info posts
+        // included) — media-only cursors dead-ended the feed on media-less pages.
+        val oldestRawMessageId = page.messages.lastOrNull()?.id ?: offsetMessageId
+        Log.d(TAG, "getChannelMedia total=${page.totalCount} raw=$rawCount media=${media.size} infoMatched=${media.count { it.infoText != null }} offsetId=$offsetMessageId oldestRaw=$oldestRawMessageId")
+        return Result.success(
+            TelegramChannelRepository.ChannelMediaPage(
+                media = media,
+                rawCount = rawCount,
+                oldestRawMessageId = oldestRawMessageId
+            )
+        )
     }
 
     /**
@@ -855,6 +870,31 @@ private fun TdApi.Message.toTelegramMedia(chatId: Long): TelegramMedia? {
         }
         is TdApi.MessageDocument -> {
             val doc = content.document
+            // v1.1.17 SRT (request: "in between all the files there can be a .srt too
+            // — show it as a subtitle file and use it for the matching movie"):
+            // .srt documents used to be silently DROPPED here (unsupported ext).
+            // They now flow through as isSubtitle media — never rendered as video
+            // rows; the feed's SubtitleMatcher pairs them with the movie files
+            // (exact base-name match, or the same-LENGTH variant trick: the srt of
+            // "Pushpa2020 hin 1080p.mkv" also covers "2020 Pushpa tamil-tel
+            // 720p.mkv" when both have the same runtime).
+            if (isSubtitleExt(doc.fileName)) {
+                return TelegramMedia(
+                    messageId = id,
+                    fileId = doc.document.id.toLong(),
+                    channelId = chatId,
+                    fileName = doc.fileName,
+                    title = cleanTitle(doc.fileName),
+                    caption = content.caption.text,
+                    duration = 0,
+                    size = doc.document.size,
+                    thumbnailFileId = null,
+                    mimeType = doc.mimeType,
+                    uploadDate = date,
+                    isStreamable = false,
+                    isSubtitle = true
+                )
+            }
             if (!isSupportedMime(doc.mimeType) && !isSupportedExt(doc.fileName)) return null
             TelegramMedia(
                 messageId = id,
@@ -880,6 +920,13 @@ private fun TdApi.Message.toTelegramMedia(chatId: Long): TelegramMedia? {
 private fun isSupportedMime(mime: String): Boolean = mime in SUPPORTED_MIME
 private fun isSupportedExt(fileName: String): Boolean =
     fileName.substringAfterLast('.', "").lowercase() in SUPPORTED_EXT
+
+/** v1.1.17 SRT: subtitle containers are recognized by extension (mime is often a
+ *  generic application/octet-stream from Telegram). */
+private fun isSubtitleExt(fileName: String): Boolean =
+    fileName.substringAfterLast('.', "").lowercase() in SUBTITLE_EXT
+
+private val SUBTITLE_EXT = setOf("srt", "vtt", "ass", "ssa")
 
 private fun cleanTitle(raw: String): String {
     val noExt = raw.substringBeforeLast(".")

@@ -75,16 +75,22 @@ import com.trixsearch.hasikit.ui.theme.HasikitTheme
 
 @Composable
 private fun LazyListState.OnNearBottom(threshold: Int, onNearBottom: () -> Unit) {
-    val shouldLoad = remember {
-        derivedStateOf {
-            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val total = layoutInfo.totalItemsCount
-            // Infinite Scroll Prefetch Threshold — fetch next page when this many items remain
-            total > 0 && lastVisible >= total - threshold
+    // v1.1.17 FIX ("when I scroll to the last of the list it is not fetching more
+    // items"): the old `LaunchedEffect(shouldLoad.value)` only fired when the
+    // boolean CHANGED — if one loadMore added ≤ threshold items the condition
+    // stayed true, the key never flipped, and no further page ever loaded until
+    // the user scrolled far enough up to flip it false and back.
+    // snapshotFlow over (lastVisibleIndex, totalItemsCount) re-emits on EVERY
+    // scroll frame AND whenever a finished loadMore changes the item count, so
+    // the check re-runs exactly when it matters.
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            (layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to layoutInfo.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (lastVisible >= 0 && total > 0 && lastVisible >= total - threshold) {
+                onNearBottom()
+            }
         }
-    }
-    LaunchedEffect(shouldLoad.value) {
-        if (shouldLoad.value) onNearBottom()
     }
 }
 
@@ -102,6 +108,8 @@ fun HomeScreen(
     val continueWatching by viewModel.continueWatching.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
+    // v1.1.17: manual (pull-to-refresh) reload — drives the Chromium-style spinner
+    val manualRefreshing by viewModel.isRefreshing.collectAsState()
     val error by viewModel.error.collectAsState()
     val noAccessMessage by viewModel.noAccessMessage.collectAsState()
     val availableSources by viewModel.availableSources.collectAsState()
@@ -489,7 +497,14 @@ fun HomeScreen(
         }
 
         PullToRefreshBox(
-            isRefreshing = isLoading && videos.isNotEmpty(),
+            // v1.1.17 FIX ("pull-to-refresh shows no refreshing animation, want it
+            // like Chromium reloading a page"): the old condition
+            // `isLoading && videos.isNotEmpty()` could NEVER be true — refresh()
+            // empties the feed before isLoading flips, so the wavy spinner never
+            // showed. The ViewModel's dedicated isRefreshing now drives the
+            // indicator for the whole manual reload, exactly like a browser page
+            // reload spinner.
+            isRefreshing = manualRefreshing || (isLoading && videos.isNotEmpty()),
             onRefresh = { Haptics.tap(); viewModel.refresh() },
             modifier = Modifier.padding(padding).fillMaxSize(),
             // v1.1.5: M3 EXPRESSIVE pull-to-refresh indicator (request: "When I pull
@@ -497,7 +512,7 @@ fun HomeScreen(
             // use https://m3.material.io … use this loading indicator") — the plain
             // Material spinner is replaced by the wavy circular indicator.
             indicator = {
-                if (isLoading && videos.isNotEmpty()) {
+                if (manualRefreshing || (isLoading && videos.isNotEmpty())) {
                     com.trixsearch.hasikit.ui.components.CircularWavyProgressIndicator(
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
                     )
@@ -1084,24 +1099,47 @@ fun RecentCard(video: Video, onClick: () -> Unit) {
             // Pass localPath for video frame fallback when Telegram thumbnail is absent
             VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(90.dp))
             Box(modifier = Modifier.fillMaxWidth().height(90.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
-            // PDF: duration + size badges on every card
-            VideoMetaBadge(
+            // v1.1.17 FIX ("title, length and size are overlapping in Recently
+            // Added / Downloads"): title + meta chip share ONE bottom Row now.
+            CardBottomOverlayRow(
+                title = video.displayTitle(),
                 duration = video.duration,
                 size = video.size,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
-            )
-            Text(
-                video.displayTitle(),
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(6.dp)
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
+    }
+}
+
+/**
+ * v1.1.17 FIX + DRY: the ONE bottom-overlay row for the home cards — title left
+ * (weight), duration/size chip right. The old layout placed the title and the
+ * badge as independent Box children, both bottom-anchored with no width
+ * coordination, so a long title ran straight under the meta chip. A single Row
+ * with weight(1f) keeps them apart on every card width.
+ */
+@Composable
+private fun CardBottomOverlayRow(
+    title: String,
+    duration: Long,
+    size: Long,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            title,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        VideoMetaBadge(duration = duration, size = size)
     }
 }
 
@@ -1131,26 +1169,32 @@ fun ContinueWatchingCard(video: Video, progress: WatchProgress, onClick: () -> U
             VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(107.dp))
             Box(modifier = Modifier.fillMaxWidth().height(107.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
             Icon(Icons.Default.PlayCircle, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.align(Alignment.Center).size(36.dp))
-            Text(
-                video.displayTitle(),
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            // v1.1.17 FIX: title and minutes-left shared ONE bottom Row — the old
+            // two independent bottom-anchored Texts overlapped on long titles.
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 6.dp, end = 6.dp, bottom = 10.dp)
-            )
-            // P2 Continue Watching enrichment: minutes-left label
-            Text(
-                com.trixsearch.hasikit.util.Formatters.formatTimeRemaining(progress.lastPosition, progress.duration),
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = 10.dp)
-            )
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    video.displayTitle(),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                // P2 Continue Watching enrichment: minutes-left label
+                Text(
+                    com.trixsearch.hasikit.util.Formatters.formatTimeRemaining(progress.lastPosition, progress.duration),
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp
+                )
+            }
             // W12 fix: theme color instead of hardcoded Color.Red
             // v1.1.15 (request: "the video I have watched… should be shown as
             // line progress bar only, it is looking annoying"): amplitude 0 = a
@@ -1172,11 +1216,13 @@ fun DownloadedCard(video: Video, onClick: () -> Unit) {
         Box {
             VideoThumbnail(url = video.thumbnail, localVideoPath = video.localPath, modifier = Modifier.fillMaxWidth().height(84.dp))
             Box(modifier = Modifier.fillMaxWidth().height(84.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
-            // PDF: duration + size badges on every card
-            VideoMetaBadge(
+            // v1.1.17 FIX: title + meta chip share ONE bottom Row (same as
+            // RecentCard — no more title-under-badge overlap).
+            CardBottomOverlayRow(
+                title = video.displayTitle(),
                 duration = video.duration,
                 size = video.size,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
             // W12 fix: theme color instead of hardcoded 0xFF1DB954; 11sp min text
             Surface(modifier = Modifier.align(Alignment.TopEnd).padding(5.dp), shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)) {
@@ -1186,17 +1232,6 @@ fun DownloadedCard(video: Video, onClick: () -> Unit) {
                     Text("Saved", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Text(
-                video.displayTitle(),
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(6.dp)
-            )
         }
     }
 }
@@ -1280,10 +1315,22 @@ fun HorizontalVideoCard(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = if (cardPressed) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (video.sourceLabel.isNotBlank()) Text(video.sourceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                    if (video.duration > 0L) Text(formatTime(video.duration), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (video.size > 0L) Text(formatBytes(video.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // v1.1.17 FIX: a long channel label used to push the length/size
+                // out of view — the channel ellipsizes inside weight(1f) now.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (video.sourceLabel.isNotBlank()) Text(
+                        video.sourceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (video.duration > 0L) Text(formatTime(video.duration), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (video.size > 0L) Text(formatBytes(video.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
                 // Show download state label and progress bar
                 when {
@@ -1774,10 +1821,22 @@ private fun HeroCard(video: Video, onClick: () -> Unit) {
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (video.sourceLabel.isNotBlank()) Text(video.sourceLabel, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
-                if (video.duration > 0L) Text(formatTime(video.duration), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
-                if (video.size > 0L) Text(formatBytes(video.size), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+            // v1.1.17 FIX: same overlap guard as the list card — channel label
+            // ellipsizes in the leftover width, length/size never clipped again.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (video.sourceLabel.isNotBlank()) Text(
+                    video.sourceLabel,
+                    color = Color.White.copy(alpha = 0.8f),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (video.duration > 0L) Text(formatTime(video.duration), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                if (video.size > 0L) Text(formatBytes(video.size), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
         Icon(

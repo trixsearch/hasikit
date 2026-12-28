@@ -354,6 +354,33 @@ class DownloadWorker @AssistedInject constructor(
                             if (video.duration <= 0 && probed > 0) {
                                 Log.d(TAG, "downloadLoop probed duration ${probed}ms for videoId=$videoId")
                             }
+                            // v1.1.17 SRT (request: "these srt will automatically
+                            // download when someone downloads the movie tamil-tel"):
+                            // the companion .srt matched to this video (exact name or
+                            // same runtime — SubtitleMatcher) downloads now and lands
+                            // BESIDE the video with the same base name, VLC sidecar
+                            // style. Failures are silent — the video download itself
+                            // is already complete and must never be affected.
+                            if (video.subtitleFileId.isNotBlank()) {
+                                val srtPath = runCatching {
+                                    downloadCompanionSubtitle(video.subtitleFileId, destPath, video.subtitleFileName)
+                                }.getOrNull()
+                                if (srtPath != null) {
+                                    Log.d(TAG, "companion subtitle saved videoId=$videoId path=$srtPath")
+                                    runCatching {
+                                        repository.updateVideo(
+                                            video.copy(
+                                                isDownloaded = true,
+                                                localPath = destPath,
+                                                downloadProgress = 1f,
+                                                subtitlePath = srtPath
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    Log.w(TAG, "companion subtitle skipped videoId=$videoId (fetch or copy failed)")
+                                }
+                            }
                         }
                         // v1.1.14 (Metrolist parity — "their notification vanish after
                         // the file is downloaded"): no completed card is posted anymore;
@@ -564,6 +591,87 @@ class DownloadWorker @AssistedInject constructor(
             }
             cont.invokeOnCancellation {}
         }
+
+    /**
+     * v1.1.17 SRT: fetch the matched .srt channel document and save it BESIDE the
+     * just-finished video with the SAME base name (VLC sidecar convention), so
+     * the player auto-attaches it and it shows in the subtitle picker. Runs
+     * strictly AFTER the video is complete; every failure returns null quietly.
+     */
+    private suspend fun downloadCompanionSubtitle(
+        subtitleFileId: String,
+        videoDestPath: String,
+        subtitleFileName: String
+    ): String? = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val srtId = subtitleFileId.toLongOrNull()?.toInt()
+        if (srtId == null || srtId == 0) {
+            Log.w(TAG, "companion subtitle: unusable file id '$subtitleFileId'")
+            return@withContext null
+        }
+
+        // 1. TDLib download — subtitle files are tiny; 60 s is generous.
+        var srcPath: String? = null
+        withTimeoutOrNull(60_000L) {
+            while (srcPath == null) {
+                val f = telegramClientService.getFileState(srtId) ?: telegramClientService.getFile(srtId)
+                val local = f?.local
+                when {
+                    local != null && local.isDownloadingCompleted && local.path.isNotBlank() ->
+                        srcPath = local.path
+                    // TDLib refused/abandoned the transfer (e.g. stale id) — stop waiting.
+                    local != null && !local.isDownloadingActive && !local.isDownloadingCompleted ->
+                        return@withTimeoutOrNull
+                    else -> kotlinx.coroutines.delay(400)
+                }
+            }
+        }
+        val src = srcPath?.let { java.io.File(it) }?.takeIf { it.exists() }
+        if (src == null) {
+            Log.w(TAG, "companion subtitle: TDLib fetch failed for id=$srtId")
+            return@withContext null
+        }
+
+        val srtExt = subtitleFileName.substringAfterLast('.', "srt").lowercase().ifBlank { "srt" }
+        // v1.1.17: destDir is a property with a getter — capture it once so the
+        // smart-cast below works.
+        val destinationDir = destDir
+
+        // 2a. SAF destination — create the .srt in the SAME tree as the video.
+        if (!destinationDir.isNullOrBlank() && destinationDir.startsWith("content://")) {
+            try {
+                val docDir = androidx.documentfile.provider.DocumentFile.fromTreeUri(
+                    context, android.net.Uri.parse(destinationDir)
+                ) ?: return@withContext null
+                // The video's document name → same base name for the subtitle.
+                val videoName = runCatching {
+                    context.contentResolver.query(android.net.Uri.parse(videoDestPath), null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                    }
+                }.getOrNull()
+                val srtName = "${(videoName ?: title).substringBeforeLast('.')}.$srtExt"
+                docDir.findFile(srtName)?.delete()
+                val mime = if (srtExt == "vtt") "text/vtt" else "application/x-subrip"
+                val destDoc = docDir.createFile(mime, srtName) ?: return@withContext null
+                context.contentResolver.openOutputStream(destDoc.uri)?.use { out ->
+                    src.inputStream().use { it.copyTo(out) }
+                } ?: return@withContext null
+                return@withContext destDoc.uri.toString()
+            } catch (e: Exception) {
+                Log.w(TAG, "companion subtitle: SAF copy failed (${e.message}) — trying file path")
+            }
+        }
+
+        // 2b. Plain file path — the .srt becomes a SIBLING of the video file.
+        if (videoDestPath.startsWith("content://")) return@withContext null
+        val videoFile = java.io.File(videoDestPath)
+        val dest = java.io.File(videoFile.parentFile, videoFile.nameWithoutExtension + "." + srtExt)
+        runCatching {
+            src.copyTo(dest, overwrite = true)
+            Log.d(TAG, "[DOWNLOAD_PATH] companion subtitle path=${dest.absolutePath}")
+            dest.absolutePath
+        }.getOrNull()
+    }
 
     // Copy completed TDLib file to permanent destination.
     // If destDir is a content:// SAF URI, write via DocumentFile so the file lands in the

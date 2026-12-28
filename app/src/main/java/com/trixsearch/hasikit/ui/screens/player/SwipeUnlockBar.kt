@@ -61,11 +61,15 @@ fun SwipeToUnlockBar(
     val maxDragPx = with(density) { (trackWidth - knobSize - edgePadding * 2).toPx() }
     var dragPx by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableFloatStateOf(0f) } // >0 while a gesture is live
-    // The RENDERED offset — follows the finger while dragging, springs back otherwise.
+    // The RENDERED offset. v1.1.17 FIX ("lock slider has a delay from the touch
+    // response"): while dragging we now SNAP to the finger (snap() = zero lag,
+    // exactly the 1:1 feel of VLC's lock slider). The old StiffnessVeryLow spring
+    // made the knob visibly trail the finger. The spring is only used for the
+    // release/spring-back animation.
     val animatedOffset by animateFloatAsState(
         targetValue = dragPx,
         animationSpec = if (dragging > 0f) {
-            spring(stiffness = androidx.compose.animation.core.Spring.StiffnessVeryLow)
+            androidx.compose.animation.core.snap()
         } else {
             spring(
                 dampingRatio = androidx.compose.animation.core.Spring.DampingRatioLowBouncy,

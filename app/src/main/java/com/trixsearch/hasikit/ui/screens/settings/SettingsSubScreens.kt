@@ -4,11 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +27,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ChevronRight
@@ -36,6 +41,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
@@ -383,6 +389,22 @@ fun DownloadsSettingsScreen(
 
 // ─── Appearance ───────────────────────────────────────────────────────────────
 
+/**
+ * v1.1.17 REBUILD (request: "theme and appearance selector is not rendering
+ * properly, learn it from Metrolist app properly and put the same in Hasikit"):
+ * the old screen auto-popped a cramped AlertDialog on EVERY entry
+ * (LaunchedEffect(Unit) { showThemeDialog = true }) and dismissing it left a
+ * nearly empty page; the font chips sat in ONE non-wrapping Row that clipped
+ * off-screen, and the selected accent flashed the wrong swatch (PURPLE initial
+ * vs MainActivity's RANDOM default).
+ *
+ * The Metrolist pattern (their AppearanceSettingsRegistration + ThemeModePreview):
+ *  - theme MODES as inline two-tone PREVIEW CARDS (System = half light/half dark)
+ *  - a Material You switch that HIDES the accent picker while on (dynamic wins)
+ *  - accent swatches in a wrapping FlowRow
+ *  - everything rendered INLINE on the screen — no popup, nothing hidden.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsScreen(
     navController: NavController,
@@ -390,10 +412,9 @@ fun AppearanceSettingsScreen(
 ) {
     val appTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
+    val accentTint by viewModel.accentTint.collectAsState()
+    val themeStyle by viewModel.themeStyle.collectAsState()
     val appFont by viewModel.appFont.collectAsState()
-    var showThemeDialog by remember { mutableStateOf(false) }
-    // open the picker straight away — the row on the main screen already tapped here
-    LaunchedEffect(Unit) { showThemeDialog = true }
 
     // v1.1.14 ("put the option to apply fonts from local"): the SAF picker that
     // imports a .ttf/.otf from device storage; the copy happens in the ViewModel
@@ -420,58 +441,151 @@ fun AppearanceSettingsScreen(
 
     SubScreenScaffold(t("settings_appearance"), navController) {
         Column {
-            AppearanceSection(appTheme, onThemeClick = { showThemeDialog = true })
-            // v1.1.13 (Metrolist parity): MATERIAL YOU — the wallpaper-derived dynamic
-            // color toggle (Android 12+); like Metrolist, it overrides the accent tints
-            // while on and restores them when off.
-            val context = androidx.compose.ui.platform.LocalContext.current
+            // ── 1. Theme mode — Metrolist-style preview cards ───────────────────
+            Text(
+                t("app_theme"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                listOf(
+                    AppTheme.SYSTEM to t("theme_system"),
+                    AppTheme.LIGHT to t("theme_light"),
+                    AppTheme.DARK to t("theme_dark")
+                ).forEach { (mode, label) ->
+                    ThemeModeCard(
+                        mode = mode,
+                        label = label,
+                        selected = appTheme == mode,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            Haptics.tap()
+                            viewModel.setTheme(mode)
+                        }
+                    )
+                }
+            }
+
+            // ── 2. Material You (Metrolist parity) ──────────────────────────────
+            // The wallpaper-derived dynamic color toggle (Android 12+); while ON it
+            // overrides the accent tints — so, exactly like Metrolist's "themeColor
+            // shown only when Material You is off", the accent section hides.
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                androidx.compose.material3.HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                androidx.compose.material3.ListItem(
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                ListItem(
                     headlineContent = { Text(t("material_you"), fontWeight = FontWeight.Medium) },
                     supportingContent = { Text(t("material_you_hint"), style = MaterialTheme.typography.bodySmall) },
                     leadingContent = {
-                        Icon(
-                            androidx.compose.material.icons.Icons.Default.Palette,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Icon(Icons.Default.Palette, null, tint = MaterialTheme.colorScheme.primary)
                     },
                     trailingContent = {
-                        androidx.compose.material3.Switch(
+                        Switch(
                             checked = dynamicColor,
                             onCheckedChange = { on ->
-                                com.trixsearch.hasikit.util.Haptics.tap()
+                                Haptics.tap()
                                 viewModel.setDynamicColor(on)
                             }
                         )
                     }
                 )
             }
-            // v1.1.13 (Metrolist parity): FONT FAMILY — the app-wide font picker.
-            androidx.compose.material3.HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-            androidx.compose.material3.ListItem(
+
+            // ── 3. Accent color + theme style — hidden while Material You is on ──
+            if (!dynamicColor) {
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Text(
+                    t("accent_color"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Text(
+                    t("accent_color_hint"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                ) {
+                    AccentTint.entries.forEach { tint ->
+                        AccentSwatch(
+                            tint = tint,
+                            selected = accentTint == tint,
+                            onClick = {
+                                Haptics.tap()
+                                viewModel.setAccentTint(tint)
+                            }
+                        )
+                    }
+                }
+                if (accentTint == AccentTint.RANDOM) {
+                    Text(
+                        t("theme_random"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+                // Theme style — EXPRESSIVE (default) vs GLASS (v1.1.3 look)
+                Text(
+                    t("theme_style"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        ThemeStyle.EXPRESSIVE to t("theme_style_expressive"),
+                        ThemeStyle.GLASS to t("theme_style_glass")
+                    ).forEach { (style, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = themeStyle == style,
+                            onClick = {
+                                Haptics.tap()
+                                viewModel.setThemeStyle(style)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            // ── 4. Font family — wrapping FlowRow (v1.1.17 fix: the old single
+            // Row clipped the last chips off-screen on narrow displays) ─────────
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            ListItem(
                 headlineContent = { Text(t("app_font"), fontWeight = FontWeight.Medium) },
                 supportingContent = {
                     Text(t("app_font_hint"), style = MaterialTheme.typography.bodySmall)
                 },
                 leadingContent = {
-                    Icon(
-                        Icons.Default.FontDownload,
-                        null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    Icon(Icons.Default.FontDownload, null, tint = MaterialTheme.colorScheme.primary)
                 }
             )
-            androidx.compose.foundation.layout.Row(
+            androidx.compose.foundation.layout.FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // v1.1.14: every bundled face previews in its own font (Inter,
                 // Poppins, Manrope, Nunito — the v1.1.13 generic Android families
@@ -481,7 +595,7 @@ fun AppearanceSettingsScreen(
                     androidx.compose.material3.FilterChip(
                         selected = appFont == font,
                         onClick = {
-                            com.trixsearch.hasikit.util.Haptics.tap()
+                            Haptics.tap()
                             viewModel.setAppFont(font)
                         },
                         label = { Text(font.label, fontFamily = font.family) }
@@ -493,7 +607,7 @@ fun AppearanceSettingsScreen(
                 androidx.compose.material3.FilterChip(
                     selected = false,
                     onClick = {
-                        com.trixsearch.hasikit.util.Haptics.tap()
+                        Haptics.tap()
                         fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream"))
                     },
                     label = {
@@ -514,95 +628,73 @@ fun AppearanceSettingsScreen(
             }
         }
     }
-    if (showThemeDialog) {
-        ThemePickerDialog(viewModel = viewModel, onDismiss = { showThemeDialog = false })
-    }
 }
 
 /**
- * The theme dialog (mode + style + accent swatches) — moved here from the old main
- * settings body so the Appearance sub-screen owns it. ONE implementation.
+ * v1.1.17 (Metrolist parity): the two-tone theme preview card, ported from
+ * Metrolist's ThemeModePreview — System is literally half light / half dark so
+ * the meaning of each mode is readable at a glance, the selected card gets a
+ * primary border + a check next to its label.
  */
 @Composable
-internal fun ThemePickerDialog(
-    viewModel: SettingsViewModel,
-    onDismiss: () -> Unit
+private fun ThemeModeCard(
+    mode: AppTheme,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
-    val appTheme by viewModel.appTheme.collectAsState()
-    val accentTint by viewModel.accentTint.collectAsState()
-    val themeStyle by viewModel.themeStyle.collectAsState()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Palette, null) },
-        title = { Text(t("app_theme")) },
-        text = {
-            Column {
-                listOf(AppTheme.SYSTEM to t("theme_system"), AppTheme.LIGHT to t("theme_light"), AppTheme.DARK to t("theme_dark")).forEach { (theme, label) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { viewModel.setTheme(theme) }.padding(vertical = 4.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = appTheme == theme, onClick = { viewModel.setTheme(theme) })
-                        Text(label, modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                Text(
-                    t("theme_style"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+    // Metrolist's exact preview surfaces
+    val light = androidx.compose.ui.graphics.Color(0xFFF4F1EC)
+    val dark = androidx.compose.ui.graphics.Color(0xFF292725)
+    Column(
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
                 )
-                listOf(ThemeStyle.EXPRESSIVE to t("theme_style_expressive"), ThemeStyle.GLASS to t("theme_style_glass")).forEach { (style, label) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { viewModel.setThemeStyle(style) }.padding(vertical = 4.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = themeStyle == style, onClick = { viewModel.setThemeStyle(style) })
-                        Text(label, modifier = Modifier.padding(start = 8.dp))
-                    }
+        ) {
+            when (mode) {
+                AppTheme.SYSTEM -> {
+                    Box(Modifier.weight(1f).fillMaxHeight().background(light))
+                    Box(Modifier.weight(1f).fillMaxHeight().background(dark))
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                Text(
-                    t("accent_color"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    t("accent_color_hint"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AccentTint.entries.take(5).forEach { tint ->
-                        AccentSwatch(tint = tint, selected = accentTint == tint, onClick = { viewModel.setAccentTint(tint) })
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AccentTint.entries.drop(5).filter { it != AccentTint.RANDOM }.forEach { tint ->
-                        AccentSwatch(tint = tint, selected = accentTint == tint, onClick = { viewModel.setAccentTint(tint) })
-                    }
-                    AccentSwatch(
-                        tint = AccentTint.RANDOM,
-                        selected = accentTint == AccentTint.RANDOM,
-                        onClick = { viewModel.setAccentTint(AccentTint.RANDOM) }
-                    )
-                }
-                if (accentTint == AccentTint.RANDOM) {
-                    Text(
-                        t("theme_random"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                AppTheme.LIGHT -> Box(Modifier.fillMaxSize().background(light))
+                AppTheme.DARK -> Box(Modifier.fillMaxSize().background(dark))
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(t("ok")) } }
-    )
+        }
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 6.dp)
+        ) {
+            if (selected) {
+                Icon(
+                    Icons.Default.Check,
+                    null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 // ─── About ───────────────────────────────────────────────────────────────────

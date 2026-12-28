@@ -26,5 +26,15 @@ data class Video(
     // director, IMDb link …). Shown via "View Info" on the video card.
     val infoText: String? = null,
     // v1.1.2: first URL found in that info message (usually the IMDb link)
-    val infoUrl: String? = null
+    val infoUrl: String? = null,
+    // v1.1.17 SRT: the companion subtitle document found next to this video in the
+    // channel — either an EXACT base-name match ("Pushpa2020 hin 1080p.srt" for
+    // "Pushpa2020 hin 1080p.mkv") or a duration twin (another variant of the same
+    // movie with the same length, e.g. the 720p tamil-tel file). Empty = none.
+    val subtitleFileId: String = "",
+    val subtitleFileName: String = "",
+    // v1.1.17 SRT: where the downloaded .srt landed beside the video file (set by
+    // DownloadWorker once the companion download finishes). The player attaches
+    // it automatically so it shows in the subtitle picker.
+    val subtitlePath: String? = null
 )
