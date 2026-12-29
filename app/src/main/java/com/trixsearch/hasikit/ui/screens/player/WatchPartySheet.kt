@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -136,6 +137,34 @@ fun WatchPartySheet(
                                 }) {
                                     Icon(
                                         Icons.Default.ContentCopy, t("watch_party_copy_code"),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                // v1.1.20 (request: "give anybody the option to copy
+                                // the code and SEND it to someone in Telegram or any
+                                // other app"): the share button fires the system
+                                // share sheet with a ready invite message.
+                                val context = androidx.compose.ui.platform.LocalContext.current
+                                // t() is composable — resolved HERE, before the lambda.
+                                val inviteTemplate = t("watch_party_share_text")
+                                val shareLabel = t("watch_party_share_code")
+                                IconButton(onClick = {
+                                    Haptics.tap()
+                                    val invite = inviteTemplate
+                                        .replace("%1", p.code)
+                                        .replace("%2", p.videoTitle)
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, invite)
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent.createChooser(send, shareLabel)
+                                        )
+                                    }
+                                }) {
+                                    Icon(
+                                        Icons.Default.Share, t("watch_party_share_code"),
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }

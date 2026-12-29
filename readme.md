@@ -178,6 +178,23 @@ Hasikit turns Telegram channels and groups into a full-featured streaming platfo
 | Duplicate channel chip rows while searching fixed (feed row hides during search) (v1.1.19) | ✅ Done |
 | Touch vibration fires on EVERY settings toggle/checkbox — all Switch and Checkbox rows across Settings (v1.1.19) | ✅ Done |
 | Update auto-check runs at app start regardless of Telegram session restore (the silent no-check bug), changelog sheet opens halfway and expands under the notch like Metrolist, and the Full-changelog link shows its URL (v1.1.19) | ✅ Done |
+| **Prime Video-style folder redesign** — full-bleed hero poster with title, year RANGE (2023-25), cert/runtime/genre badges, synopsis and the uploader's details (निर्देशक/लेखक/स्टार्स/भाषा/रिलीज़) written at the bottom over a scrim; the blur now arrives ON SCROLL X-(Twitter)-style via a pinned blurred-poster bar (v1.1.20) | ✅ Done |
+| **Title-message identity (टाइटल मैसेज)** — the uploader's info message is the block's identity: canonical title + alternate spellings (Panchayat/punchayat/punchaayat/panchayut), IMDb-form titles (Back Door/Om Shanti), year adoption, edit-distance close-title merging in super-folders, and ---------- / ______ block breaks besides line stickers (v1.1.20) | ✅ Done |
+| Collapsible SEASON dropdowns inside folders (chevron headers, per-season collapse state) (v1.1.20) | ✅ Done |
+| Filters + sorting for EVERY folder kind — quality chips, canonicalized language chips (hin ≡ hindi, tel ≡ telugu) and the sort row (Default/Newest/Oldest/Name/Size) (v1.1.20) | ✅ Done |
+| Folder rows: real title (caption/title-message) ABOVE the full file name when they differ, duration as a chip ON the thumbnail (v1.1.20) | ✅ Done |
+| Folder long-press card: IMDb poster, year range, file count, total size and the movie's details without opening it (v1.1.20) | ✅ Done |
+| Series-folder DOWNLOAD fixed (episode rows had an empty callback — the button did nothing) (v1.1.20) | ✅ Done |
+| Non-streamable videos start DOWNLOADING on tap instead of opening a player that can never start (home/search/folder) (v1.1.20) | ✅ Done |
+| Autoplay next VLC-style — the queue is the rest of the SAME series folder in season/episode order; an on/off switch lives in the player's overflow menu; resume recovers from STATE_IDLE/ENDED (the "stops and never plays again" report) (v1.1.20) | ✅ Done |
+| The center play/pause button BECOMES the loader while buffering (slow single-arc spinner) — no more overlap with the circular progress (v1.1.20) | ✅ Done |
+| संगम दृश्य (Sangam Drishya) — renamed from Watch Party, Create-Party crash fixed (Paho's reflectively-loaded logger was R8-stripped), a SHARE button sends the invite code via Telegram/any app, and a dedicated settings section (roles, sharing, master toggle) (v1.1.20) | ✅ Done |
+| Search-screen open crash fixed (ViewModel field-declaration-order NPE — a Main.immediate coroutine read a cache field during construction) (v1.1.20) | ✅ Done |
+| Cast-button crash fixed (MediaRouteButton now gets the raw FragmentActivity context; the theme wrapper broke its instanceof check) (v1.1.20) | ✅ Done |
+| Single-audio tracks are named "हिन्दी (Original Audio)" — the hardcoded "Original Audio" row is gone (v1.1.20) | ✅ Done |
+| View Info: the IMDb link rides ON the title as a hyperlink, the caption ALWAYS shows, and the uploader's details parse in both the Hindi-label and "Label:" formats (v1.1.20) | ✅ Done |
+| Localizations — Storage → "भंडार (Storage, Jagah)" with the full Storage screen translated, नवीन दृश्य (Naveen Drishya), वैश्विक खोज (Vaishvik Khoj), "इस APK को साझा करें" (Hindi + Marathi) (v1.1.20) | ✅ Done |
+| Appearance theme-preview rectangles properly rounded (clipped fills inside the border ring), search-bar focus highlight wraps the WHOLE pill, Request form opens blank from settings (the literal "{q}" bug), Undo-Delete ON by default, and the doubled "Logs" title de-duplicated (v1.1.20) | ✅ Done |
 | Firebase Remote Config (Updates) | 🔜 Planned |
 
 ---

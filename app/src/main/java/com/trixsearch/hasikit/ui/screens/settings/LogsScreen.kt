@@ -171,8 +171,10 @@ fun LogsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // ── Overview + actions ─────────────────────────────────────────────
+            // v1.1.20: the group under the "Logs" top bar no longer repeats
+            // "Logs" — it manages them.
             item {
-                SettingsGroup(t("settings_logs"), Icons.Default.Description) {
+                SettingsGroup(t("logs_manage"), Icons.Default.Description) {
                     ListItem(
                         headlineContent = { Text(t("logs_total_row").replace(
                             "%1", logFiles.size.toString()

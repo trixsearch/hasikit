@@ -100,7 +100,7 @@ fun StorageManagementScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Storage Management", fontWeight = FontWeight.Bold) },
+                title = { Text(com.trixsearch.hasikit.util.t("storage_management_title"), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -118,21 +118,21 @@ fun StorageManagementScreen(
         ) {
             // Storage stats overview
             item {
-                SettingsGroup("Storage Overview", Icons.Default.Storage) {
+                SettingsGroup(com.trixsearch.hasikit.util.t("storage_overview"), Icons.Default.Storage) {
                     ListItem(
-                        headlineContent = { Text("Downloaded Videos", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_downloaded_videos"), fontWeight = FontWeight.Medium) },
                         supportingContent = { Text("$downloadCount file${if (downloadCount != 1) "s" else ""}") },
                         leadingContent = { Icon(Icons.Default.VideoFile, null) }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ListItem(
-                        headlineContent = { Text("Downloads Used", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_downloads_used"), fontWeight = FontWeight.Medium) },
                         supportingContent = { Text(formatStorageBytes(storageUsed)) },
                         leadingContent = { Icon(Icons.Default.Download, null) }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ListItem(
-                        headlineContent = { Text("Cache Size", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_cache_size"), fontWeight = FontWeight.Medium) },
                         supportingContent = { Text(formatStorageBytes(cacheSize)) },
                         leadingContent = { Icon(Icons.Default.Cached, null) }
                     )
@@ -143,7 +143,7 @@ fun StorageManagementScreen(
                     // ("go to the show in gallery option and highlight it for 2 seconds")
                     // — the animated primary tint fades in/out around the row.
                     ListItem(
-                        headlineContent = { Text("Show in Gallery", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_show_in_gallery"), fontWeight = FontWeight.Medium) },
                         supportingContent = {
                             Text(
                                 "Save downloads into the shared media collection",
@@ -233,10 +233,10 @@ fun StorageManagementScreen(
 
             // Clear options — checkboxes so user can select multiple before applying
             item {
-                SettingsGroup("Clear Options", Icons.Default.DeleteSweep) {
+                SettingsGroup(com.trixsearch.hasikit.util.t("storage_clear_options"), Icons.Default.DeleteSweep) {
                     // Clear Cache option
                     ListItem(
-                        headlineContent = { Text("Clear Cache", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_clear_cache"), fontWeight = FontWeight.Medium) },
                         supportingContent = {
                             Text(
                                 if (cacheSize > 0L) "Free up ${formatStorageBytes(cacheSize)}"
@@ -252,7 +252,7 @@ fun StorageManagementScreen(
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     // Clear Thumbnail Cache option
                     ListItem(
-                        headlineContent = { Text("Clear Thumbnail Cache", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_clear_thumbnails"), fontWeight = FontWeight.Medium) },
                         supportingContent = { Text("Remove cached video thumbnails", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.HideImage, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
@@ -262,7 +262,7 @@ fun StorageManagementScreen(
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     // Clear Player Cache option
                     ListItem(
-                        headlineContent = { Text("Clear Player Cache", fontWeight = FontWeight.Medium) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_clear_player_cache"), fontWeight = FontWeight.Medium) },
                         supportingContent = { Text("Remove TDLib streaming cache files", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.VideocamOff, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {
@@ -272,7 +272,7 @@ fun StorageManagementScreen(
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     // Clear Downloads option
                     ListItem(
-                        headlineContent = { Text("Clear Downloads", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
+                        headlineContent = { Text(com.trixsearch.hasikit.util.t("storage_clear_downloads"), fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
                         supportingContent = { Text("Delete all downloaded videos and metadata", style = MaterialTheme.typography.bodySmall) },
                         leadingContent = { Icon(Icons.Default.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
                         trailingContent = {

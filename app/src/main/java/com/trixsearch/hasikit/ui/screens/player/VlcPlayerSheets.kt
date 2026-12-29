@@ -53,6 +53,7 @@ import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.player.TrackInfo
 import com.trixsearch.hasikit.util.Formatters
 import com.trixsearch.hasikit.util.Haptics
+import com.trixsearch.hasikit.util.t
 
 /**
  * v1.1.8 (issue #17 — VLC parity). VLC merged its separate Subtitle and Audio
@@ -91,24 +92,21 @@ fun AudioSubtitlesSheet(
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                SheetHeader(Icons.Default.Audiotrack, "Audio", Modifier.padding(horizontal = 8.dp))
-                SheetRow(
-                    leading = { Icon(Icons.Default.Audiotrack, null, tint = Color.White) },
-                    label = "Original Audio",
-                    support = "Restore full volume and the default track",
-                    onClick = { Haptics.tap(); player.setVolume(100) }
-                )
-                SheetRow(
-                    leading = { Icon(Icons.Default.VolumeOff, null, tint = Color.White) },
-                    label = "Mute Audio",
-                    onClick = { Haptics.tap(); player.muteAudio() }
-                )
+                SheetHeader(Icons.Default.Audiotrack, t("av_audio"), Modifier.padding(horizontal = 8.dp))
+                // v1.1.20 (request: "when there is only one audio available, put
+                // the audio name by default with (original audio) in brackets —
+                // we are putting an 'Original audio' option unwantedly"): the
+                // hardcoded "Original Audio" row is GONE. With ONE track, the
+                // track itself is labeled "Hindi (Original Audio)" and selected;
+                // with several, they list normally. Mute stays as a utility.
                 audioTracks.forEach { track ->
+                    val single = audioTracks.size == 1
+                    val label = if (single) "${track.label} (${t("av_original_audio")})" else track.label
                     SheetRow(
                         leading = {
                             Icon(Icons.Default.Audiotrack, null, tint = Color.White.copy(alpha = 0.8f))
                         },
-                        label = track.label,
+                        label = label,
                         selected = track.isSelected,
                         trailing = {
                             if (track.isSelected) Icon(
@@ -116,9 +114,18 @@ fun AudioSubtitlesSheet(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         },
-                        onClick = { Haptics.tap(); player.selectAudioTrack(track.groupIndex, track.trackIndex) }
+                        onClick = {
+                            Haptics.tap()
+                            player.selectAudioTrack(track.groupIndex, track.trackIndex)
+                            player.unmuteIfMuted()
+                        }
                     )
                 }
+                SheetRow(
+                    leading = { Icon(Icons.Default.VolumeOff, null, tint = Color.White) },
+                    label = t("av_mute_audio"),
+                    onClick = { Haptics.tap(); player.muteAudio() }
+                )
                 Spacer(Modifier.height(24.dp))
             }
             androidx.compose.material3.VerticalDivider(
@@ -136,7 +143,7 @@ fun AudioSubtitlesSheet(
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                SheetHeader(Icons.Default.ClosedCaption, "Subtitles", Modifier.padding(horizontal = 8.dp))
+                SheetHeader(Icons.Default.ClosedCaption, t("av_subtitles"), Modifier.padding(horizontal = 8.dp))
                 SheetRow(
                     leading = { Icon(Icons.Default.ClosedCaption, null, tint = Color.White) },
                     label = "Off",

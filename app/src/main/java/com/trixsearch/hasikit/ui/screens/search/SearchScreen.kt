@@ -77,6 +77,19 @@ class SearchViewModel @Inject constructor(
     private val _dedupedSources = MutableStateFlow(sourceConfig.officialSources)
     val availableSources: StateFlow<List<TelegramSource>> = _dedupedSources.asStateFlow()
 
+    // v1.1.20 CRITICAL (the Dec-29 crash, twice in one minute): these caches
+    // used to be declared BELOW the init block. viewModelScope runs on
+    // Dispatchers.Main.immediate and userSourcesFlow.first() returns WITHOUT
+    // suspending once DataStore has a cached value — the dedupe coroutine then
+    // ran DURING construction, hit resolveChatId → chatIdCache[…], and read a
+    // field that was still null ("LinkedHashMap.get on a null object
+    // reference"). Every field the init coroutines touch is declared FIRST.
+    private val chatIdCache = mutableMapOf<String, Long>()
+
+    // v1.1.15: resolved chat TITLES per source — the search results' sourceLabel
+    // shows the channel's actual name, not the configured placeholder.
+    private val chatTitleCache = mutableMapOf<String, String>()
+
     init {
         viewModelScope.launch {
             val configured = sourceConfig.officialSources + sourceConfig.userSourcesFlow.first()
@@ -88,13 +101,6 @@ class SearchViewModel @Inject constructor(
             if (seen.isNotEmpty()) _dedupedSources.value = seen.values.toList()
         }
     }
-
-    // Cache resolved chat IDs per source identifier
-    private val chatIdCache = mutableMapOf<String, Long>()
-
-    // v1.1.15: resolved chat TITLES per source — the search results' sourceLabel
-    // shows the channel's actual name, not the configured placeholder.
-    private val chatTitleCache = mutableMapOf<String, String>()
 
     private suspend fun chatTitleFor(source: TelegramSource, chatId: Long): String? {
         chatTitleCache[source.identifier]?.let { return it }
@@ -445,6 +451,11 @@ fun SearchScreen(
                             if (playable) {
                                 navController.navigate(Screen.Player.createRoute(video.id))
                             } else {
+                                // v1.1.20 (request: "don't play on touch the
+                                // videos that are not streamable — instead start
+                                // downloading them"): the tap starts the download
+                                // instead of only hinting.
+                                homeViewModel.startDownload(video)
                                 android.widget.Toast.makeText(
                                     context,
                                     notStreamableHint,

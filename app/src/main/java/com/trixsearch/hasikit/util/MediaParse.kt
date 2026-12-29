@@ -74,6 +74,8 @@ object MediaParse {
     )
     /** Standalone season token: S01 / S2 (only when not part of S01E02). */
     private val SEASON_ONLY = Regex("""(?i)\bs[\s._-]?(\d{1,2})\b""")
+    /** v1.1.20: the SPOKEN form — "Season 2" / "सीज़न 3" / "season-02". */
+    private val SEASON_WORD = Regex("""(?i)\b(?:season|सीज़न|सीजन)[\s._-]*(\d{1,2})\b""")
     /** Multi-episode range tail: E02-E04 / E02E04 / E02 - E11 */
     private val EPISODE_RANGE = Regex("""(?i)[\s._-]*-?[\s._-]*e(\d{1,4})\b""")
     /** "S2 13" / "S6 22" — season + episode with NO letter between (user spec). */
@@ -273,6 +275,11 @@ object MediaParse {
                 if (!inside) { season = s; return@forEach }
             }
         }
+        // v1.1.20: "season 2 episode 1" — the spoken season word sets the season
+        // when no S-marker did.
+        if (season == null) {
+            SEASON_WORD.find(scanText)?.let { season = it.groupValues[1].toIntOrNull() }
+        }
         if (SPECIAL_TOKEN.containsMatchIn(scanText)) {
             isSpecial = true
             season = 0
@@ -323,7 +330,7 @@ object MediaParse {
         title = BRACKETS.replace(title, " ")
         title = UNCLOSED_TRAILING_GROUP.replace(title, " ")
         listOf(
-            SEASON_EPISODE, SEASON_EPISODE_SPACE, EPISODE_ONLY, SEASON_ONLY,
+            SEASON_EPISODE, SEASON_EPISODE_SPACE, EPISODE_ONLY, SEASON_ONLY, SEASON_WORD,
             PART_TOKEN, RESOLUTION, SOURCE_TAG, CODEC_TAG, AUDIO_TAG, SUBS_TAG,
             AUDIO_CODEC_TAG, CHANNEL_TAG, SIZE_TAG, HANDLE_TAG,
             DOMAIN, AKA_ALIAS, SPECIAL_TOKEN
@@ -346,9 +353,31 @@ object MediaParse {
         // title, the caption becomes the identity — the uploader's own format
         // from the user's report. Season/episode stay from the scan text.
         val titleFromName = normalizeTitle(title)
-        val normTitle = when {
+        var normTitle = when {
             titleFromName.isNotBlank() && titleFromName !in GENERIC_FILE_TITLES -> titleFromName
             else -> captionTitleFrom(caption) ?: titleFromName
+        }
+        var displayTitle: String? = null
+        var effectiveYear = year
+
+        // v1.1.20 (the uploader's TITLE MESSAGE, "टाइटल मैसेज"): the info text
+        // above the file names the REAL title of the whole upload block and
+        // often lists the ALTERNATE spellings the files actually use —
+        //   "Panchayat(2026) / punchayat / punchaayat / panchayut / info…"
+        // A file whose own name is one of those spellings (or a generic
+        // "vid.mkv") becomes the canonical title, so every spelling of ONE
+        // upload lands in the SAME folder. A file whose name is clearly a
+        // DIFFERENT title keeps its own identity (nothing is force-renamed).
+        val block = TitleMessage.parse(infoText)
+        if (block != null && normTitle != block.canonicalNorm) {
+            val fileIsGeneric = normTitle.isBlank() || normTitle in GENERIC_FILE_TITLES
+            val fileMatchesBlock = normTitle in block.allKeys ||
+                block.allKeys.any { TitleMessage.titlesAreClose(normTitle, it) }
+            if (fileIsGeneric || fileMatchesBlock) {
+                normTitle = block.canonicalNorm
+                displayTitle = block.canonicalTitle
+                if (effectiveYear == null) effectiveYear = block.year
+            }
         }
 
         if (normTitle.isBlank()) {
@@ -357,7 +386,7 @@ object MediaParse {
             val fallback = normalizeTitle(name)
             if (fallback.isBlank()) return null
             return Meta(
-                Kind.MOVIE, titleCase(fallback), fallback, year, null, episode, episodeEnd,
+                Kind.MOVIE, titleCase(fallback), fallback, effectiveYear, null, episode, episodeEnd,
                 part, resolution, source, codec, audioTags, subTags, releaseTags, alias, isSpecial
             )
         }
@@ -365,9 +394,9 @@ object MediaParse {
         else Kind.MOVIE
         return Meta(
             kind = kind,
-            displayTitle = titleCase(normTitle),
+            displayTitle = displayTitle ?: titleCase(normTitle),
             normTitle = normTitle,
-            year = year,
+            year = effectiveYear,
             season = season,
             episode = episode,
             episodeEnd = episodeEnd,
@@ -398,7 +427,7 @@ object MediaParse {
         if (caption.isBlank()) return null
         var t = BRACKETS.replace(caption, " ")
         listOf(
-            SEASON_EPISODE, SEASON_EPISODE_SPACE, EPISODE_ONLY, SEASON_ONLY,
+            SEASON_EPISODE, SEASON_EPISODE_SPACE, EPISODE_ONLY, SEASON_ONLY, SEASON_WORD,
             PART_TOKEN, RESOLUTION, SOURCE_TAG, CODEC_TAG, AUDIO_TAG, SUBS_TAG,
             AUDIO_CODEC_TAG, CHANNEL_TAG, SIZE_TAG, HANDLE_TAG, DOMAIN,
             SPECIAL_TOKEN
@@ -495,5 +524,36 @@ object MediaParse {
         "480p" -> 1
         "360p", "240p" -> 0
         else -> -1
+    }
+
+    /**
+     * v1.1.20 — ONE audio-language name per language. Release names mix full and
+     * abbreviated spellings ("hindi"/"hin", "telugu"/"tel", "tamil"/"tam") — the
+     * folder language filter showed them as DIFFERENT languages. Every known
+     * abbreviation folds onto its full name (lowercase); unknown tags pass
+     * through lowercased as-is.
+     */
+    private val LANGUAGE_ALIASES = mapOf(
+        "hin" to "hindi", "hi" to "hindi",
+        "eng" to "english", "en" to "english",
+        "tel" to "telugu", "te" to "telugu",
+        "tam" to "tamil", "ta" to "tamil",
+        "kan" to "kannada", "kn" to "kannada",
+        "mal" to "malayalam", "ml" to "malayalam",
+        "mar" to "marathi", "mr" to "marathi",
+        "ben" to "bengali", "bn" to "bengali",
+        "pun" to "punjabi", "pa" to "punjabi",
+        "guj" to "gujarati", "gu" to "gujarati",
+        "jap" to "japanese", "jp" to "japanese",
+        "kor" to "korean", "ko" to "korean",
+        "chi" to "chinese", "zh" to "chinese",
+        "spa" to "spanish", "fre" to "french", "ger" to "german",
+        "urdu" to "urdu", "ori" to "odia"
+    )
+
+    /** "hin"/"Hindi" → "hindi" — one canonical key per audio language. */
+    fun canonicalLanguage(tag: String): String {
+        val lower = tag.trim().lowercase()
+        return LANGUAGE_ALIASES[lower] ?: lower
     }
 }

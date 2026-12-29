@@ -169,6 +169,10 @@ fun NavGraph(
         composable(Screen.SubtitleAppearance.route) {
             SubtitleAppearanceScreen(navController)
         }
+        // v1.1.20: Sangam Drishya (Watch Together) settings.
+        composable(Screen.WatchPartySettings.route) {
+            com.trixsearch.hasikit.ui.screens.settings.WatchPartySettingsScreen(navController)
+        }
         // v1.1.8 (issue #17 — Metrolist structure): per-category settings sub-screens.
         // The main Settings screen is a clean list of rows; each category opens here.
         composable(Screen.AccountSettings.route) {
@@ -353,7 +357,11 @@ fun NavGraph(
             if (video != null) {
                 // P1 Queue / Up Next — the rest of the current feed becomes the play queue;
                 // auto-advance at 95% watched (maybeAdvanceQueue) drives onPlayVideo.
-                val queue = videos.dropWhile { it.id != videoId }.drop(1).filter { it.telegramFileId.isNotBlank() }
+                // v1.1.20: a SERIES/FRANCHISE folder wins first — the rest of the
+                // same folder (season → episode order) is the queue, so the next
+                // episode auto-plays like VLC continuing a directory.
+                val queue = com.trixsearch.hasikit.ui.screens.samuh.folderQueueFor(videoId, videos)
+                    ?: videos.dropWhile { it.id != videoId }.drop(1).filter { it.telegramFileId.isNotBlank() }
                 PlayerScreen(
                     videoId = videoId,
                     title = video.title,

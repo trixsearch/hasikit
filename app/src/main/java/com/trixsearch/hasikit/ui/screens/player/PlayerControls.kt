@@ -145,6 +145,13 @@ fun BoxScope.PlayerControls(
     onResetZoom: () -> Unit,
     hasNextInQueue: Boolean,
     onPlayNext: () -> Unit,
+    // v1.1.20: while the stream buffers, the CENTER play/pause button itself
+    // becomes the loader (request: "play/pause button should become my loader
+    // until the video is loaded; it overlaps my circular progress bar").
+    isBuffering: Boolean = false,
+    // v1.1.20: the overflow's autoplay-next switch (VLC parity).
+    autoplayNext: Boolean = true,
+    onToggleAutoplay: (Boolean) -> Unit = {},
     durationState: androidx.compose.runtime.MutableLongState,
     seekThumbnail: (Long) -> android.graphics.Bitmap?,
     enabledControls: Set<PlayerControl> = ControlLayout.DEFAULT_TOP_CONTROLS.toSet(),
@@ -250,8 +257,14 @@ fun BoxScope.PlayerControls(
         }
         // v1.1.18 Watch Party (issue #16, "संगम दृश्य"): the groups icon in the top
         // bar — Create Party (host) or join with a 6-character code (watcher).
-        IconButton(onClick = { Haptics.tap(); onWatchParty() }) {
-            Icon(Icons.Default.Group, t("watch_party_title"), tint = Color.White, modifier = Modifier.size(20.dp))
+        // v1.1.20: gated by the Sangam Drishya settings toggle (default ON).
+        val watchPartyEnabled by context.settingsDataStore.data
+            .map { com.trixsearch.hasikit.ui.screens.settings.WatchPartyStore.enabled(it) }
+            .collectAsState(initial = true)
+        if (watchPartyEnabled) {
+            IconButton(onClick = { Haptics.tap(); onWatchParty() }) {
+                Icon(Icons.Default.Group, t("watch_party_title"), tint = Color.White, modifier = Modifier.size(20.dp))
+            }
         }
         if (PlayerControl.ROTATE in enabledControls) {
             IconButton(onClick = { Haptics.tap(); onRotate() }) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
@@ -278,31 +291,62 @@ fun BoxScope.PlayerControls(
     }
 
     // Center controls
-    Row(
+    // v1.1.20 (request: "when these videos start playing I see a circular
+    // progress bar, but on single touch the player options overlap it — I want
+    // the play/pause button to BECOME my loader until the video is loaded"):
+    // while buffering the center button is a SLOW single-arc spinner; the
+    // separate center overlay only renders when the controls are hidden.
+    Column(
         modifier = Modifier.align(Alignment.Center),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        IconButton(onClick = { Haptics.tap(); player.seekTo(player.getCurrentPosition() - SEEK_INCREMENT_MS) }) {
-            Icon(Icons.Default.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(44.dp))
-        }
-        IconButton(
-            onClick = { Haptics.tap(); onTogglePlay() },
-            modifier = Modifier.size(64.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Icon(
-                when {
-                    isEnded -> Icons.Default.Replay
-                    isPlaying -> Icons.Default.Pause
-                    else -> Icons.Default.PlayArrow
-                },
-                "Play/Pause",
-                tint = Color.White,
-                modifier = Modifier.size(64.dp)
-            )
+            IconButton(onClick = { Haptics.tap(); player.seekTo(player.getCurrentPosition() - SEEK_INCREMENT_MS) }) {
+                Icon(Icons.Default.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(44.dp))
+            }
+            if (isBuffering) {
+                // The loader state — it never stops while the video is loading.
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.size(64.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.trixsearch.hasikit.ui.components.SlowArcLoader(
+                        color = Color.White,
+                        size = 56.dp,
+                        strokeWidth = 4.dp
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = { Haptics.tap(); onTogglePlay() },
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Icon(
+                        when {
+                            isEnded -> Icons.Default.Replay
+                            isPlaying -> Icons.Default.Pause
+                            else -> Icons.Default.PlayArrow
+                        },
+                        "Play/Pause",
+                        tint = Color.White,
+                        modifier = Modifier.size(64.dp)
+                    )
+                }
+            }
+            IconButton(onClick = { Haptics.tap(); player.seekTo(player.getCurrentPosition() + SEEK_INCREMENT_MS) }) {
+                Icon(Icons.Default.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(44.dp))
+            }
         }
-        IconButton(onClick = { Haptics.tap(); player.seekTo(player.getCurrentPosition() + SEEK_INCREMENT_MS) }) {
-            Icon(Icons.Default.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(44.dp))
+        if (isBuffering) {
+            Text(
+                t("player_loading"),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp)
+            )
         }
     }
 
@@ -405,6 +449,24 @@ fun BoxScope.PlayerControls(
                         text = { Text(t("player_equalizer")) },
                         leadingIcon = { Icon(Icons.Default.GraphicEq, null) },
                         onClick = { Haptics.tap(); showOverflow = false; showEqualizer = true }
+                    )
+                    // v1.1.20 (request: "by default playing next video is enabled
+                    // (see how VLC does it) — give the option in the player too"):
+                    // the autoplay-next switch, right in the overflow.
+                    DropdownMenuItem(
+                        text = { Text(t("player_autoplay_next")) },
+                        leadingIcon = { Icon(Icons.Default.SkipNext, null) },
+                        trailingIcon = {
+                            androidx.compose.material3.Switch(
+                                checked = autoplayNext,
+                                onCheckedChange = {
+                                    Haptics.tap()
+                                    onToggleAutoplay(it)
+                                },
+                                modifier = Modifier.height(24.dp)
+                            )
+                        },
+                        onClick = { Haptics.tap(); onToggleAutoplay(!autoplayNext) }
                     )
                 }
             }
@@ -836,13 +898,20 @@ fun CastRouteButton(
 ) {
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { rawCtx ->
-            val castCtx = android.view.ContextThemeWrapper(
-                rawCtx, com.trixsearch.hasikit.R.style.Theme_Hasikit_Cast
-            )
-            val button = androidx.mediarouter.app.MediaRouteButton(castCtx)
+            // v1.1.20 CRITICAL (the Dec-20 crash, twice in the user's log):
+            // MediaRouteButton.performClick() requires its context to BE the
+            // FragmentActivity ("The activity must be a subclass of
+            // FragmentActivity") — the v1.1.14 ContextThemeWrapper fixed the
+            // colorPrimary crash but broke that instanceof check, so every tap
+            // on the cast button killed the app. The wrapper is gone: the
+            // manifest's Theme.Hasikit is AppCompat-based now and already
+            // carries colorPrimary + mediaRouteTheme (see res/values/themes.xml),
+            // so the RAW activity context satisfies both the theming AND the
+            // FragmentActivity requirement.
+            val button = androidx.mediarouter.app.MediaRouteButton(rawCtx)
             runCatching {
                 com.google.android.gms.cast.framework.CastButtonFactory
-                    .setUpMediaRouteButton(castCtx, button)
+                    .setUpMediaRouteButton(rawCtx, button)
             }.onFailure {
                 android.util.Log.w("PlayerControls", "cast button setup unavailable: ${it.message}")
             }

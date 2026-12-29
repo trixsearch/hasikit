@@ -93,6 +93,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
 import kotlin.coroutines.resume
 
 private const val TAG = "PLAYER_DEBUG"
@@ -862,8 +863,12 @@ fun PlayerScreen(
                 }
             }
         }
+        // v1.1.20 (request: "on single touch I see the player options and the
+        // play/pause button overlaps my circular progress bar"): the center
+        // loader now shows ONLY while the controls are hidden — when the
+        // controls are up, the play/pause button itself is the loader.
         BufferingIndicator(
-            isBuffering = isBuffering || !playerInitialized,
+            isBuffering = (isBuffering || !playerInitialized) && !showControls,
             errorVisible = error != null,
             percent = if (isBuffering || !playerInitialized) loadPercent else 0,
             modifier = Modifier.align(Alignment.Center)
@@ -1058,6 +1063,15 @@ fun PlayerScreen(
                         onWatchParty = { showWatchPartySheet = true },
                         hasNextInQueue = queue.isNotEmpty(),
                         onPlayNext = { queue.firstOrNull()?.let(onPlayVideo) },
+                        // v1.1.20: the center button is the loader while buffering,
+                        // and the overflow carries the autoplay-next switch.
+                        isBuffering = isBuffering || !playerInitialized,
+                        autoplayNext = autoplayNext,
+                        onToggleAutoplay = { enabled ->
+                            controlsScope.launch {
+                                context.settingsDataStore.edit { it[KEY_AUTOPLAY_NEXT] = enabled }
+                            }
+                        },
                         durationState = durationState,
                         seekThumbnail = { posMs -> viewModel.getSeekThumbnail(videoId, posMs) },
                         enabledControls = playerControlLayout.toSet(),

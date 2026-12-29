@@ -37,6 +37,8 @@ sealed class Screen(val route: String) {
     }
     // v1.1.6: subtitle appearance customization (background/radius/border/shadow/color/size)
     object SubtitleAppearance : Screen("subtitle_appearance")
+    // v1.1.20: Sangam Drishya (Watch Together) settings.
+    object WatchPartySettings : Screen("watchparty_settings")
     // v1.1.8 (issue #17 — Metrolist structure): dedicated per-category settings
     // sub-screens — the main Settings screen is a clean list of category rows.
     object AccountSettings : Screen("account_settings")

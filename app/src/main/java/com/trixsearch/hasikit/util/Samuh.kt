@@ -72,14 +72,16 @@ object NaveenStore {
 }
 
 /**
- * v1.1.16 — Undo Delete toggle (Storage Management). Default OFF: deleting is
- * immediate; enabled, every delete shows a 3-second UNDO snackbar first.
+ * v1.1.16 — Undo Delete toggle (Storage Management).
+ * v1.1.20 (request: "By default Undo delete should be enabled in the app"):
+ * DEFAULT ON — every delete shows a 3-second UNDO snackbar first. Turning the
+ * toggle off makes deleting immediate again.
  */
 object UndoDeleteStore {
     val KEY = booleanPreferencesKey("undo_delete_enabled")
 
     fun enabled(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
-        prefs[KEY] ?: false
+        prefs[KEY] ?: true
 
     fun flow(context: Context): Flow<Boolean> =
         context.settingsDataStore.data.map { enabled(it) }

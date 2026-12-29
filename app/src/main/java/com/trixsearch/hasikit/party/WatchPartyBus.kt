@@ -129,6 +129,12 @@ object WatchPartyBus {
         /** Connects (trying each broker in order) and subscribes. */
         fun connect(lastWill: ByteArray): Boolean {
             for (uri in BROKERS) {
+                // v1.1.20 CRITICAL (the "Create Party crashes the app" log):
+                // MqttAsyncClient's LoggerFactory loads its logger class
+                // REFLECTIVELY — under R8 that threw MissingResourceException
+                // (a RuntimeException), which the old `catch (e: MqttException)`
+                // let through and killed the app. ANY failure here is a
+                // "try the next broker" case, never a crash.
                 try {
                     val c = MqttAsyncClient(uri, "hasikit-wp-${code}-${rng.nextInt(99999)}", MemoryPersistence())
                     c.setCallback(object : MqttCallback {
@@ -155,8 +161,8 @@ object WatchPartyBus {
                     client = c
                     Log.i(TAG, "bus connected to $uri for room $code")
                     return true
-                } catch (e: MqttException) {
-                    Log.w(TAG, "broker $uri failed for room $code: ${e.reasonCode}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "broker $uri failed for room $code: ${e.javaClass.simpleName}: ${e.message}")
                     runCatching { client?.disconnect() }
                     client = null
                 }

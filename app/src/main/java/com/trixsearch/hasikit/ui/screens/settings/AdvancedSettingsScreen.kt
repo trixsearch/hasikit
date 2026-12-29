@@ -277,7 +277,10 @@ fun AdvancedSettingsScreen(
             item {
                 SettingsGroup(t("settings_logs"), Icons.Default.Description) {
                     ListItem(
-                        headlineContent = { Text(t("settings_logs"), fontWeight = FontWeight.Medium) },
+                        // v1.1.20 (request: "there is a title Logs and inside it
+                        // says logs again — only need the Logs title once"): the
+                        // row says what it does, not the section name again.
+                        headlineContent = { Text(t("logs_open"), fontWeight = FontWeight.Medium) },
                         supportingContent = {
                             Text(
                                 t("logs_size_row").replace("%1", com.trixsearch.hasikit.util.Formatters.formatBytes(com.trixsearch.hasikit.util.ContinuousLogger.logBytes())),

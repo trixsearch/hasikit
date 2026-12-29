@@ -323,10 +323,13 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         //    season for every file below it, until the next sticker boundary —
         //    even when the line is too short/doesn't NAME the file (so the
         //    InfoMatcher name-gate rejects it as info-text, the hint still flows).
+        //  v1.1.20 (the user's format ALSO breaks blocks with text): a message
+        //   that is ONLY a separator run ("--------------------" / "______")
+        //   ends the block exactly like a line sticker.
         var blockIndex = 0
         var seasonHint: Int? = null
         val videos = mutableListOf<Pair<Int, TelegramMedia>>()      // index → media
-        val infos = mutableListOf<Triple<Int, String, String?>>()   // index → (text, url)
+        val infos = mutableListOf<InfoPost>()
         page.messages.forEachIndexed { idx, msg ->
             when (val content = msg.content) {
                 is TdApi.MessageSticker -> {
@@ -334,12 +337,17 @@ class TelegramChannelRepositoryImpl @Inject constructor(
                     seasonHint = null // a new block never inherits the old season
                 }
                 is TdApi.MessageText -> {
-                    extractInfoFromMessage(msg)?.let { info ->
-                        infos += Triple(idx, info.first, info.second)
-                    }
-                    if (content.text.text.length <= 40) {
-                        com.trixsearch.hasikit.util.MediaParse
-                            .seasonHintFromText(content.text.text)?.let { seasonHint = it }
+                    if (SEPARATOR_TEXT_LINE.matches(content.text.text)) {
+                        blockIndex++
+                        seasonHint = null
+                    } else {
+                        extractInfoFromMessage(msg)?.let { info ->
+                            infos += InfoPost(idx, info.first, info.second, blockIndex)
+                        }
+                        if (content.text.text.length <= 40) {
+                            com.trixsearch.hasikit.util.MediaParse
+                                .seasonHintFromText(content.text.text)?.let { seasonHint = it }
+                        }
                     }
                 }
                 else -> msg.toTelegramMedia(chatId)?.let { m ->
@@ -350,31 +358,39 @@ class TelegramChannelRepositoryImpl @Inject constructor(
         }
 
         // Does the (index, text, url) info post NAME this media file?
-        fun names(info: Triple<Int, String, String?>, m: TelegramMedia): Boolean =
-            com.trixsearch.hasikit.util.InfoMatcher.infoMatchesVideo(info.second, m.fileName, m.title)
+        fun names(info: InfoPost, m: TelegramMedia): Boolean =
+            com.trixsearch.hasikit.util.InfoMatcher.infoMatchesVideo(info.text, m.fileName, m.title)
 
         // Lookback (older than this page) — fetched at most once, only when some
         // video has no matching info post inside the page. Lookback info posts
         // get synthetic indexes past the page edge so "above" ordering still holds.
-        var lookbackInfos: List<Triple<Int, String, String?>> = emptyList()
-        val anyUnmatched = videos.any { v -> infos.none { it.first > v.first && names(it, v.second) } }
+        var lookbackInfos: List<InfoPost> = emptyList()
+        val anyUnmatched = videos.any { v -> infos.none { it.idx > v.first && names(it, v.second) } }
         if (anyUnmatched) {
             val lookback = fetchHistoryPage(chatId, page.messages.last().id, LOOKBACK_MESSAGES)
             lookback?.messages?.forEachIndexed { i, msg ->
                 extractInfoFromMessage(msg)?.let { info ->
-                    lookbackInfos = lookbackInfos + Triple(page.messages.size + i, info.first, info.second)
+                    lookbackInfos = lookbackInfos + InfoPost(page.messages.size + i, info.first, info.second, -1)
                 }
             }
         }
 
         // Attach to each video the NEAREST matching info post ABOVE it — page
         // posts first (smallest index greater than the video's), then lookback.
+        // v1.1.20 (the uploader's format — "the series continues until it gets a
+        // line sticker or a '----' break; put ALL the videos' title as the title
+        // message's title"): a file with NO name-matching info post falls back
+        // to the title message of its own BLOCK — the same line-sticker /
+        // separator-delimited upload — even when the file's own spelling
+        // differs from the message (that is exactly the mis-spelled-file case).
         val media = videos.sortedBy { it.first }.map { (vi, m) ->
             val inPage = infos
-                .filter { it.first > vi && it.first < page.messages.size && names(it, m) }
-                .minByOrNull { it.first }
-            val matched = inPage ?: lookbackInfos.firstOrNull { names(it, m) }
-            if (matched != null) m.copy(infoText = matched.second, infoUrl = matched.third) else m
+                .filter { it.idx > vi && it.idx < page.messages.size && names(it, m) }
+                .minByOrNull { it.idx }
+            val matched = inPage
+                ?: lookbackInfos.firstOrNull { names(it, m) }
+                ?: infos.filter { it.block == m.blockIndex && it.idx > vi }.minByOrNull { it.idx }
+            if (matched != null) m.copy(infoText = matched.text, infoUrl = matched.url) else m
         }
 
         // rawCount: actual messages returned by TDLib before video filter
@@ -853,6 +869,21 @@ private fun extractMessageText(message: TdApi.Message): String {
  * link). Only non-trivial text posts count — tiny replies/pins are ignored, and
  * video/document messages return null (they are media, not info).
  */
+/**
+ * v1.1.20 — one channel text post that describes an upload block: its position
+ * in the fetched page, its text, its link (usually IMDb) and the upload block
+ * (between line stickers / separator lines) it belongs to.
+ */
+private data class InfoPost(
+    val idx: Int,
+    val text: String,
+    val url: String?,
+    val block: Int
+)
+
+/** v1.1.20 — a text message that is ONLY a separator run breaks the block. */
+private val SEPARATOR_TEXT_LINE = Regex("""^\s*[-_=–—~*·•]{6,}\s*$""")
+
 private fun extractInfoFromMessage(message: TdApi.Message): Pair<String, String?>? {
     val content = message.content as? TdApi.MessageText ?: return null
     val text = content.text.text.trim()

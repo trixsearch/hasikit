@@ -140,7 +140,11 @@ object WatchPartyController {
     ): String? {
         leave()
         val code = WatchPartyBus.newRoomCode()
-        if (!openRoom(code, myName, asHost = true)) return null
+        // v1.1.20: belt-and-braces — a broker/connect failure must surface as
+        // "could not connect", never as a crash (the room build touches Paho,
+        // crypto and the network; any surprise is contained here).
+        val opened = runCatching { openRoom(code, myName, asHost = true) }.getOrDefault(false)
+        if (!opened) return null
         this.player = player
         myRole = Role.HOST
         hostUid = myUid

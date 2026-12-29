@@ -77,7 +77,15 @@ fun SeekPreviewOverlay(
     }
 }
 
-/** Centered buffering spinner — hidden while an error panel is visible. */
+/**
+ * Centered buffering spinner — hidden while an error panel is visible.
+ *
+ * v1.1.20: only shown while the CONTROLS ARE HIDDEN — when the controls are up,
+ * the center play/pause button itself becomes the loader (PlayerControls), so
+ * the two never overlap ("the play/pause button overlaps my circular progress
+ * bar"). The spinner is the slow single-arc one ("make the speed of the loader
+ * slow, it is moving too fast").
+ */
 @Composable
 fun BufferingIndicator(
     isBuffering: Boolean,
@@ -89,7 +97,11 @@ fun BufferingIndicator(
 ) {
     if (isBuffering && !errorVisible) {
         Column(modifier = modifier, horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-            CurvyLoader(color = Color.White, strokeWidth = 3.dp)
+            com.trixsearch.hasikit.ui.components.SlowArcLoader(
+                color = Color.White,
+                size = 44.dp,
+                strokeWidth = 3.dp
+            )
             if (percent > 0) {
                 Text(
                     "${com.trixsearch.hasikit.util.t("player_loading")} $percent%",

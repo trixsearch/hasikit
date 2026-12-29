@@ -1,8 +1,8 @@
 package com.trixsearch.hasikit.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -60,17 +60,23 @@ fun PixelSearchBar(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.02f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "searchScale"
+    // v1.1.20 FIX (request: "the highlight leaves the end of the box"): the old
+    // focus effect was a 1.02x SCALE (which draws OUTSIDE the pill's edges) plus
+    // a gradient that only covered the text field between the icons. Focus now
+    // draws a full ROUNDED BORDER around the WHOLE pill — it reaches the end of
+    // the box.
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else androidx.compose.ui.graphics.Color.Transparent,
+        animationSpec = tween(180),
+        label = "searchFocusBorder"
     )
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .scale(scale)
-            .clip(RoundedCornerShape(26.dp)),
+            .clip(RoundedCornerShape(26.dp))
+            .border(1.5.dp, borderColor, RoundedCornerShape(26.dp)),
         shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (focused) 0.85f else 0.55f),
         shadowElevation = 0.dp,
@@ -114,17 +120,7 @@ fun PixelSearchBar(
                 } else {
                     androidx.compose.foundation.text.KeyboardActions.Default
                 },
-                modifier = Modifier
-                    .weight(1f)
-                    .background(Brush.linearGradient(
-                        if (focused) listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.0f),
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
-                        ) else listOf(
-                            androidx.compose.ui.graphics.Color.Transparent,
-                            androidx.compose.ui.graphics.Color.Transparent
-                        ))
-                    ),
+                modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     if (value.isEmpty()) {
                         Text(

@@ -42,8 +42,10 @@ android {
         // z-level bump → SOFT update prompt; x/y bumps stay forced.
         // v1.1.19 — versionCode 21 (strict increase over 1.1.18 code 20). Another
         // z-level bump → SOFT update prompt; x/y bumps stay forced.
-        versionCode = 21
-        versionName = "1.1.19"
+        // v1.1.20 — versionCode 22 (strict increase over 1.1.19 code 21). Another
+        // z-level bump → SOFT update prompt; x/y bumps are forced.
+        versionCode = 22
+        versionName = "1.1.20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

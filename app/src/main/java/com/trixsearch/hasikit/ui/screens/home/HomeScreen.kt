@@ -237,13 +237,31 @@ fun HomeScreen(
     }
 
     // DRY (v1.1.15): the ONE full-card renderer for this screen — search results,
+    // v1.1.20 (request: "clicking a poster of a video that is not downloaded
+    // directly starts playing it, but it cannot play — don't play videos that
+    // are not streamable in Telegram, start downloading them instead"): ONE
+    // gate for every card on this screen. Streamable/downloaded → the player;
+    // otherwise the download starts and a toast explains why.
+    val notStreamableMsg = t("download_started_not_streamable")
+    fun openVideo(video: Video) {
+        Haptics.tap()
+        if (video.isStreamable || video.isDownloaded) {
+            navController.navigate(Screen.Player.createRoute(video.id))
+        } else {
+            viewModel.startDownload(video)
+            android.widget.Toast.makeText(
+                context, notStreamableMsg, android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     // the All-Videos list and expanded Samuh folder members all used to copy-paste
     // the same HorizontalVideoCard wiring (three places to forget a callback).
     val renderVideoRow: @Composable (Video) -> Unit = { video ->
         val dlTask by viewModel.downloadTaskFlow(video.id).collectAsState(initial = null)
         HorizontalVideoCard(
             video = video,
-            onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
+            onClick = { openVideo(video) },
             onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
             onPauseDownload = { viewModel.pauseDownload(video.id) },
             onResumeDownload = { viewModel.resumeDownload(video.id) },
@@ -731,7 +749,7 @@ fun HomeScreen(
                         }
                     }
                 } else if (searchQuery.isBlank() && heroVideo != null) {
-                    item { HeroCard(heroVideo) { navController.navigate(Screen.Player.createRoute(heroVideo.id)) } }
+                    item { HeroCard(heroVideo) { openVideo(heroVideo) } }
                 }
 
                 // Continue Watching
@@ -740,7 +758,7 @@ fun HomeScreen(
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(continueWatching, key = { "cw_${it.first.id}" }) { (video, progress) ->
-                                ContinueWatchingCard(video, progress) { navController.navigate(Screen.Player.createRoute(video.id)) }
+                                ContinueWatchingCard(video, progress) { openVideo(video) }
                             }
                         }
                     }
@@ -752,7 +770,7 @@ fun HomeScreen(
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(recentlyAdded, key = { "recent_${it.id}" }) { video ->
-                                RecentCard(video) { navController.navigate(Screen.Player.createRoute(video.id)) }
+                                RecentCard(video) { openVideo(video) }
                             }
                         }
                     }
@@ -764,7 +782,7 @@ fun HomeScreen(
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(downloadedVideos, key = { "dl_${it.id}" }) { video ->
-                                DownloadedCard(video) { navController.navigate(Screen.Player.createRoute(video.id)) }
+                                DownloadedCard(video) { openVideo(video) }
                             }
                         }
                     }
@@ -806,7 +824,7 @@ fun HomeScreen(
                                             video = video,
                                             downloadState = dlTask?.state,
                                             isSaved = video.id in savedIds,
-                                            onClick = { navController.navigate(Screen.Player.createRoute(video.id)) },
+                                            onClick = { openVideo(video) },
                                             onDownloadClick = { if (!video.isDownloaded) viewModel.startDownload(video) },
                                             onPauseDownload = { viewModel.pauseDownload(video.id) },
                                             onResumeDownload = { viewModel.resumeDownload(video.id) },
@@ -1062,17 +1080,59 @@ fun VideoInfoDialog(
     onOpenUrl: (String) -> Unit
 ) {
     val context = LocalContext.current
+    // v1.1.20: the uploader's structured details from the title message
+    // (director / writers / stars / language / release date).
+    val titleMessage = remember(video.id) {
+        com.trixsearch.hasikit.util.TitleMessage.parse(info?.text ?: video.infoText)
+    }
+    val details = titleMessage?.details
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Info, null) },
         title = {
-            Text(video.displayTitle(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            // v1.1.20 (request: "the imdb hyperlink over his name — only in view
+            // info"): when an IMDb link exists the NAME itself is the link.
+            val link = info?.url ?: video.infoUrl
+            if (link != null) {
+                Text(
+                    video.displayTitle(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { Haptics.tap(); onOpenUrl(link) }
+                )
+            } else {
+                Text(video.displayTitle(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
         },
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                @Composable
+                fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+                    if (value.isBlank()) return
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
+                        if (onClick != null) {
+                            // v1.1.15: the Telegram location is a real hyperlink now —
+                            // tap → ACTION_VIEW → the Telegram app opens the message.
+                            Text(
+                                value,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                modifier = Modifier.weight(1f).clickable { Haptics.tap(); onClick() }
+                            )
+                        } else {
+                            Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
                 // v1.1.18 (request: "if IMDB link is present and someone clicks View
                 // Info, also try to load the poster of that movie"): the poster from
                 // the IMDb link rides at the TOP of the dialog — the same fetcher the
@@ -1118,36 +1178,29 @@ fun VideoInfoDialog(
                             OutlinedButton(onClick = { onOpenUrl(info.url!!) }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Default.OpenInNew, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Open Link", style = MaterialTheme.typography.labelMedium)
+                                Text(t("info_open_link"), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                     else -> {}
                 }
-                @Composable
-                fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
-                    if (value.isBlank()) return
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
-                        if (onClick != null) {
-                            // v1.1.15: the Telegram location is a real hyperlink now —
-                            // tap → ACTION_VIEW → the Telegram app opens the message.
-                            Text(
-                                value,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                modifier = Modifier.weight(1f).clickable { Haptics.tap(); onClick() }
-                            )
-                        } else {
-                            Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        }
+                // v1.1.20: the uploader's details (निर्देशक / स्टार्स / Language…).
+                if (details != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        InfoRow(t("info_director"), details.director ?: "")
+                        InfoRow(t("info_writers"), details.writers ?: "")
+                        InfoRow(t("info_stars"), details.stars ?: "")
+                        InfoRow(t("info_language"), details.language ?: "")
+                        InfoRow(t("info_release"), details.releaseDate ?: "")
                     }
                 }
                 InfoRow(t("info_channel"), video.sourceLabel)
                 InfoRow(t("info_size"), if (video.size > 0) formatBytes(video.size) else "—")
                 InfoRow(t("info_duration"), if (video.duration > 0) formatTime(video.duration) else "—")
-                if (!video.caption.isNullOrBlank() && info == null) InfoRow(t("info_caption"), video.caption)
+                // v1.1.20 (request: "press and hold → view info must show the
+                // caption as well as the title message"): the caption ALWAYS
+                // shows, alongside the info text above.
+                if (!video.caption.isNullOrBlank()) InfoRow(t("info_caption"), video.caption)
                 if (!video.localPath.isNullOrBlank()) InfoRow(t("info_local_path"), video.localPath)
                 if (!video.telegramLink.isNullOrBlank()) {
                     // capture the non-null link — property smart-casts don't survive into lambdas

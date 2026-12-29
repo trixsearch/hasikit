@@ -82,6 +82,16 @@ object MediaGrouping {
             val posterItem: T?,
             /** IMDb link from a member's info text (movie folder posters). */
             val imdbUrl: String?,
+            /**
+             * v1.1.20: the uploader's title message carried by the members — the
+             * folder hero / long-press card render its structured details.
+             */
+            val infoText: String?,
+            /**
+             * v1.1.20: the members' year span ("2023-25", "1999-2005", "2026") —
+             * a series' seasons can run across years.
+             */
+            val yearRange: String?,
             /** Badges: resolutions + Dual Audio / With Subs / Special Season … */
             val badges: List<String>
         ) : Entry<T> {
@@ -184,7 +194,12 @@ object MediaGrouping {
                         val bigger = if (a.size <= b.size) b else a
                         val subset = smaller.size >= 2 && bigger.containsAll(smaller)
                         val sameConcat = concat[i] == concat[j]
-                        if (subset || sameConcat) parent[find(i)] = find(j)
+                        // v1.1.20: spelling-variant titles ("punchayat" vs
+                        // "panchayat") merge too — real-world uploads misspell
+                        // the same movie; sequels ("pushpa" vs "pushpa 2") are
+                        // guarded inside titlesAreClose.
+                        val close = TitleMessage.titlesAreClose(keys[i], keys[j])
+                        if (subset || sameConcat || close) parent[find(i)] = find(j)
                     }
                 }
                 // cluster root -> member indexes (original order preserved)
@@ -303,6 +318,8 @@ object MediaGrouping {
                     posterItem = members.firstOrNull { inputs.hasThumbnail(it.item) }?.item
                         ?: members.first().item,
                     imdbUrl = members.firstNotNullOfOrNull { inputs.infoUrlOf(it.item) },
+                    infoText = members.firstNotNullOfOrNull { inputs.infoTextOf(it.item)?.takeIf { txt -> txt.isNotBlank() } },
+                    yearRange = yearRangeOf(members.mapNotNull { it.meta.year }),
                     badges = buildBadges(members.map { it.meta })
                 )
             } else {
@@ -334,6 +351,19 @@ object MediaGrouping {
 
     // ── folder builders ───────────────────────────────────────────────────────
 
+    /** v1.1.20: the members' year span — "2023-25", "1999-2005", "2026". */
+    private fun yearRangeOf(years: List<Int>): String? {
+        if (years.isEmpty()) return null
+        val min = years.min(); val max = years.max()
+        return when {
+            min == max -> min.toString()
+            min / 100 == max / 100 -> "$min-${max % 100}".let {
+                if (max % 100 < 10) "$min-0${max % 100}" else it
+            }
+            else -> "$min-$max"
+        }
+    }
+
     private fun <T> movieFolder(
         key: String,
         members: List<Parsed<T>>,
@@ -352,6 +382,8 @@ object MediaGrouping {
             posterItem = members.firstOrNull { inputs.hasThumbnail(it.item) }?.item
                 ?: members.first().item,
             imdbUrl = members.firstNotNullOfOrNull { inputs.infoUrlOf(it.item) },
+            infoText = members.firstNotNullOfOrNull { inputs.infoTextOf(it.item)?.takeIf { txt -> txt.isNotBlank() } },
+            yearRange = yearRangeOf(members.mapNotNull { it.meta.year }),
             badges = buildBadges(members.map { it.meta })
         )
     }
@@ -380,6 +412,8 @@ object MediaGrouping {
             posterItem = members.firstOrNull { inputs.hasThumbnail(it.item) }?.item
                 ?: members.first().item,
             imdbUrl = members.firstNotNullOfOrNull { inputs.infoUrlOf(it.item) },
+            infoText = members.firstNotNullOfOrNull { inputs.infoTextOf(it.item)?.takeIf { txt -> txt.isNotBlank() } },
+            yearRange = yearRangeOf(members.mapNotNull { it.meta.year }),
             badges = buildBadges(members.map { it.meta })
         )
     }

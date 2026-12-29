@@ -29,6 +29,11 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Downloading
@@ -921,22 +926,28 @@ private fun ThemeModeCard(
     // Metrolist's exact preview surfaces
     val light = androidx.compose.ui.graphics.Color(0xFFF4F1EC)
     val dark = androidx.compose.ui.graphics.Color(0xFF292725)
+    // v1.1.20 (request: "all three rectangles and their borders are not
+    // looking good — make them a little curve"): the previews are properly
+    // rounded now — the CLIP makes the half-light/half-dark fills follow the
+    // rounded shape, and the border ring matches it (the old square fills sat
+    // inside a rounded border).
     Column(
         horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(4.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(46.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
                 .border(
                     width = if (selected) 2.dp else 1.dp,
                     color = if (selected) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.outlineVariant,
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
                 )
         ) {
             when (mode) {
@@ -1018,6 +1029,18 @@ object CastStore {
 
     fun enabled(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
         prefs[KEY] ?: false
+}
+
+/**
+ * v1.1.20 — संगम दृश्य (Sangam Drishya / Watch Together) settings. The master
+ * toggle gates the player's party button (DEFAULT ON — the feature ships
+ * visible; unlike the beta Cast/Auto toggles it is stable).
+ */
+object WatchPartyStore {
+    val KEY = booleanPreferencesKey("watch_party_enabled")
+
+    fun enabled(prefs: androidx.datastore.preferences.core.Preferences): Boolean =
+        prefs[KEY] ?: true
 }
 
 /**
@@ -1280,5 +1303,94 @@ fun PlayerControlsSection(
             )
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         }
+    }
+}
+
+/**
+ * v1.1.20 — संगम दृश्य (Sangam Drishya / Watch Together) SETTINGS.
+ *
+ * Request: "the Watch together settings should be in the settings panel too,
+ * give settings related to watch together inside it, and since the app already
+ * uses Telegram as its backend, give anybody the option to copy the codes it
+ * generates and send them to someone in Telegram or another app."
+ *
+ *  - the master toggle gates the player's party button (WatchPartyStore);
+ *  - the "how it works" rows explain HOST / CO-HOST / WATCHER roles;
+ *  - the share row explains the invite: the host shares the 6-character code
+ *    (or hasikit://watchparty/<code>) through ANY app — Telegram included.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WatchPartySettingsScreen(navController: NavController) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val enabled by context.settingsDataStore.data
+        .map { WatchPartyStore.enabled(it) }
+        .collectAsState(initial = true)
+
+    SubScreenScaffold(title = com.trixsearch.hasikit.util.t("watch_party_settings_title"), navController = navController) {
+        SettingsGroup(
+                com.trixsearch.hasikit.util.t("watch_party_settings_title"),
+                androidx.compose.material.icons.Icons.Default.Group
+            ) {
+                SettingsToggleRow(
+                    icon = androidx.compose.material.icons.Icons.Default.Group,
+                    title = com.trixsearch.hasikit.util.t("watch_party_toggle_title"),
+                    subtitle = com.trixsearch.hasikit.util.t("watch_party_toggle_hint"),
+                    checked = enabled,
+                    onCheckedChange = { on ->
+                        com.trixsearch.hasikit.util.Haptics.tap()
+                        scope.launch { context.settingsDataStore.edit { it[WatchPartyStore.KEY] = on } }
+                    }
+                )
+            }
+        SettingsGroup(
+            com.trixsearch.hasikit.util.t("watch_party_how_title"),
+            androidx.compose.material.icons.Icons.Default.Info
+        ) {
+                ListItem(
+                    headlineContent = {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_role_host"), fontWeight = FontWeight.Medium)
+                    },
+                    supportingContent = {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_role_host_hint"), style = MaterialTheme.typography.bodySmall)
+                    },
+                    leadingContent = {
+                        Icon(
+                            androidx.compose.material.icons.Icons.Default.MilitaryTech, null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
+                ListItem(
+                    headlineContent = {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_role_watcher"), fontWeight = FontWeight.Medium)
+                    },
+                    supportingContent = {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_role_watcher_hint"), style = MaterialTheme.typography.bodySmall)
+                    },
+                    leadingContent = {
+                        Icon(
+                            androidx.compose.material.icons.Icons.Default.Person, null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ListItem(
+                    headlineContent = {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_share_hint_title"), fontWeight = FontWeight.Medium)
+                    },
+                    supportingContent = {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_share_hint_body"), style = MaterialTheme.typography.bodySmall)
+                    },
+                    leadingContent = {
+                        Icon(
+                            androidx.compose.material.icons.Icons.Default.Share, null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
+            }
     }
 }

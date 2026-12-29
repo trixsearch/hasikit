@@ -746,6 +746,10 @@ private fun allSections(): List<SettingsSection> = listOf(
     SettingsSection("account", t("settings_account"), Icons.Default.AccountCircle, listOf("account", "telegram", "login", "profile", "phone", "user")),
     SettingsSection("sources", t("settings_sources"), Icons.Default.Subscriptions, listOf("source", "channel", "telegram", "media", "content")),
     SettingsSection("player", t("settings_player"), Icons.Default.PlayCircle, listOf("player", "playback", "auto", "quality", "speed", "stream", "call", "headphone", "background", "audio", "lock")),
+    // v1.1.20: Sangam Drishya (संगम दृश्य / Watch Together) — its own settings
+    // panel (request: "the Watch together settings should be in the settings
+    // panel too, with watch-together settings inside it").
+    SettingsSection("watchparty", t("watch_party_title"), Icons.Default.Group, listOf("watch party", "sangam", "drishya", "together", "sync", "party")),
     SettingsSection("downloads", t("settings_downloads"), Icons.Default.Download, listOf("download", "wifi", "network", "location", "folder")),
     SettingsSection("appearance", t("settings_appearance"), Icons.Default.Palette, listOf("appearance", "theme", "dark", "light", "color")),
     SettingsSection("language", t("settings_language"), Icons.Default.Language, listOf("language", "hindi", "english", "locale", "translation")),
@@ -884,7 +888,13 @@ fun SettingsScreen(
                         // all Update settings live in the Updates screen now
                         "updates" -> Screen.UpdatesSettings.route
                         "advanced" -> Screen.AdvancedSettings.route
-                        "request" -> Screen.RequestContent.route
+                        // v1.1.20 FIX (the "{q} in the request field" bug): the
+                        // raw ROUTE TEMPLATE ("request_content?q={q}") was being
+                        // navigated, so the prefill landed as the literal "{q}".
+                        // The plain route carries no query → a blank field.
+                        "request" -> Screen.RequestContent.plainRoute()
+                        // v1.1.20: Sangam Drishya (Watch Together) settings.
+                        "watchparty" -> Screen.WatchPartySettings.route
                         "about" -> Screen.AboutSettings.route
                         else -> null
                     }

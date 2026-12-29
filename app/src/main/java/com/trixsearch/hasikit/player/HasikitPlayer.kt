@@ -607,7 +607,26 @@ class HasikitPlayer @Inject constructor(
 
     fun resume() {
         if (partyControlBlocked()) return
-        livePlayer()?.play(); Log.d(TAG, "[RESUME] pos=${livePlayer()?.currentPosition}ms")
+        val p = livePlayer()
+        // v1.1.20 (request: "a play/pause-looking button stops the video and it
+        // then never plays until the video is closed and reopened"): a bare
+        // play() is a no-op from STATE_IDLE (the source was reset) and from
+        // STATE_ENDED — the button looked dead. Resume now actually recovers:
+        //  - IDLE  → re-prepare (the media item is still set) and play;
+        //  - ENDED → seek back to the start and play (VLC behavior);
+        //  - otherwise → plain play().
+        when (p?.playbackState) {
+            Player.STATE_IDLE -> {
+                Log.d(TAG, "[RESUME] STATE_IDLE — re-preparing")
+                runCatching { p.prepare(); p.play() }
+            }
+            Player.STATE_ENDED -> {
+                Log.d(TAG, "[RESUME] STATE_ENDED — restarting from 0")
+                runCatching { p.seekTo(0L); p.play() }
+            }
+            else -> p?.play()
+        }
+        Log.d(TAG, "[RESUME] pos=${livePlayer()?.currentPosition}ms")
         afterLocalControl()
     }
 
