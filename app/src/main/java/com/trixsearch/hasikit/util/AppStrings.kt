@@ -656,6 +656,36 @@ object AppStrings {
         "av_mute_audio" to "Mute Audio",
         // Player overflow: autoplay next (VLC parity).
         "player_autoplay_next" to "Play next video",
+
+        // ── v1.1.21: Sangam Drishya (Metrolist Listen-Together parity) ────────
+        "watch_party_pending_title" to "Join requests",
+        "watch_party_pending_hint" to "Waiting for your approval",
+        "watch_party_approve" to "Approve",
+        "watch_party_reject" to "Reject",
+        "watch_party_waiting_approval" to "Waiting for the host to approve…",
+        "watch_party_waiting_hint" to "Your request was sent. The host decides — keep Hasikit open, the room joins automatically once approved.",
+        "watch_party_cancel_join" to "Cancel request",
+        "watch_party_block_member" to "Block",
+        "watch_party_moderation_title" to "Moderation",
+        "watch_party_blocked_title" to "Blocked users",
+        "watch_party_blocked_empty" to "Nobody is blocked",
+        "watch_party_blocked_count" to "%1 blocked",
+        "watch_party_unblock" to "Unblock",
+        "watch_party_block_add" to "Block",
+        "watch_party_block_add_hint" to "Username to block",
+        "watch_party_auto_approve_title" to "Auto-approve join requests",
+        "watch_party_auto_approve_hint" to "Watchers join instantly without your approval",
+        "watch_party_sync_volume_title" to "Sync host volume",
+        "watch_party_sync_volume_hint" to "Watchers follow your volume level (a watcher who muted stays muted)",
+        "watch_party_manual_title" to "How it works",
+        "watch_party_manual_hint" to "The full manual — roles, codes and approvals",
+        "watch_party_manual_body" to "Watch together in perfect sync.\n\n• Create a room to become the host\n• Share the 8-character code with friends (Telegram or any app)\n• Friends knock and the host approves — or auto-approve does it instantly\n• Only the host controls playback: movie change, skip and seek follow for everyone\n• Watchers follow the host volume too (unless they muted)\n• The host can promote Co-Hosts, kick or block anyone — blocked people cannot knock again\n• If the host disconnects, the senior Co-Host takes over automatically",
+        "watch_party_rejected" to "The host declined your request",
+        "watch_party_blocked_toast" to "You are blocked from this room",
+
+        // ── v1.1.21: login screen ──────────────────────────────────────────────
+        "auth_paste_code" to "Paste code",
+        "archive_badge" to "Archive — download & extract",
     )
 
     /** Hindi — complete. */
@@ -1248,6 +1278,36 @@ object AppStrings {
         "av_original_audio" to "Original Audio",
         "av_mute_audio" to "ऑडियो म्यूट करें",
         "player_autoplay_next" to "अगला वीडियो चलाएँ",
+
+        // ── v1.1.21: संगम दृश्य (Metrolist सामंजस्य) ───────────────────────────
+        "watch_party_pending_title" to "जुड़ने के अनुरोध",
+        "watch_party_pending_hint" to "आपकी मंज़ूरी का इंतज़ार",
+        "watch_party_approve" to "मंज़ूर करें",
+        "watch_party_reject" to "अस्वीकार करें",
+        "watch_party_waiting_approval" to "होस्ट की मंज़ूरी का इंतज़ार…",
+        "watch_party_waiting_hint" to "आपका अनुरोध भेज दिया गया है। होस्ट तय करेगा — Hasikit खुला रखें, मंज़ूरी मिलते ही कमरे में अपने-आप जुड़ जाएँगे।",
+        "watch_party_cancel_join" to "अनुरोध रद्द करें",
+        "watch_party_block_member" to "ब्लॉक",
+        "watch_party_moderation_title" to "नियंत्रण",
+        "watch_party_blocked_title" to "ब्लॉक किए लोग",
+        "watch_party_blocked_empty" to "कोई ब्लॉक नहीं है",
+        "watch_party_blocked_count" to "%1 ब्लॉक",
+        "watch_party_unblock" to "अनब्लॉक",
+        "watch_party_block_add" to "ब्लॉक करें",
+        "watch_party_block_add_hint" to "ब्लॉक करने का नाम",
+        "watch_party_auto_approve_title" to "अनुरोध अपने-आप मंज़ूर करें",
+        "watch_party_auto_approve_hint" to "दर्शक बिना मंज़ूरी के सीधे जुड़ जाएँगे",
+        "watch_party_sync_volume_title" to "होस्ट वॉल्यूम सिंक",
+        "watch_party_sync_volume_hint" to "दर्शक आपके वॉल्यूम के साथ चलते हैं (म्यूट किया दर्शक म्यूट ही रहेगा)",
+        "watch_party_manual_title" to "यह कैसे काम करता है",
+        "watch_party_manual_hint" to "पूरा मैनुअल — भूमिकाएँ, कोड और मंज़ूरी",
+        "watch_party_manual_body" to "पूरे सिंक में साथ देखें।\n\n• कमरा बनाएँ और होस्ट बनें\n• 8-अक्षर का कोड दोस्तों को भेजें (टेलीग्राम या कोई भी ऐप)\n• दोस्त अनुरोध भेजते हैं और होस्ट मंज़ूर करता है — ऑटो-मंज़ूरी सीधे जोड़ देती है\n• सिर्फ़ होस्ट प्लेबैक चलाता है: फ़िल्म बदलना, स्किप और सीक सबके लिए चलता है\n• दर्शक होस्ट का वॉल्यूम भी फ़ॉलो करते हैं (म्यूट वाले छोड़कर)\n• होस्ट सह-होस्ट बना सकता है, किसी को निकाल या ब्लॉक सकता है — ब्लॉक किया व्यक्ति दोबारा अनुरोध नहीं भेज सकता\n• होस्ट डिस्कनेक्ट हो जाए तो सबसे पुराना सह-होस्ट अपने-आप होस्ट बन जाता है",
+        "watch_party_rejected" to "होस्ट ने आपका अनुरोध अस्वीकार कर दिया",
+        "watch_party_blocked_toast" to "आप इस कमरे से ब्लॉक हैं",
+
+        // ── v1.1.21: लॉगिन स्क्रीन ──────────────────────────────────────────────
+        "auth_paste_code" to "कोड पेस्ट करें",
+        "archive_badge" to "आर्काइव — डाउनलोड कर निकालें",
     )
 
     /** Marathi. */
@@ -1577,6 +1637,36 @@ object AppStrings {
         "av_original_audio" to "Original Audio",
         "av_mute_audio" to "ऑडिओ म्यूट करा",
         "player_autoplay_next" to "पुढील व्हिडिओ चालवा",
+
+        // ── v1.1.21: संगम दृश्य (Metrolist सुसंगती) ────────────────────────────
+        "watch_party_pending_title" to "सामील होण्याच्या विनंत्या",
+        "watch_party_pending_hint" to "तुमच्या मंजुरीची वाट पाहत आहे",
+        "watch_party_approve" to "मंजूर करा",
+        "watch_party_reject" to "नकार द्या",
+        "watch_party_waiting_approval" to "होस्टच्या मंजुरीची वाट पाहत आहे…",
+        "watch_party_waiting_hint" to "तुमची विनंती पाठवली आहे. होस्ट ठरवतो — Hasikit उघडे ठेवा, मंजुरी मिळताच खोलीत आपोआप जोडले जाल.",
+        "watch_party_cancel_join" to "विनंती रद्द करा",
+        "watch_party_block_member" to "ब्लॉक",
+        "watch_party_moderation_title" to "नियंत्रण",
+        "watch_party_blocked_title" to "ब्लॉक केलेले लोक",
+        "watch_party_blocked_empty" to "कोणीही ब्लॉक नाही",
+        "watch_party_blocked_count" to "%1 ब्लॉक",
+        "watch_party_unblock" to "अनब्लॉक",
+        "watch_party_block_add" to "ब्लॉक करा",
+        "watch_party_block_add_hint" to "ब्लॉक करण्याचे नाव",
+        "watch_party_auto_approve_title" to "विनंत्या आपोआप मंजूर करा",
+        "watch_party_auto_approve_hint" to "प्रेक्षक मंजुरीशिवाय थेट जोडले जातील",
+        "watch_party_sync_volume_title" to "होस्ट व्हॉल्यूम सिंक",
+        "watch_party_sync_volume_hint" to "प्रेक्षक तुमच्या व्हॉल्यूमसोबत चालतात (म्यूट केलेला प्रेक्षक म्यूट राहील)",
+        "watch_party_manual_title" to "हे कसे चालते",
+        "watch_party_manual_hint" to "संपूर्ण मॅन्युअल — भूमिका, कोड आणि मंजुरी",
+        "watch_party_manual_body" to "पूर्ण सिंकमध्ये एकत्र पहा.\n\n• खोली बनवा आणि होस्ट व्हा\n• 8-अक्षरी कोड मित्रांना पाठवा (टेलिग्राम किंवा कोणताही अ‍ॅप)\n• मित्र विनंती पाठवतात आणि होस्ट मंजूर करतो — ऑटो-मंजूर थेट जोडते\n• फक्त होस्ट प्लेबॅक चालवतो: चित्रपट बदलणे, स्किप आणि सीक सर्वांसाठी चालते\n• प्रेक्षक होस्टचे व्हॉल्यूमही फॉलो करतात (म्यूट वगळता)\n• होस्ट सह-होस्ट बनवू शकतो, कोणाला काढू शकतो किंवा ब्लॉक करू शकतो — ब्लॉक झालेली व्यक्ती पुन्हा विनंती करू शकत नाही\n• होस्ट डिस्कनेक्ट झाल्यास ज्येष्ठ सह-होस्ट आपोआप होस्ट होतो",
+        "watch_party_rejected" to "होस्टने तुमची विनंती नाकारली",
+        "watch_party_blocked_toast" to "तुम्ही या खोलीतून ब्लॉक आहात",
+
+        // ── v1.1.21: लॉगिन स्क्रीन ──────────────────────────────────────────────
+        "auth_paste_code" to "कोड पेस्ट करा",
+        "archive_badge" to "आर्काइव्ह — डाउनलोड करा व काढा",
     )
 
     /** Tamil. */

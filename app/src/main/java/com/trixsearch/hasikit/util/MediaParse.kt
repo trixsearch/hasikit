@@ -53,7 +53,15 @@ object MediaParse {
         val releaseTags: List<String>,
         /** Alias title after "aka" ("DNK" in "Donga Naa Koduku aka DNK"). */
         val alias: String?,
-        val isSpecial: Boolean
+        val isSpecial: Boolean,
+        /**
+         * v1.1.21: the file is an ARCHIVE (.zip / .rar / .7z / .z01…) — not a
+         * playable video. Archives still GROUP with their movie (the maintainer
+         * wants them listed in the folder so people can download them) but the
+         * UI renders them as exception rows, and their ".part1/.part2" splits
+         * never turn the movie into a series.
+         */
+        val isArchive: Boolean = false
     ) {
         /** Best-effort single-line variant label: "1080p · Dual Audio · WEB-DL". */
         val variantLabel: String
@@ -96,10 +104,10 @@ object MediaParse {
     private val GLUED_YEAR = Regex("""([^\p{N}\s])(19[2-9]\d|20[0-4]\d)(?=\s|$|[^\p{L}\p{N}])""")
     private val RESOLUTION = Regex("""(?i)\b(2160p|1440p|1080p|720p|576p|540p|480p|432p|360p|240p|4k|uhd)\b""")
     private val SOURCE_TAG = Regex(
-        """(?i)\b(web[\s._-]?dl|web[\s._-]?rip|hd[\s._-]?rip|blu[\s._-]?ray|br[\s._-]?rip|bd[\s._-]?rip|\bbd\b|\bhq\b|\bnf\b|ds4k|amzn|dsnp|hotstar|jeeo|web[\s._-]?h?d?)\b"""
+        """(?i)\b(web[\s._-]?dl|web[\s._-]?rip|hd[\s._-]?rip|blu[\s._-]?ray|br[\s._-]?rip|bd[\s._-]?rip|\bbd\b|\bhq\b|\bnf\b|ds4k|amzn|dsnp|hotstar|jeeo|mmax|\bhd\b|web[\s._-]?h?d?)\b"""
     )
     private val CODEC_TAG = Regex("""(?i)\b(x265|x264|h[\s._-]?26[45]|hevc|avc|10bit|8bit|xvid|divx|av1)\b""")
-    private val AUDIO_TAG = Regex("""(?i)\b(dual[\s._-]?audio|multi[\s._-]?audio|multi[\s._-]?lang(?:uage)?s?|hindi|english|telugu|tamil|kannada|malayalam|marathi|punjabi|bengali|japanese|korean|chinese|spanish|french|german|original|hin|tel|tam|kan|mal|mar|ben|pun|guj|eng|jap|kor|chi|spa|fre|ger|hi|ta|te)\b""")
+    private val AUDIO_TAG = Regex("""(?i)\b(dual[\s._-]?audio|multi[\s._-]?audio|multi[\s._-]?lang(?:uage)?s?|hindi|english|telugu|tamil|kannada|malayalam|marathi|punjabi|bengali|japanese|korean|chinese|spanish|french|german|original|hin|tel|tam|kan|mal|mar|ben|pun|guj|eng|jap|kor|chi|spa|fre|ger|mlym|hi|ta|te)\b""")
     private val SUBS_TAG = Regex("""(?i)\b(e[\s._-]?subs?|with[\s._-]?subs?|without[\s._-]?subs?|no[\s._-]?subs?|unsubbed|subbed|original[\s._-]?language|softcoded|hardcoded)\b""")
     /**
      * v1.1.19 (real-world release names): audio codec + channel tags that survive
@@ -114,7 +122,7 @@ object MediaParse {
     /** Channel configurations ("5 1", "2 0" after separator normalization). */
     private val CHANNEL_TAG = Regex("""\b\d[\s._-]\d\b""")
     /** Bitrates / sizes: 192Kbps, 640Kbps, 450MB, 1.4GB. */
-    private val SIZE_TAG = Regex("""(?i)\b\d+(\.\d+)?\s?(kbps|mbps|mb|gb)\b""")
+    private val SIZE_TAG = Regex("""(?i)\b\d+([.,\s._-]\d+)?\s?(kbps|mbps|mb|gb|kb)\b""")
     /** Release-group handles: "@RickyChannel …", "@I_M_D_B_…". */
     private val HANDLE_TAG = Regex("""(?i)(?:^|\s)@[\w.-]+""")
     /** Domains: anything.tld — downloadhub.net, rowdy.net … */
@@ -123,7 +131,7 @@ object MediaParse {
     )
     /** Container/extension tokens inside release names ("pushpa 720p mkv 2019"). */
     private val CONTAINER_TAG = Regex("""(?i)\b(mkv|mp4|avi|mov|webm|flv|wmv|mpg|mpeg|m4v|3gp|mk3d|ts)\b""")
-    private val SEPARATORS = Regex("""[\s._\-–—+]+""")
+    private val SEPARATORS = Regex("""[\s._\-–—+|]+""")
     /**
      * v1.1.19: ALL bracket groups are release tags, and a word GLUED to the
      * closing bracket is part of the tag too — "[ARRoW]PSA" must leave nothing
@@ -157,12 +165,30 @@ object MediaParse {
         '५' to "5", '६' to "6", '७' to "7", '८' to "8", '९' to "9"
     )
 
+    /**
+     * v1.1.21: Unicode SMALL CAPITALS (the "[ᴍᴀ™]" release tags) fold to plain
+     * lowercase letters so they normalize away with the rest of the tag noise.
+     */
+    private val SMALL_CAPS = mapOf(
+        'ᴀ' to 'a', 'ʙ' to 'b', 'ᴄ' to 'c', 'ᴅ' to 'd', 'ᴇ' to 'e', 'ꜰ' to 'f',
+        'ɢ' to 'g', 'ʜ' to 'h', 'ɪ' to 'i', 'ᴊ' to 'j', 'ᴋ' to 'k', 'ʟ' to 'l',
+        'ᴍ' to 'm', 'ɴ' to 'n', 'ᴏ' to 'o', 'ᴘ' to 'p', 'ʀ' to 'r', 'ꜱ' to 's',
+        'ᴛ' to 't', 'ᴜ' to 'u', 'ᴠ' to 'v', 'ᴡ' to 'w', 'ʏ' to 'y', 'ᴢ' to 'z'
+    )
+
     /** Transliterate Devanagari to a rough Latin phonetic form; identity keys share it. */
     fun transliterate(raw: String): String = buildString {
         raw.forEach { c ->
-            if (c in DEVANAGARI_MAP) append(DEVANAGARI_MAP.getValue(c))
-            else if (c.code in 0x0900..0x097F) append(' ') // un-mapped Devanagari → space
-            else append(c)
+            when {
+                c in DEVANAGARI_MAP -> append(DEVANAGARI_MAP.getValue(c))
+                c.code in 0x0900..0x097F -> append(' ') // un-mapped Devanagari → space
+                c in SMALL_CAPS -> append(SMALL_CAPS.getValue(c))
+                // v1.1.21: Cherokee letters (upper U+13A0-13FD and the lowercase
+                // forms Kotlin's lowercase() emits, U+AB70-ABBF) are decorative
+                // channel tags ("ᏔᏔᎷ_"), never title words — drop them.
+                c.code in 0x13A0..0x13FD || c.code in 0xAB70..0xABBF -> append(' ')
+                else -> append(c)
+            }
         }
     }
 
@@ -181,7 +207,9 @@ object MediaParse {
     }
 
     private val TITLE_STOPWORDS = setOf(
-        "the", "a", "an", "and", "of", "full", "movie", "video", "complete", "all"
+        "the", "a", "an", "and", "of", "full", "movie", "video", "complete", "all",
+        // v1.1.21 (Vikramadithyan suite): "Sample_of_@MM_Linkz_…" preview files.
+        "sample"
     )
 
     // ── per-item parse cache (spec: never re-parse a big library on every render) ──
@@ -205,19 +233,22 @@ object MediaParse {
         infoText: String? = null,
         seasonHint: Int? = null
     ): Meta? {
+        // v1.1.21: archives are detected from the EXTENSION — before
+        // substringBeforeLast('.') eats it ("…ESubs.part2.rar" → "rar").
+        val isArchive = ARCHIVE_EXTENSION.containsMatchIn(fileName.substringAfterLast('.', "").lowercase())
         val rawName = fileName.substringBeforeLast('.').trim()
         if (rawName.isBlank()) return null
-        val key = cacheKey(rawName, caption.orEmpty(), infoText.orEmpty(), seasonHint)
+        val key = cacheKey(rawName, caption.orEmpty(), infoText.orEmpty(), seasonHint, isArchive)
         metaCache[key]?.let { return it.orElse(null) }
-        val meta = parseUncached(rawName, caption.orEmpty(), infoText.orEmpty(), seasonHint)
+        val meta = parseUncached(rawName, caption.orEmpty(), infoText.orEmpty(), seasonHint, isArchive)
         metaCache[key] = Optional.ofNullable(meta)
         return meta
     }
 
-    private fun cacheKey(fileName: String, caption: String, infoText: String, seasonHint: Int?): String =
-        "$fileName\u0000$caption\u0000$infoText\u0000${seasonHint ?: '-'}"
+    private fun cacheKey(fileName: String, caption: String, infoText: String, seasonHint: Int?, isArchive: Boolean): String =
+        "$fileName\u0000$caption\u0000$infoText\u0000${seasonHint ?: '-'}\u0000$isArchive"
 
-    private fun parseUncached(rawName: String, caption: String, infoText: String, seasonHint: Int? = null): Meta? {
+    private fun parseUncached(rawName: String, caption: String, infoText: String, seasonHint: Int? = null, isArchive: Boolean = false): Meta? {
         // v1.1.18: split glued years FIRST ("Pushpa2020" → "Pushpa 2020") so the
         // title/year extraction below sees the same tokens as the spaced spelling.
         // v1.1.19 (real-world names): separators normalize to spaces BEFORE any
@@ -239,6 +270,31 @@ object MediaParse {
         var episode: Int? = null
         var episodeEnd: Int? = null
         var isSpecial = false
+        // v1.1.21: archives take a dedicated path — the same token stripping as
+        // normal files (so the title comes out clean) but with ALL episode /
+        // season / part semantics skipped: a ".part2.rar" is NOT episode 2.
+        // The extension itself was consumed by parse(), so the archive flag
+        // arrives as a parameter.
+        if (isArchive) {
+            val norm = normalizeTitle(cleanTitleForArchive(rawName))
+            if (norm.isBlank()) return null
+            return Meta(
+                kind = Kind.MOVIE,
+                displayTitle = titleCase(norm),
+                normTitle = norm,
+                year = YEAR_TOKEN.findAll(rawName).mapNotNull { it.groupValues[1].toIntOrNull() }.toList().lastOrNull(),
+                season = null, episode = null, episodeEnd = null, part = null,
+                resolution = RESOLUTION.find(rawName)?.groupValues?.get(1)?.lowercase()?.replace("uhd", "2160p"),
+                source = SOURCE_TAG.find(rawName)?.groupValues?.get(1)?.let { cleanTag(it) },
+                codec = CODEC_TAG.find(rawName)?.groupValues?.get(1)?.let { cleanTag(it) },
+                audioTags = AUDIO_TAG.findAll(rawName).map { cleanTag(it.groupValues[1]) }.distinct().toList(),
+                subTags = SUBS_TAG.findAll(rawName).map { cleanTag(it.groupValues[1]) }.distinct().toList(),
+                releaseTags = DOMAIN.findAll(rawName).map { it.value.lowercase() }.distinct().toList(),
+                alias = null,
+                isSpecial = false,
+                isArchive = true
+            )
+        }
 
         SEASON_EPISODE.find(scanText)?.let { m ->
             season = m.groupValues[1].toIntOrNull()
@@ -387,7 +443,7 @@ object MediaParse {
             if (fallback.isBlank()) return null
             return Meta(
                 Kind.MOVIE, titleCase(fallback), fallback, effectiveYear, null, episode, episodeEnd,
-                part, resolution, source, codec, audioTags, subTags, releaseTags, alias, isSpecial
+                part, resolution, source, codec, audioTags, subTags, releaseTags, alias, isSpecial, false
             )
         }
         val kind = if (episode != null || season != null || part != null) Kind.SERIES
@@ -408,8 +464,36 @@ object MediaParse {
             subTags = subTags,
             releaseTags = releaseTags,
             alias = alias,
-            isSpecial = isSpecial
+            isSpecial = isSpecial,
+            isArchive = false
         )
+    }
+
+    /** v1.1.21: archive containers — exception rows, downloadable, not playable. */
+    private val ARCHIVE_EXTENSION = Regex("""^(zip|rar|7z|z\d{2}|tar|gz|tgz|iso)$""")
+
+    /**
+     * v1.1.21: the title extraction for ARCHIVE files — the same strip pipeline
+     * the normal path runs (brackets, release tokens, handles, noise), minus
+     * episode/season semantics. "Vikramadithyan 2014 720p BDRip DTS
+     * ESubs.part2.rar" becomes "vikramadithyan 2014".
+     */
+    private fun cleanTitleForArchive(rawName: String): String {
+        var name = GLUED_YEAR.replace(rawName, "$1 $2")
+        name = DOMAIN.replace(name, " ")
+        name = SEPARATORS.replace(name, " ")
+        var title = name
+        title = BRACKETS.replace(title, " ")
+        title = UNCLOSED_TRAILING_GROUP.replace(title, " ")
+        listOf(
+            PART_TOKEN, RESOLUTION, SOURCE_TAG, CODEC_TAG, AUDIO_TAG, SUBS_TAG,
+            AUDIO_CODEC_TAG, CHANNEL_TAG, SIZE_TAG, HANDLE_TAG, DOMAIN, AKA_ALIAS,
+            SPECIAL_TOKEN, SEASON_WORD
+        ).forEach { rx -> title = rx.replace(title, " ") }
+        title = YEAR_TOKEN.replace(title, " ")
+        title = CONTAINER_TAG.replace(title, " ")
+        title = SEPARATORS.replace(title, " ")
+        return title.trim()
     }
 
     /** v1.1.19: placeholder file names whose real title lives in the caption. */

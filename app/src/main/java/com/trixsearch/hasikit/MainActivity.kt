@@ -400,6 +400,17 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         }
                     }
                 }
+                // v1.1.21: Sangam Drishya settings (auto-approve / volume sync /
+                // blocked users) flow from DataStore into the runtime mirror the
+                // party controller reads on its network threads.
+                LaunchedEffect(Unit) {
+                    com.trixsearch.hasikit.party.SangamSettings.observe(this@MainActivity)
+                        .collect { (autoApprove, syncVolume, blocked) ->
+                            com.trixsearch.hasikit.party.SangamRuntime.autoApprove = autoApprove
+                            com.trixsearch.hasikit.party.SangamRuntime.syncHostVolume = syncVolume
+                            com.trixsearch.hasikit.party.SangamRuntime.blockedUsers = blocked
+                        }
+                }
                 LaunchedEffect(Unit) {
                     com.trixsearch.hasikit.party.WatchPartyController.pendingJoinCode.collect { code ->
                         if (code != null) {

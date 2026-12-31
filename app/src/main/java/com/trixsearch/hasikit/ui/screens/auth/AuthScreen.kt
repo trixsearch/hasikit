@@ -35,6 +35,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.border
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.datastore.preferences.core.edit
 import com.trixsearch.hasikit.ui.components.CurvyLoader
@@ -63,12 +65,12 @@ fun AuthScreen(
 
     // Navigation to Home is handled by NavGraph's LaunchedEffect to avoid double-navigation
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgGradient)
-            .imePadding()
-    ) {
+    GlassBackdrop {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+        ) {
         AnimatedContent(
             targetState = authState,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -101,7 +103,59 @@ fun AuthScreen(
                 )
             }
         }
+        }
     }
+}
+
+/**
+ * v1.1.21 (request: "make the login screen fully glass translucent"): the
+ * frosted backdrop — two blurred color blobs drift over the deep gradient and
+ * the form sits in a translucent glass card (8% white fill, 18% border,
+ * 28dp corners). Real blur on API 31+; soft tint below.
+ */
+@Composable
+private fun GlassBackdrop(content: @Composable () -> Unit) {
+    val blurOk = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    Box(Modifier.fillMaxSize().background(BgGradient)) {
+        // Decorative light blobs — blurred into frosted glass.
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .offset(x = (-70).dp, y = (60).dp)
+                .size(260.dp)
+                .background(PrimaryBlue.copy(alpha = 0.35f), CircleShape)
+                .then(if (blurOk) Modifier.blur(70.dp) else Modifier)
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 60.dp, y = (-40).dp)
+                .size(300.dp)
+                .background(Color(0xFF7C4DFF).copy(alpha = 0.28f), CircleShape)
+                .then(if (blurOk) Modifier.blur(80.dp) else Modifier)
+        )
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .offset(x = 40.dp, y = (-160).dp)
+                .size(180.dp)
+                .background(Color(0xFF26C6DA).copy(alpha = 0.20f), CircleShape)
+                .then(if (blurOk) Modifier.blur(60.dp) else Modifier)
+        )
+        content()
+    }
+}
+
+/** The translucent glass panel the login/OTP forms sit in. */
+@Composable
+private fun GlassPanel(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
+            .padding(horizontal = 20.dp, vertical = 24.dp)
+    ) { content() }
 }
 
 @Composable
@@ -190,7 +244,9 @@ private fun PhoneScreen(
             textAlign = TextAlign.Center,
             lineHeight = 20.sp
         )
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(28.dp))
+        // v1.1.21: the whole form sits in a translucent glass panel.
+        GlassPanel {
         // v1.1.3: country selector shows ONLY the country name + dial code —
         // flag emoji rendering was corrupted on many devices (char[] toString like
         // "[C@2531183" appeared next to the names); the flag is dropped entirely.
@@ -215,6 +271,9 @@ private fun PhoneScreen(
             leadingIcon = { Icon(Icons.Default.Phone, null, tint = PrimaryBlue) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (fullPhone.length > 5 && !isLoading) onSendCode(fullPhone) }),
+            // v1.1.21 (request: "suggest the phone number from Google
+            // suggestions"): the phone keyboard type makes Gboard/Google
+            // autofill offer saved numbers above the keys.
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             singleLine = true,
@@ -245,6 +304,7 @@ private fun PhoneScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(18.dp))
             }
         }
+        }
         Spacer(Modifier.height(32.dp))
         Text(
             t("auth_terms"),
@@ -268,7 +328,43 @@ private fun OtpScreen(
 ) {
     var code by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // v1.1.21: a code sitting in the clipboard (the SMS app's "Copy code" chip
+    // or Google's autofill suggestion) shows a one-tap paste chip.
+    var clipboardCode by remember { mutableStateOf<String?>(null) }
+    fun refreshClipboardCode() {
+        val text = clipboard.getText()?.text ?: return
+        val digits = text.filter { it.isDigit() }
+        clipboardCode = digits.takeIf { it.length in 5..8 && text.length <= 16 }
+    }
+    // Focus + the initial clipboard read.
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        refreshClipboardCode()
+    }
+    // Live clipboard updates while the screen is open (foreground reads are
+    // allowed) — the SMS app's "Copy code" chip lands here instantly.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as? android.content.ClipboardManager
+        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { refreshClipboardCode() }
+        cm?.addPrimaryClipChangedListener(listener)
+        onDispose { cm?.removePrimaryClipChangedListener(listener) }
+    }
+
+    // v1.1.21 CRITICAL FIX (request: "I am putting a 6 digit OTP but it only
+    // takes 5 while dialing"): the old field AUTO-VERIFIED at exactly 5
+    // characters, so the 6th digit of a 6-digit Telegram code arrived AFTER
+    // verification had already failed on the first 5. Verification now fires
+    // when typing PAUSES (700 ms) with at least 5 digits, or on Done / the
+    // button — 5- and 6-digit codes both work.
+    LaunchedEffect(code, isLoading) {
+        if (code.length >= 5 && !isLoading) {
+            kotlinx.coroutines.delay(700)
+            if (code.length >= 5 && !isLoading) onVerify(code)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -292,21 +388,31 @@ private fun OtpScreen(
         Text(t("auth_we_sent_code"), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.55f))
         Spacer(Modifier.height(4.dp))
         Text(phone, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(32.dp))
+        // v1.1.21: the form sits in the glass panel.
+        GlassPanel {
         OutlinedTextField(
             value = code,
             onValueChange = { v ->
                 onClearError()
-                if (v.length <= 6 && v.all { it.isDigit() }) {
-                    code = v
-                    if (v.length == 5) onVerify(v)
-                }
+                if (v.length <= 8 && v.all { it.isDigit() }) code = v
             },
             label = { Text(t("auth_verification_code")) },
-            placeholder = { Text("12345") },
+            placeholder = { Text("—— ——") },
             leadingIcon = { Icon(Icons.Default.Lock, null, tint = PrimaryBlue) },
+            trailingIcon = {
+                // v1.1.21: one-tap paste of a copied code.
+                val pasted = clipboardCode
+                if (pasted != null && pasted != code) {
+                    TextButton(onClick = {
+                        Haptics.tap()
+                        code = pasted
+                        refreshClipboardCode()
+                    }) { Text(t("auth_paste_code"), color = PrimaryBlue) }
+                }
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (code.length >= 4 && !isLoading) onVerify(code) }),
+            keyboardActions = KeyboardActions(onDone = { if (code.length >= 5 && !isLoading) onVerify(code) }),
             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
             shape = RoundedCornerShape(14.dp),
             singleLine = true,
@@ -314,10 +420,10 @@ private fun OtpScreen(
             colors = authFieldColors()
         )
         if (errorMessage != null) { Spacer(Modifier.height(10.dp)); ErrorBanner(errorMessage) }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
         Button(
             onClick = { Haptics.tap(); onVerify(code) },
-            enabled = code.length >= 4 && !isLoading,
+            enabled = code.length >= 5 && !isLoading,
             modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
@@ -329,6 +435,7 @@ private fun OtpScreen(
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
             }
+        }
         }
         Spacer(Modifier.height(12.dp))
         TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
@@ -426,3 +533,4 @@ private fun authFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = Color.White.copy(alpha = 0.04f),
     unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
 )
+

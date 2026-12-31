@@ -22,11 +22,37 @@ const val KEY_HAS_PENDING_CRASH = "has_pending_crash"
 
 @HiltAndroidApp
 // Implement Configuration.Provider so WorkManager uses HiltWorkerFactory for DI injection
-class HasikitApp : Application(), Configuration.Provider {
+class HasikitApp : Application(), Configuration.Provider,
+    coil.ImageLoaderFactory {
 
     @Inject lateinit var telegramClientService: TelegramClientService
     // HiltWorkerFactory — required for @HiltWorker injection in DownloadWorker
     @Inject lateinit var workerFactory: HiltWorkerFactory
+
+    /**
+     * v1.1.21 (request: "the app lags a lot on low-end phones — learn how
+     * Metrolist handles it"): a dedicated Coil ImageLoader tuned like theirs —
+     * 25% of the app heap for the DECODED-bitmap memory cache and a bounded
+     * disk cache. The default loader shares a tiny global cache and re-decodes
+     * posters constantly while scrolling, which is the biggest jank source on
+     * low-RAM devices. Crossfade stays off for lists (cheaper first frame).
+     */
+    override fun newImageLoader(): coil.ImageLoader =
+        coil.ImageLoader.Builder(this)
+            .memoryCache {
+                // Coil 2.7: 25% of the app heap for decoded bitmaps (Metrolist's ratio).
+                coil.memory.MemoryCache.Builder(this)
+                    .maxSizeBytes((Runtime.getRuntime().maxMemory() / 4L).toInt())
+                    .build()
+            }
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(256L * 1024 * 1024)
+                    .build()
+            }
+            .respectCacheHeaders(false)
+            .build()
 
     // Provide WorkManager configuration with Hilt's worker factory
     override val workManagerConfiguration: Configuration

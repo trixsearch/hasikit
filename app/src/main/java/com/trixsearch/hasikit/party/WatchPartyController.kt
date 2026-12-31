@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -19,41 +20,41 @@ import kotlin.math.abs
 
 /**
  * v1.1.18 — Watch Party (issue #16, "संगम दृश्य / Sangam drishya").
+ * v1.1.21 — reworked to Metrolist Listen-Together parity:
  *
- * Role-based synchronized co-watching, exactly per the issue spec:
+ *  - 8-CHARACTER room codes ([WatchPartyBus]) — collision-safe generation.
+ *  - JOIN APPROVAL: a joiner KNOCKS; the host approves/rejects (or
+ *    auto-approves via the Sangam Drishya setting, Metrolist default: off).
+ *  - BLOCKED USERS: knocks from blocked names are auto-rejected; the host can
+ *    block a member right from the roster (persisted across rooms).
+ *  - HOST VOLUME SYNC: the host's volume rides the state heartbeat; watchers
+ *    follow it unless they muted locally (setting, default ON).
+ *  - SESSION SYNC: movie change / skip / seek / speed / play-pause all ride
+ *    the same state (watchers navigate when the host switches the video).
  *
- *  - HOST: creates the room (6-char code), owns the Global Playback State —
- *    play / pause / seek / speed — and publishes a STATE heartbeat every 2 s.
- *  - CO-HOST: a watcher the Host promoted; may control playback too.
- *  - WATCHER: playback controls are LOCKED (toast "only the Host can control
- *    playback"); volume / brightness / subtitles stay strictly LOCAL.
+ * v1.1.21 CRITICAL FIX (the "Create room crashes" report, 2026-12-30 logs):
+ * every coroutine that touches ExoPlayer now hops to Dispatchers.Main —
+ * the old loops ran on Dispatchers.Default and media3 threw
+ * "Player is accessed on the wrong thread" the moment a room went live.
  *
- *  - Sync: watchers apply remote commands through an `isSyncing` guard (the
- *    issue's anti-echo requirement) and run drift correction —
- *      expected = P0 + (now - T0) * rate
- *    — snapping back whenever they drift past the tolerance window.
- *  - Late join: the 2 s heartbeat IS the join path — a newcomer waits at most
- *    one beat for the full state (video, position, rate, roster).
- *  - Host switch: if the host's heartbeat dies, the senior co-host (earliest
- *    join in the last roster — computed identically on every client) takes over
- *    and starts publishing. No co-hosts → the room disbands with a banner.
- *  - Same video: the state carries the Hasikit videoId; when the host changes
- *    video, watchers navigate to it ([onNavigateToVideo]).
- *
- * The controller is a process-wide singleton (object) — the Player attaches
- * and detaches as it comes and goes; the MQTT room survives player screens.
+ * Transport stays the free public MQTT brokers (no server, no account — the
+ * free option equivalent to Metrolist's community WebSocket), with every
+ * payload AES-256-GCM encrypted under the room code.
  */
 object WatchPartyController {
 
     private const val TAG = "WatchPartyController"
 
-    // Timing (ms) — the issue's "update watchers within 1-2 seconds" budget.
+    // Timing (ms).
     private const val HEARTBEAT_MS = 2_000L
-    private const val DRIFT_TOLERANCE_MS = 1_000L     // issue: correct > 1 s drift
+    private const val DRIFT_TOLERANCE_MS = 1_000L
     private const val DRIFT_HARD_SEEK_MS = 3_000L
     private const val DRIFT_COOLDOWN_MS = 4_000L
     private const val HOST_SILENCE_ELECT_MS = 8_000L
     private const val HOST_SILENCE_DISBAND_MS = 14_000L
+    /** Metrolist's room-request budget: a knock waits up to 5 minutes. */
+    private const val KNOCK_TIMEOUT_MS = 5 * 60_000L
+    private const val FIRST_STATE_TIMEOUT_MS = 6_000L
 
     enum class Role { HOST, CO_HOST, WATCHER }
 
@@ -65,26 +66,38 @@ object WatchPartyController {
         val isCoHost: Boolean = false
     )
 
+    /** v1.1.21: a watcher knocking at the door, awaiting the host's decision. */
+    data class JoinRequest(val uid: String, val name: String, val knockedAt: Long)
+
     sealed interface Phase {
         data object Idle : Phase
         data object Connecting : Phase
+        /** v1.1.21: the knock was sent — waiting for the host's approval. */
+        data class Knocking(val code: String) : Phase
         data class Active(
             val code: String,
             val role: Role,
             val members: List<Member>,
             val videoId: String,
             val videoTitle: String,
-            val hostSilent: Boolean,     // "Reconnecting…" banner
-            val disbandNotice: String?   // "Host left — party ended"
+            val hostSilent: Boolean,
+            val disbandNotice: String?,
+            /** v1.1.21: host-side join requests waiting for a decision. */
+            val joinRequests: List<JoinRequest> = emptyList()
         ) : Phase
     }
 
     // ── process-wide state ─────────────────────────────────────────────────────
 
+    /** Network/JSON/crypto coroutines — NEVER touches the player directly. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _phase = MutableStateFlow<Phase>(Phase.Idle)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
+
+    /** v1.1.21: host-side join requests (the sheet renders Approve/Reject). */
+    private val _joinRequests = MutableStateFlow<List<JoinRequest>>(emptyList())
+    val joinRequests: StateFlow<List<JoinRequest>> = _joinRequests.asStateFlow()
 
     /** Set by the deep link (hasikit://watchparty/<code>) — consumed by the UI. */
     private val _pendingJoinCode = MutableStateFlow<String?>(null)
@@ -108,17 +121,20 @@ object WatchPartyController {
     private var player: HasikitPlayer? = null
     private var hostLoop: Job? = null
     private var watcherLoop: Job? = null
+    private var knockTimeout: Job? = null
 
     // The last state received from the host (watchers) or built locally (host).
     @Volatile private var lastState: JSONObject? = null
     @Volatile private var lastStateAt: Long = 0
     @Volatile private var lastRoster: JSONArray = JSONArray()
     @Volatile private var hostUid: String = ""
-    @Volatile private var isSyncing = false           // anti-echo guard (issue §2)
+    @Volatile private var isSyncing = false           // anti-echo guard
     @Volatile private var lastDriftSeekAt: Long = 0
     @Volatile private var roomCode: String = ""
     @Volatile private var myRole: Role = Role.WATCHER
     @Volatile private var joinedAtMs: Long = 0
+    /** v1.1.21: my approved-join latch — the knock flow completes on it. */
+    @Volatile private var knockApproved = false
 
     /** The player screen registers navigation so host video switches follow. */
     var onNavigateToVideo: ((videoId: String) -> Unit)? = null
@@ -126,10 +142,18 @@ object WatchPartyController {
     /** A short toast carrier — the player registers this (no context here). */
     var onNotice: ((message: String) -> Unit)? = null
 
+    /**
+     * v1.1.21 CRITICAL FIX: the ONE way controller code touches ExoPlayer —
+     * always on the main thread ("Player is accessed on the wrong thread"
+     * crashed Create-room the moment a loop touched the player).
+     */
+    private suspend fun <R> onPlayer(block: () -> R): R =
+        withContext(Dispatchers.Main) { block() }
+
     // ── lifecycle ──────────────────────────────────────────────────────────────
 
     /**
-     * HOST: create the room for the video currently in [playerState].
+     * HOST: create the room for the video currently in the player.
      * Returns the code (null when no broker could be reached).
      */
     fun createParty(
@@ -140,32 +164,34 @@ object WatchPartyController {
     ): String? {
         leave()
         val code = WatchPartyBus.newRoomCode()
-        // v1.1.20: belt-and-braces — a broker/connect failure must surface as
-        // "could not connect", never as a crash (the room build touches Paho,
-        // crypto and the network; any surprise is contained here).
+        // Any broker/crypto surprise surfaces as "could not connect", never a crash.
         val opened = runCatching { openRoom(code, myName, asHost = true) }.getOrDefault(false)
         if (!opened) return null
         this.player = player
         myRole = Role.HOST
         hostUid = myUid
         roomCode = code
-        lastState = buildState(videoId, videoTitle)
-        publishState()
-        startHostLoop(videoId, videoTitle)
-        publishMembers()
-        _phase.value = Phase.Active(
-            code = code, role = Role.HOST, members = currentMembers(),
-            videoId = videoId, videoTitle = videoTitle,
-            hostSilent = false, disbandNotice = null
-        )
+        lastState = null
+        _joinRequests.value = emptyList()
+        scope.launch {
+            lastState = onPlayer { buildState(videoId, videoTitle) }
+            publishState()
+            startHostLoop(videoId, videoTitle)
+            publishMembers()
+            _phase.value = Phase.Active(
+                code = code, role = Role.HOST, members = currentMembers(),
+                videoId = videoId, videoTitle = videoTitle,
+                hostSilent = false, disbandNotice = null
+            )
+        }
         Log.i(TAG, "party created code=$code host=$myUid")
         return code
     }
 
     /**
-     * JOIN with a code (typed or deep link). Connects and waits for the host's
-     * state; [onJoined] fires with the room's videoId so the caller can open
-     * the player — the PlayerScreen attaches via [attachPlayer].
+     * JOIN with a code (typed or deep link). v1.1.21 approval flow: the joiner
+     * KNOCKS and waits (up to 5 min) for the host's decision —
+     * [onJoined] fires with the room's videoId once approved.
      */
     fun joinParty(
         rawCode: String,
@@ -178,18 +204,36 @@ object WatchPartyController {
             return
         }
         leave()
-        if (!openRoom(code, myName, asHost = false)) {
+        if (!runCatching { openRoom(code, myName, asHost = false) }.getOrDefault(false)) {
             onJoined(false, "", "connect_failed")
             return
         }
         myRole = Role.WATCHER
         roomCode = code
-        _phase.value = Phase.Connecting
+        knockApproved = false
+        _phase.value = Phase.Knocking(code)
         scope.launch {
-            // Announce, then wait (up to 6 s) for the host heartbeat.
-            publishEvent(JSONObject().put("t", "hello").put("uid", myUid).put("name", myName).put("ts", now()))
-            val deadline = now() + 6_000
-            while (isActive && now() < deadline && lastState == null) delay(200)
+            // The knock — the host (or auto-approve) answers with approve/reject.
+            publishEvent(
+                JSONObject().put("t", "knock").put("uid", myUid).put("name", myName).put("ts", now())
+            )
+            // Room-request budget (Metrolist parity): 5 minutes.
+            knockTimeout = launch {
+                delay(KNOCK_TIMEOUT_MS)
+                if (!knockApproved && _phase.value is Phase.Knocking) {
+                    leave()
+                    onJoined(false, "", "timeout")
+                }
+            }
+            // Wait for the approval flag (set by handlePayload).
+            val deadline = now() + KNOCK_TIMEOUT_MS
+            while (isActive && !knockApproved && now() < deadline) delay(200)
+            if (!knockApproved) return@launch // timeout path handled above
+            knockTimeout?.cancel()
+            _phase.value = Phase.Connecting
+            // Approved — wait for the host's first state heartbeat.
+            val stateDeadline = now() + FIRST_STATE_TIMEOUT_MS
+            while (isActive && now() < stateDeadline && lastState == null) delay(200)
             val state = lastState
             if (state == null) {
                 if (isActive && _phase.value is Phase.Connecting) {
@@ -200,7 +244,7 @@ object WatchPartyController {
             }
             val videoId = state.optString("videoId")
             _phase.value = Phase.Active(
-                code = code, role = Role.WATCHER, members = currentMembers(),
+                code = code, role = myRole, members = currentMembers(),
                 videoId = videoId, videoTitle = state.optString("title"),
                 hostSilent = false, disbandNotice = null
             )
@@ -215,13 +259,15 @@ object WatchPartyController {
         player = p
         applyWatchLock()
         // Local controls (blocked for watchers at the player level) that DO go
-        // through republish instantly — the issue's 1-2 s sync budget.
+        // through republish instantly — the 1-2 s sync budget.
         p.partyControlListener = {
             if (myRole == Role.HOST || myRole == Role.CO_HOST) {
-                lastState = (lastState ?: JSONObject()).let { st ->
-                    buildState(st.optString("videoId"), st.optString("title"))
+                scope.launch {
+                    lastState = (lastState ?: JSONObject()).let { st ->
+                        onPlayer { buildState(st.optString("videoId"), st.optString("title")) }
+                    }
+                    publishState()
                 }
-                publishState()
             }
         }
     }
@@ -234,7 +280,7 @@ object WatchPartyController {
         }
     }
 
-    /** v1.1.18: the player-level control lock — WATCHERS can't seek/pause/speed. */
+    /** The player-level control lock — WATCHERS can't seek/pause/speed. */
     private fun applyWatchLock() {
         player?.setPartyWatchLock(_phase.value is Phase.Active && myRole == Role.WATCHER)
     }
@@ -245,7 +291,9 @@ object WatchPartyController {
         }
         hostLoop?.cancel(); hostLoop = null
         watcherLoop?.cancel(); watcherLoop = null
-        bus?.disconnect(); bus = null
+        knockTimeout?.cancel(); knockTimeout = null
+        runCatching { bus?.disconnect() }
+        bus = null
         lastState = null
         lastStateAt = 0
         lastRoster = JSONArray()
@@ -253,6 +301,8 @@ object WatchPartyController {
         isSyncing = false
         myRole = Role.WATCHER
         roomCode = ""
+        knockApproved = false
+        _joinRequests.value = emptyList()
         player?.setPartyWatchLock(false)
         _phase.value = Phase.Idle
     }
@@ -281,14 +331,12 @@ object WatchPartyController {
                 )
             }
         }
-        // My own flags.
         val me = synchronized(members) { members[myUid] }
         myRole = when {
             hostUid == myUid -> Role.HOST
             me?.isCoHost == true -> Role.CO_HOST
             else -> Role.WATCHER
         }
-        // A promotion (watcher → co-host) unlocks the player controls live.
         applyWatchLock()
     }
 
@@ -327,8 +375,50 @@ object WatchPartyController {
         publishMembers()
     }
 
+    /**
+     * v1.1.21 (Metrolist parity): BLOCK a member — kick + persist the name so
+     * every future knock from them is auto-rejected. [persist] is called on a
+     * background-safe dispatcher by the UI (it writes DataStore).
+     */
+    fun blockMember(uid: String, persist: (name: String) -> Unit) {
+        if (myRole != Role.HOST) return
+        val name = synchronized(members) { members[uid]?.name } ?: return
+        synchronized(members) { members.remove(uid) }
+        publishEvent(JSONObject().put("t", "block").put("uid", uid))
+        publishMembers()
+        SangamRuntime.blockedUsers = SangamRuntime.blockedUsers + name.trim().lowercase()
+        persist(name)
+        Log.i(TAG, "blocked $name ($uid)")
+    }
+
+    // ── join approval (host-side, v1.1.21) ────────────────────────────────────
+
+    fun approveJoin(uid: String) {
+        if (myRole != Role.HOST) return
+        val req = _joinRequests.value.firstOrNull { it.uid == uid } ?: return
+        _joinRequests.value = _joinRequests.value.filterNot { it.uid == uid }
+        synchronized(members) {
+            if (!members.containsKey(uid)) {
+                members[uid] = Member(uid, req.name, now())
+            }
+        }
+        publishEvent(JSONObject().put("t", "approve").put("uid", uid))
+        publishMembers()
+        refreshPhase()
+    }
+
+    fun rejectJoin(uid: String) {
+        if (myRole != Role.HOST) return
+        _joinRequests.value = _joinRequests.value.filterNot { it.uid == uid }
+        publishEvent(JSONObject().put("t", "reject").put("uid", uid).put("reason", "declined"))
+    }
+
     // ── host state publishing ──────────────────────────────────────────────────
 
+    /**
+     * Builds the room state. MUST run on the main thread ([onPlayer]) — it
+     * reads ExoPlayer position/volume.
+     */
     private fun buildState(videoId: String, videoTitle: String): JSONObject {
         val p = player
         return JSONObject()
@@ -339,6 +429,8 @@ object WatchPartyController {
             .put("playing", p?.isPlaying?.value == true)
             .put("pos", p?.getCurrentPosition() ?: 0L)
             .put("rate", p?.playbackSpeed?.value ?: 1f)
+            // v1.1.21: host volume sync (setting-gated on the watcher side).
+            .put("vol", p?.volumePercent?.value ?: 100)
             .put("roster", lastRoster)
             .put("ts", now())
     }
@@ -357,7 +449,8 @@ object WatchPartyController {
         hostLoop?.cancel()
         hostLoop = scope.launch {
             while (isActive && bus != null) {
-                lastState = buildState(videoId, videoTitle)
+                // v1.1.21: the player read hops to main — the crash fix.
+                lastState = onPlayer { buildState(videoId, videoTitle) }
                 lastStateAt = now() // my own beats keep the silence watchdog fed
                 publishState()
                 delay(HEARTBEAT_MS)
@@ -365,11 +458,13 @@ object WatchPartyController {
         }
     }
 
-    /** Re-publish immediately when the HOST/CO-HOST acts (issue: 1-2 s budget). */
+    /** Re-publish immediately when the HOST/CO-HOST acts (1-2 s budget). */
     fun hostAction(videoId: String, videoTitle: String) {
         if (myRole == Role.HOST || myRole == Role.CO_HOST) {
-            lastState = buildState(videoId, videoTitle)
-            publishState()
+            scope.launch {
+                lastState = onPlayer { buildState(videoId, videoTitle) }
+                publishState()
+            }
         }
     }
 
@@ -381,7 +476,7 @@ object WatchPartyController {
             while (isActive && bus != null) {
                 delay(HEARTBEAT_MS)
                 val st = lastState ?: continue
-                val p = player ?: continue
+                if (player == null) continue
 
                 // Host silence detection → elect / disband.
                 val silentFor = now() - lastStateAt
@@ -389,23 +484,26 @@ object WatchPartyController {
 
                 if (myRole == Role.HOST) continue // promoted meanwhile
 
-                // Drift correction (issue §3): expected = P0 + (now - T0) * rate
+                // Drift correction: expected = P0 + (now - T0) * rate
                 val t0 = st.optLong("ts")
                 val rate = st.optDouble("rate", 1.0).toFloat()
                 val p0 = st.optLong("pos")
                 val playing = st.optBoolean("playing")
                 val expected = if (playing) p0 + ((now() - t0) * rate).toLong() else p0
-                val actual = p.getCurrentPosition()
+                // v1.1.21: every player access below runs on main — the crash fix.
+                val actual = onPlayer { player?.getCurrentPosition() ?: 0L }
                 val diff = abs(actual - expected)
 
                 if (diff > DRIFT_TOLERANCE_MS && now() - lastDriftSeekAt > DRIFT_COOLDOWN_MS) {
                     isSyncing = true
-                    p.setPartySyncing(true)
-                    if (playing && p.isPlaying.value != true) p.resume()
-                    if (!playing && p.isPlaying.value == true) p.pause()
-                    if (diff > DRIFT_HARD_SEEK_MS || !playing) p.seekTo(expected)
-                    else p.seekTo(expected) // snap — simple, VLC-syncplay-like
-                    p.setPartySyncing(false)
+                    onPlayer {
+                        val p = player ?: return@onPlayer
+                        p.setPartySyncing(true)
+                        if (playing && p.isPlaying.value != true) p.resume()
+                        if (!playing && p.isPlaying.value == true) p.pause()
+                        p.seekTo(expected)
+                        p.setPartySyncing(false)
+                    }
                     lastDriftSeekAt = now()
                     delay(80)
                     isSyncing = false
@@ -420,12 +518,10 @@ object WatchPartyController {
         val successor = coHosts.firstOrNull()
         val active = _phase.value as? Phase.Active
         when {
-            // No successor anywhere — the party ends for me with a notice.
             successor == null -> {
                 onNotice?.invoke("host_left")
                 leave()
             }
-            // I am the senior co-host — take over publishing immediately.
             successor.uid == myUid -> {
                 Log.i(TAG, "host lost — $myUid taking over as host")
                 hostUid = myUid
@@ -437,8 +533,6 @@ object WatchPartyController {
                     _phase.value = active.copy(role = Role.HOST, hostSilent = false, members = currentMembers())
                 }
             }
-            // Someone else succeeds — show the reconnecting banner until their
-            // heartbeat arrives.
             active != null -> _phase.value = active.copy(hostSilent = true)
         }
     }
@@ -466,22 +560,53 @@ object WatchPartyController {
         return true
     }
 
-    private fun handlePayload(topic: String, payload: ByteArray) {
+    private suspend fun handlePayload(topic: String, payload: ByteArray) {
         if (!topic.contains(roomCode)) return
         val json = runCatching {
             WatchPartyBus.decrypt(roomCode, payload)?.let { JSONObject(String(it)) }
         }.getOrNull() ?: return
 
         when (json.optString("t")) {
-            "hello" -> {
+            "knock" -> {
+                // v1.1.21 (Metrolist parity): the host decides — blocked names
+                // auto-reject, auto-approve lets them straight in, otherwise
+                // the request waits in the sheet.
                 val uid = json.optString("uid")
-                if (myRole == Role.HOST && uid != myUid) {
-                    synchronized(members) {
-                        if (!members.containsKey(uid)) {
-                            members[uid] = Member(uid, json.optString("name"), json.optLong("ts"))
+                if (myRole != Role.HOST || uid == myUid) return
+                val name = json.optString("name")
+                when {
+                    SangamRuntime.isBlocked(name) ->
+                        publishEvent(JSONObject().put("t", "reject").put("uid", uid).put("reason", "blocked"))
+                    SangamRuntime.autoApprove -> {
+                        synchronized(members) {
+                            if (!members.containsKey(uid)) members[uid] = Member(uid, name, now())
                         }
+                        publishEvent(JSONObject().put("t", "approve").put("uid", uid))
+                        publishMembers()
+                        refreshPhase()
                     }
-                    publishMembers()
+                    else -> {
+                        _joinRequests.value =
+                            (_joinRequests.value.filterNot { it.uid == uid }) + JoinRequest(uid, name, now())
+                        refreshPhase()
+                    }
+                }
+            }
+            "approve" -> {
+                // The host approved MY knock (joiner side).
+                if (json.optString("uid") == myUid) {
+                    knockApproved = true
+                }
+            }
+            "reject" -> {
+                val uid = json.optString("uid")
+                if (uid == myUid) {
+                    val reason = json.optString("reason")
+                    knockApproved = false
+                    leave()
+                    onNotice?.invoke(if (reason == "blocked") "blocked" else "rejected")
+                } else if (myRole == Role.HOST) {
+                    _joinRequests.value = _joinRequests.value.filterNot { it.uid == uid }
                     refreshPhase()
                 }
             }
@@ -496,10 +621,28 @@ object WatchPartyController {
                     lastStateAt = 0
                 }
             }
+            "block" -> {
+                if (json.optString("uid") == myUid) {
+                    onNotice?.invoke("blocked")
+                    leave()
+                }
+            }
             "kick" -> {
                 if (json.optString("uid") == myUid) {
                     onNotice?.invoke("kicked")
                     leave()
+                }
+            }
+            "hello" -> {
+                val uid = json.optString("uid")
+                if (myRole == Role.HOST && uid != myUid) {
+                    synchronized(members) {
+                        if (!members.containsKey(uid)) {
+                            members[uid] = Member(uid, json.optString("name"), json.optLong("ts"))
+                        }
+                    }
+                    publishMembers()
+                    refreshPhase()
                 }
             }
             "state" -> {
@@ -514,7 +657,7 @@ object WatchPartyController {
                 val videoId = json.optString("videoId")
                 val active = _phase.value as? Phase.Active
                 if (prev != null && prev.optString("videoId") != videoId && videoId.isNotBlank()) {
-                    // Host switched the video — follow (issue edge case #2).
+                    // Host switched the movie — follow.
                     onNavigateToVideo?.invoke(videoId)
                 }
                 if (active != null) {
@@ -527,21 +670,28 @@ object WatchPartyController {
                     )
                 }
 
-                // Apply playback through the anti-echo guard — the player-level
-                // partySyncing flag lets these calls through the watcher lock.
-                val p = player ?: return
+                // Apply playback through the anti-echo guard — on the MAIN
+                // thread (v1.1.21 crash fix). Volume follows the host unless
+                // the watcher muted locally (Metrolist parity).
                 val playing = json.optBoolean("playing")
                 val pos = json.optLong("pos")
                 val rate = json.optDouble("rate", 1.0).toFloat()
+                val vol = json.optInt("vol", 100)
                 isSyncing = true
-                p.setPartySyncing(true)
-                runCatching {
-                    if (abs(p.playbackSpeed.value - rate) > 0.01f) p.setSpeed(rate)
-                    if (playing && p.isPlaying.value != true) p.resume()
-                    if (!playing && p.isPlaying.value == true) p.pause()
-                    if (abs(p.getCurrentPosition() - pos) > DRIFT_TOLERANCE_MS) p.seekTo(pos)
+                onPlayer {
+                    val p = player ?: return@onPlayer
+                    p.setPartySyncing(true)
+                    runCatching {
+                        if (abs(p.playbackSpeed.value - rate) > 0.01f) p.setSpeed(rate)
+                        if (SangamRuntime.syncHostVolume && p.volumePercent.value > 1) {
+                            p.setVolume(vol)
+                        }
+                        if (playing && p.isPlaying.value != true) p.resume()
+                        if (!playing && p.isPlaying.value == true) p.pause()
+                        if (abs(p.getCurrentPosition() - pos) > DRIFT_TOLERANCE_MS) p.seekTo(pos)
+                    }
+                    p.setPartySyncing(false)
                 }
-                p.setPartySyncing(false)
                 lastDriftSeekAt = now()
                 isSyncing = false
                 applyWatchLock()
@@ -551,11 +701,15 @@ object WatchPartyController {
 
     private fun refreshPhase() {
         val active = _phase.value as? Phase.Active ?: return
-        _phase.value = active.copy(role = myRole, members = currentMembers())
+        _phase.value = active.copy(
+            role = myRole,
+            members = currentMembers(),
+            joinRequests = if (myRole == Role.HOST) _joinRequests.value else emptyList()
+        )
         applyWatchLock()
     }
 
-    val isActive: Boolean get() = _phase.value is Phase.Active || _phase.value is Phase.Connecting
+    val isActive: Boolean get() = _phase.value != Phase.Idle
 
     private fun now(): Long = System.currentTimeMillis()
 }

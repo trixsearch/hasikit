@@ -55,18 +55,28 @@ object WatchPartyBus {
 
     // ── room codes ─────────────────────────────────────────────────────────────
 
-    /** Unambiguous alphabet (no 0/O/1/I) — 32^6 ≈ 1e9 codes. */
+    /**
+     * v1.1.21 (Metrolist Listen Together parity): EIGHT-character alphanumeric
+     * codes from an unambiguous alphabet (no 0/O/1/I) — 32^8 ≈ 1.1e12 codes, so
+     * two hosts generating a room at the same instant cannot collide in
+     * practice (the old 6-char space was ~1e9).
+     */
     private const val CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    private const val CODE_LENGTH = 8
     private val rng = SecureRandom()
 
     fun newRoomCode(): String = buildString {
-        repeat(6) { append(CODE_ALPHABET[rng.nextInt(CODE_ALPHABET.length)]) }
+        repeat(CODE_LENGTH) { append(CODE_ALPHABET[rng.nextInt(CODE_ALPHABET.length)]) }
     }
 
-    /** A code a user may have typed/pasted — same alphabet, case-insensitive. */
+    /**
+     * A code a user may have typed/pasted — 8 chars (v1.1.21); the legacy
+     * 6-char codes from v1.1.18-1.1.20 rooms still normalize so an old share
+     * link keeps working across the upgrade.
+     */
     fun normalizeCode(raw: String): String? {
         val up = raw.trim().uppercase()
-        if (up.length != 6) return null
+        if (up.length !in intArrayOf(CODE_LENGTH, 6)) return null
         if (up.any { it !in CODE_ALPHABET }) return null
         return up
     }

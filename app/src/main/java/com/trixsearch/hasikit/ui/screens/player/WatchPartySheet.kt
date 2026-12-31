@@ -19,9 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.PersonRemove
@@ -40,16 +42,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -57,20 +60,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.trixsearch.hasikit.party.SangamRuntime
+import com.trixsearch.hasikit.party.SangamSettings
 import com.trixsearch.hasikit.party.WatchPartyController
 import com.trixsearch.hasikit.player.HasikitPlayer
 import com.trixsearch.hasikit.util.Haptics
 import com.trixsearch.hasikit.util.t
+import kotlinx.coroutines.launch
 
 /**
  * v1.1.18 — Watch Party (issue #16, "संगम दृश्य / Sangam Drishya").
- *
- * The Create/Join modal from the issue's UI spec:
- *  - no party → "Create Party" (host) + 6-character code input (join)
- *  - active party → the room card: big code, copy button, participants with
- *    avatar-initials, a CROWN next to the host, and host-side
- *    "Make Co-Host / Remove Co-Host / Remove" actions per watcher.
- *  - leave button always at the bottom.
+ * v1.1.21 — Metrolist Listen-Together parity:
+ *  - KNOCKING state: the joiner waits for the host's approval (with cancel);
+ *  - the HOST sees join requests with Approve / Reject buttons
+ *    (auto-approve lives in Sangam Drishya settings);
+ *  - BLOCK joins the roster actions (kick / co-host) and persists the name;
+ *  - the 8-character code + a share button (Telegram or any app).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,10 +87,13 @@ fun WatchPartySheet(
     onDismiss: () -> Unit
 ) {
     val phase by WatchPartyController.phase.collectAsState()
+    val joinRequests by WatchPartyController.joinRequests.collectAsState()
     var joinCode by remember { mutableStateOf("") }
     var joining by remember { mutableStateOf(false) }
     var joinError by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -127,7 +135,7 @@ fun WatchPartySheet(
                                     p.code,
                                     style = MaterialTheme.typography.displaySmall,
                                     fontWeight = FontWeight.Black,
-                                    letterSpacing = 6.sp,
+                                    letterSpacing = 4.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Spacer(Modifier.width(6.dp))
@@ -140,12 +148,8 @@ fun WatchPartySheet(
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
-                                // v1.1.20 (request: "give anybody the option to copy
-                                // the code and SEND it to someone in Telegram or any
-                                // other app"): the share button fires the system
-                                // share sheet with a ready invite message.
-                                val context = androidx.compose.ui.platform.LocalContext.current
-                                // t() is composable — resolved HERE, before the lambda.
+                                // v1.1.21 (Metrolist parity): the invite goes out
+                                // through the system share sheet — Telegram or any app.
                                 val inviteTemplate = t("watch_party_share_text")
                                 val shareLabel = t("watch_party_share_code")
                                 IconButton(onClick = {
@@ -187,6 +191,59 @@ fun WatchPartySheet(
                     }
                     Spacer(Modifier.height(12.dp))
 
+                    // ── v1.1.21: join requests waiting for the HOST's decision ──
+                    if (p.role == WatchPartyController.Role.HOST && joinRequests.isNotEmpty()) {
+                        Text(
+                            t("watch_party_pending_title"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        joinRequests.forEach { req ->
+                            ListItem(
+                                leadingContent = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            req.name.take(1).uppercase().ifBlank { "?" },
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                },
+                                headlineContent = { Text(req.name) },
+                                supportingContent = { Text(t("watch_party_pending_hint"), style = MaterialTheme.typography.labelSmall) },
+                                trailingContent = {
+                                    Row {
+                                        IconButton(onClick = {
+                                            Haptics.tap()
+                                            WatchPartyController.approveJoin(req.uid)
+                                        }) {
+                                            Icon(
+                                                Icons.Default.HowToReg, t("watch_party_approve"),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            Haptics.tap()
+                                            WatchPartyController.rejectJoin(req.uid)
+                                        }) {
+                                            Icon(
+                                                Icons.Default.Block, t("watch_party_reject"),
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+
                     Text(
                         t("watch_party_participants"),
                         style = MaterialTheme.typography.titleMedium,
@@ -199,7 +256,16 @@ fun WatchPartySheet(
                             isMe = m.uid == WatchPartyController.myUid,
                             iAmHost = p.role == WatchPartyController.Role.HOST,
                             onPromote = { WatchPartyController.promote(m.uid, !m.isCoHost) },
-                            onKick = { WatchPartyController.kick(m.uid) }
+                            onKick = { WatchPartyController.kick(m.uid) },
+                            onBlock = {
+                                // Persist the blocklist (DataStore) + runtime mirror.
+                                WatchPartyController.blockMember(m.uid) { name ->
+                                    scope.launch {
+                                        val updated = SangamRuntime.blockedUsers + name.trim().lowercase()
+                                        SangamSettings.setBlocked(context, updated)
+                                    }
+                                }
+                            }
                         )
                     }
 
@@ -211,6 +277,42 @@ fun WatchPartySheet(
                         Icon(Icons.Default.Logout, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(t("watch_party_leave"))
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+
+                // v1.1.21: the knock is in — waiting for the host's decision.
+                is WatchPartyController.Phase.Knocking -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            Modifier.padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    t("watch_party_waiting_approval"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                t("watch_party_waiting_hint"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            TextButton(onClick = { Haptics.tap(); WatchPartyController.leave() }) {
+                                Text(t("watch_party_cancel_join"))
+                            }
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
                 }
@@ -248,7 +350,7 @@ fun WatchPartySheet(
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
                         value = joinCode,
-                        onValueChange = { v -> joinCode = v.take(6).uppercase() },
+                        onValueChange = { v -> joinCode = v.filter { it.isLetterOrDigit() }.take(8).uppercase() },
                         singleLine = true,
                         label = { Text(t("watch_party_code_hint")) },
                         isError = joinError != null,
@@ -285,7 +387,8 @@ private fun MemberRow(
     isMe: Boolean,
     iAmHost: Boolean,
     onPromote: () -> Unit,
-    onKick: () -> Unit
+    onKick: () -> Unit,
+    onBlock: () -> Unit
 ) {
     ListItem(
         leadingContent = {
@@ -329,7 +432,8 @@ private fun MemberRow(
             )
         },
         trailingContent = when {
-            // The host manages everyone but themself.
+            // The host manages everyone but themself (Metrolist parity:
+            // kick / co-host / BLOCK — the blocklist persists).
             iAmHost && !isMe && !member.isHost -> {
                 {
                     Row {
@@ -342,6 +446,13 @@ private fun MemberRow(
                         IconButton(onClick = onKick) {
                             Icon(
                                 Icons.Default.PersonRemove, t("watch_party_remove_member"),
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        IconButton(onClick = onBlock) {
+                            Icon(
+                                Icons.Default.Block, t("watch_party_block_member"),
                                 modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -365,5 +476,7 @@ private fun roleLabel(role: WatchPartyController.Role): String = when (role) {
 private fun joinErrorText(err: String): String = when (err) {
     "invalid" -> t("watch_party_invalid_code")
     "timeout" -> t("watch_party_timeout")
+    "rejected" -> t("watch_party_rejected")
+    "blocked" -> t("watch_party_blocked_toast")
     else -> t("watch_party_failed")
 }

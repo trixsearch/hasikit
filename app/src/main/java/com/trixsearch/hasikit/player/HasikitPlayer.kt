@@ -93,6 +93,12 @@ class HasikitPlayer @Inject constructor(
     private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode
 
+    // v1.1.21 (Sangam Drishya host-volume sync): the player's volume level
+    // (0-200, same scale as setVolume) as a flow — the party state carries it
+    // and watchers follow it unless they muted locally.
+    private val _volumePercent = MutableStateFlow(100)
+    val volumePercent: StateFlow<Int> = _volumePercent
+
     private val _audioTracks = MutableStateFlow<List<TrackInfo>>(emptyList())
     val audioTracks: StateFlow<List<TrackInfo>> = _audioTracks
 
@@ -760,6 +766,7 @@ class HasikitPlayer @Inject constructor(
     fun muteAudio() {
         isMuted = true
         exoPlayer?.volume = 0f
+        _volumePercent.value = 0
         Log.d(TAG, "[VOLUME] muted")
     }
 
@@ -769,6 +776,7 @@ class HasikitPlayer @Inject constructor(
             isMuted = false
             val exoVol = if (volumeBeforeMute <= 100) 1f else volumeBeforeMute / 100f
             exoPlayer?.volume = exoVol
+            _volumePercent.value = volumeBeforeMute
             Log.d(TAG, "[VOLUME] unmuted restored to $volumeBeforeMute% exoVol=$exoVol")
         }
     }
@@ -780,6 +788,7 @@ class HasikitPlayer @Inject constructor(
         if (clamped > 0) { isMuted = false; volumeBeforeMute = clamped }
         val exoVol = if (clamped <= 100) 1f else clamped / 100f
         exoPlayer?.volume = exoVol
+        _volumePercent.value = clamped
         Log.d(TAG, "[VOLUME] $clamped% exoVol=$exoVol")
     }
 

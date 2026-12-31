@@ -1,0 +1,24 @@
+# v1.1.21 — hand-written baseline profile (Metrolist's low-end technique:
+# "Home scrolling and player gestures"; AGP expands these source-level rules
+# and R8 rewrites them for the release DEX, so the JIT never interprets the
+# hot paths on a cold low-end device).
+# Cold start: the app, the main navigation and the home feed.
+HSPLcom/trixsearch/hasikit/HasikitApp**->**(**)**
+HSPLcom/trixsearch/hasikit/MainActivity**->**(**)**
+HSPLcom/trixsearch/hasikit/ui/navigation/**->**(**)**
+HSPLcom/trixsearch/hasikit/ui/screens/home/**->**(**)**
+# The Samuh engine — grouping and parsing run on every feed emission.
+HSPLcom/trixsearch/hasikit/util/MediaParse**->**(**)**
+HSPLcom/trixsearch/hasikit/util/MediaGrouping**->**(**)**
+HSPLcom/trixsearch/hasikit/util/TitleMessage**->**(**)**
+HSPLcom/trixsearch/hasikit/ui/screens/samuh/**->**(**)**
+# The player redraws every frame while visible; the party controller runs for hours.
+HSPLcom/trixsearch/hasikit/ui/screens/player/**->**(**)**
+HSPLcom/trixsearch/hasikit/player/**->**(**)**
+HSPLcom/trixsearch/hasikit/party/**->**(**)**
+# Downloads run in the background between screens.
+HSPLcom/trixsearch/hasikit/download/**->**(**)**
+# Coil's decode pipeline feeds every thumbnail.
+HSPLcoil/**->**(**)**
+# Media3's playback threads run for hours; keep them out of the interpreter.
+HSPLandroidx/media3/**->**(**)**

@@ -720,33 +720,17 @@ fun HomeScreen(
                 // Continue Watching → Recently Added.
                 if (searchQuery.isBlank() && naveenEnabled && naveenFolders.isNotEmpty()) {
                     item { SectionHeader(t("section_naveen")) }
-                    // v1.1.19 (request: "speed dial in Metrolist looks like a 3x3
-                    // GALLERY view — I want the same but for my Newly Uploaded"):
-                    // the Naveen carousel is now a Metrolist-SpeedDial-style GRID —
-                    // rows of 3 rounded poster tiles (up to 9 folders), replacing
-                    // the old horizontal carousel.
+                    // v1.1.21 (request: "Naveen Drishya — 3x2 six in one screen,
+                    // then 3x2 in the next, then a third, and then it comes back
+                    // to the first slide — 3 slides total"): a Metrolist-Speed-
+                    // Dial-style PAGED grid — 3 columns x 2 rows per page, up to
+                    // 3 pages (18 folders), and the pager wraps around forever
+                    // (swiping forward past the last page lands back on page 1).
                     item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            naveenFolders.take(9).chunked(3).forEach { rowFolders ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    rowFolders.forEach { folder ->
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            NaveenGridTile(folder) { openFolder(folder, "home") }
-                                        }
-                                    }
-                                    // pad the last row so tiles keep equal width
-                                    repeat(3 - rowFolders.size) { Spacer(Modifier.weight(1f)) }
-                                }
-                            }
-                        }
+                        NaveenPagedGrid(
+                            folders = naveenFolders.take(18),
+                            onOpen = { folder -> openFolder(folder, "home") }
+                        )
                     }
                 } else if (searchQuery.isBlank() && heroVideo != null) {
                     item { HeroCard(heroVideo) { openVideo(heroVideo) } }
@@ -1068,6 +1052,30 @@ fun GalleryVideoCard(
 }
 
 /**
+ * v1.1.21: the View-Info label/value row, hoisted to top level — a LOCAL
+ * @Composable fun breaks kapt's Java stub generation ("Composable is not a
+ * repeatable annotation").
+ */
+@Composable
+private fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+    if (value.isBlank()) return
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
+        if (onClick != null) {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                modifier = Modifier.weight(1f).clickable { Haptics.tap(); onClick() }
+            )
+        } else {
+            Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
  * v1.1.2: "View Info" dialog — the channel's info message ABOVE the file
  * (description / director / IMDb link) + the usual file metadata + open-link button.
  */
@@ -1113,26 +1121,6 @@ fun VideoInfoDialog(
                 modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                @Composable
-                fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
-                    if (value.isBlank()) return
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
-                        if (onClick != null) {
-                            // v1.1.15: the Telegram location is a real hyperlink now —
-                            // tap → ACTION_VIEW → the Telegram app opens the message.
-                            Text(
-                                value,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                modifier = Modifier.weight(1f).clickable { Haptics.tap(); onClick() }
-                            )
-                        } else {
-                            Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
                 // v1.1.18 (request: "if IMDB link is present and someone clicks View
                 // Info, also try to load the poster of that movie"): the poster from
                 // the IMDb link rides at the TOP of the dialog — the same fetcher the
@@ -1302,6 +1290,102 @@ private fun FolderGalleryCard(
  * artwork crop, bottom scrim with the folder title + file count, and a quality
  * badge when present. Replaces the old horizontal carousel card.
  */
+/**
+ * v1.1.21 — the Naveen Drishya PAGED grid (Metrolist Speed-Dial look): 3x2
+ * tiles per page. WRAP-AROUND: the pager is virtually infinite — the visible
+ * page is `pageIndex % realPageCount` and it starts in the middle, so swiping
+ * forward past the LAST page lands back on the FIRST (and backward from the
+ * first wraps to the last) with no rubber-band dead end. One Canvas draws the
+ * worm-style dots (Metrolist's own indicator look).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun NaveenPagedGrid(
+    folders: List<MediaGrouping.Entry.Folder<Video>>,
+    onOpen: (MediaGrouping.Entry.Folder<Video>) -> Unit
+) {
+    if (folders.isEmpty()) return
+    val perPage = 6
+    val pages = (folders.size + perPage - 1) / perPage
+    // The infinite-wrap trick: 200*pages virtual pages, start aligned in the
+    // middle; every render maps back with modulo. Swiping past either end
+    // never hits a wall.
+    val virtualPages = if (pages > 1) pages * 200 else 1
+    val startPage = if (pages > 1) pages * 100 else 0
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+        initialPage = startPage,
+        pageCount = { virtualPages }
+    )
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
+            pageSpacing = 10.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { vPage ->
+            val page = ((vPage % pages) + pages) % pages
+            val pageItems = folders.drop(page * perPage).take(perPage)
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                pageItems.chunked(3).forEach { rowFolders ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowFolders.forEach { folder ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                NaveenGridTile(folder) { onOpen(folder) }
+                            }
+                        }
+                        // pad the last row so tiles keep equal width
+                        repeat(3 - rowFolders.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        if (pages > 1) {
+            Spacer(Modifier.height(10.dp))
+            // Metrolist's worm indicator — one Canvas, no per-dot composables.
+            val active = MaterialTheme.colorScheme.primary
+            val inactive = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            androidx.compose.foundation.Canvas(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = (12.dp * pages - 6.dp), height = 6.dp)
+            ) {
+                val dot = size.height
+                val pitch = dot * 2
+                val radius = androidx.compose.ui.geometry.CornerRadius(dot / 2, dot / 2)
+                repeat(pages) {
+                    drawRoundRect(
+                        inactive,
+                        topLeft = androidx.compose.ui.geometry.Offset(it * pitch, 0f),
+                        size = androidx.compose.ui.geometry.Size(dot, dot),
+                        cornerRadius = radius
+                    )
+                }
+                // The visible position inside the REAL pages, wrap-safe.
+                val raw = pagerState.currentPage - startPage
+                val position = (raw.toFloat() % pages + pages) % pages +
+                    pagerState.currentPageOffsetFraction
+                val bounded = position.coerceIn(0f, (pages - 1).toFloat())
+                val pageF = kotlin.math.floor(bounded)
+                val fraction = bounded - pageF
+                val left = (pageF + (fraction * 2 - 1).coerceAtLeast(0f)) * pitch
+                val right = (pageF + (fraction * 2).coerceAtMost(1f)) * pitch + dot
+                drawRoundRect(
+                    active,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
+                    size = androidx.compose.ui.geometry.Size(right - left, dot),
+                    cornerRadius = radius
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun NaveenGridTile(
     folder: MediaGrouping.Entry.Folder<Video>,

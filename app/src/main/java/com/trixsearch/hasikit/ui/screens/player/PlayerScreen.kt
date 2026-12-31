@@ -278,6 +278,9 @@ fun PlayerScreen(
     val partyHostOnlyMsg = t("watch_party_host_only")
     val partyHostLeftMsg = t("watch_party_host_left")
     val partyKickedMsg = t("watch_party_kicked")
+    // v1.1.21 (approval flow): the host declined the knock / blocked the name.
+    val partyRejectedMsg = t("watch_party_rejected")
+    val partyBlockedMsg = t("watch_party_blocked_toast")
     DisposableEffect(Unit) {
         val party = com.trixsearch.hasikit.party.WatchPartyController
         party.attachPlayer(player)
@@ -286,6 +289,8 @@ fun PlayerScreen(
                 "host_only" -> partyHostOnlyMsg
                 "host_left" -> partyHostLeftMsg
                 "kicked" -> partyKickedMsg
+                "rejected" -> partyRejectedMsg
+                "blocked" -> partyBlockedMsg
                 else -> key
             }
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()

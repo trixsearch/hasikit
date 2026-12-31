@@ -1,6 +1,7 @@
 package com.trixsearch.hasikit.ui.screens.samuh
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,13 +30,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
@@ -194,17 +198,27 @@ fun SamuhFolderScreen(
         else -> feed
     }
 
-    fun findFolder(list: List<Video>): MediaGrouping.Entry.Folder<Video>? =
-        groupVideos(list).firstOrNull {
+    // v1.1.21 PERF (low-end phones): grouping ran up to FOUR times per emission
+    // (once per candidate list in the fallback chain), each pass re-clustering
+    // the whole catalog. Each list is now grouped EXACTLY ONCE per emission and
+    // the fallback chain scans the pre-computed results — with the year-bucketed
+    // merge this is an order of magnitude less work on every recomposition.
+    val groupedOrigin = remember(originList) { runCatching { groupVideos(originList) }.getOrDefault(emptyList()) }
+    val groupedHome = remember(homeSearchResults) { runCatching { groupVideos(homeSearchResults) }.getOrDefault(emptyList()) }
+    val groupedSearch = remember(searchResults) { runCatching { groupVideos(searchResults) }.getOrDefault(emptyList()) }
+    val groupedFeed = remember(feed) { runCatching { groupVideos(feed) }.getOrDefault(emptyList()) }
+
+    fun findFolder(entries: List<MediaGrouping.Entry<Video>>): MediaGrouping.Entry.Folder<Video>? =
+        entries.firstOrNull {
             it is MediaGrouping.Entry.Folder && it.key == folderKey
         } as? MediaGrouping.Entry.Folder<Video>
 
     // v1.1.18 fallback chain: the origin first, then every other candidate list.
-    val folder = remember(originList, feed, homeSearchResults, searchResults, folderKey) {
-        findFolder(originList)
-            ?: findFolder(homeSearchResults)
-            ?: findFolder(searchResults)
-            ?: findFolder(feed)
+    val folder = remember(groupedOrigin, groupedHome, groupedSearch, groupedFeed, folderKey) {
+        findFolder(groupedOrigin)
+            ?: findFolder(groupedHome)
+            ?: findFolder(groupedSearch)
+            ?: findFolder(groupedFeed)
     }
 
     // v1.1.18: thumbnails for rows — search-pipeline videos carry thumbnail=null;
@@ -290,6 +304,11 @@ fun SamuhFolderScreen(
 
     val listState = rememberLazyListState()
 
+    // v1.1.21: ONE row renderer for every folder list — the live download task
+    // (pause/resume/stop parity with home) plus the ARCHIVE split. It is a
+    // TOP-LEVEL composable (a local @Composable fun breaks kapt's Java stubs).
+    val downloadTasksMap by homeViewModel.downloadTasks.collectAsState()
+
     if (folder == null) {
         Scaffold { padding ->
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -353,13 +372,21 @@ fun SamuhFolderScreen(
                             }
                             flatVisible(folder.items).forEach { video ->
                                 item(key = "flat_${video.id}") {
-                                    VariantRow(
-                                        video = feedById[video.id] ?: video,
+                                    FolderFileRow(
+                                        video = video,
                                         meta = metas[video.id],
-                                        label = null,
+                                        feedById = feedById,
+                                        downloadTasks = downloadTasksMap,
                                         onPlay = { play(video) },
-                                        onDownload = { download(video) },
-                                        onLongPress = { longPress(video) }
+                                        onDownload = { homeViewModel.startDownload(video) },
+                                        onLongPress = { menuVideo = video },
+                                        onControl = { id, ctl ->
+                                            when (ctl) {
+                                                DownloadControl.PAUSE -> homeViewModel.pauseDownload(id)
+                                                DownloadControl.RESUME -> homeViewModel.resumeDownload(id)
+                                                DownloadControl.STOP -> homeViewModel.stopDownload(id)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -370,13 +397,21 @@ fun SamuhFolderScreen(
                             }
                             folder.items.forEach { video ->
                                 item(key = "mv_${video.id}") {
-                                    VariantRow(
-                                        video = feedById[video.id] ?: video,
+                                    FolderFileRow(
+                                        video = video,
                                         meta = metas[video.id],
-                                        label = null,
+                                        feedById = feedById,
+                                        downloadTasks = downloadTasksMap,
                                         onPlay = { play(video) },
-                                        onDownload = { download(video) },
-                                        onLongPress = { longPress(video) }
+                                        onDownload = { homeViewModel.startDownload(video) },
+                                        onLongPress = { menuVideo = video },
+                                        onControl = { id, ctl ->
+                                            when (ctl) {
+                                                DownloadControl.PAUSE -> homeViewModel.pauseDownload(id)
+                                                DownloadControl.RESUME -> homeViewModel.resumeDownload(id)
+                                                DownloadControl.STOP -> homeViewModel.stopDownload(id)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -397,7 +432,15 @@ fun SamuhFolderScreen(
                                         },
                                         onPlay = { play(it) },
                                         onDownload = download,
-                                        onLongPress = longPress
+                                        onLongPress = longPress,
+                                        downloadTasks = downloadTasksMap,
+                                        onDownloadControl = { id, ctl ->
+                                            when (ctl) {
+                                                DownloadControl.PAUSE -> homeViewModel.pauseDownload(id)
+                                                DownloadControl.RESUME -> homeViewModel.resumeDownload(id)
+                                                DownloadControl.STOP -> homeViewModel.stopDownload(id)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -434,7 +477,15 @@ fun SamuhFolderScreen(
                                             },
                                             onPlay = { play(it) },
                                             onDownload = download,
-                                            onLongPress = longPress
+                                            onLongPress = longPress,
+                                            downloadTasks = downloadTasksMap,
+                                            onDownloadControl = { id, ctl ->
+                                                when (ctl) {
+                                                    DownloadControl.PAUSE -> homeViewModel.pauseDownload(id)
+                                                    DownloadControl.RESUME -> homeViewModel.resumeDownload(id)
+                                                    DownloadControl.STOP -> homeViewModel.stopDownload(id)
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -687,10 +738,12 @@ private fun FolderHeroHeader(
 }
 
 /**
- * v1.1.20 — the X-(Twitter)-style collapsing bar. At rest it is just the back
- * button over the poster; as the list scrolls, a BLURRED copy of the poster
- * fades in behind the title ("blur should not directly come in the poster, it
- * comes when someone scrolls").
+ * v1.1.21 (request: "first show the FULL header image — the blur starts when
+ * someone scrolls and goes 0% to 100% with the scroll; the persistent bar
+ * looks odd"): the pinned bar is now a TRUE glass strip — a blurred copy of
+ * the poster PLUS a frosted fill + bottom hairline, all ramping from fully
+ * transparent at rest to a solid frosted-glass bar at full scroll. At rest
+ * the poster is perfectly clean; only the back button floats.
  */
 @Composable
 private fun CollapsingPosterBar(
@@ -698,14 +751,16 @@ private fun CollapsingPosterBar(
     listState: androidx.compose.foundation.lazy.LazyListState,
     onBack: () -> Unit
 ) {
-    // 0f at rest → 1f once the hero is scrolled past ~120dp.
+    // 0f at rest → 1f once the hero is scrolled past ~140dp.
     val fraction by remember {
         derivedStateOf {
-            val offset = if (listState.firstVisibleItemIndex > 0) 240
+            val offset = if (listState.firstVisibleItemIndex > 0) 280
             else listState.firstVisibleItemScrollOffset
-            (offset / 120f).coerceIn(0f, 1f)
+            (offset / 140f).coerceIn(0f, 1f)
         }
     }
+    // Smooth the glass ramp (no jumpy first frame).
+    val glass by animateFloatAsState(targetValue = fraction, label = "navGlass")
     val blurSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val poster = folder.posterItem?.thumbnail?.let { raw ->
         when {
@@ -715,37 +770,44 @@ private fun CollapsingPosterBar(
         }
     }
 
-    Box(
+    androidx.compose.foundation.layout.Box(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
-            .height(56.dp)
+            .height(58.dp)
     ) {
-        // The blurred poster backdrop — fades in WITH the scroll.
-        if (fraction > 0.01f) {
-            Box(
+        if (glass > 0.01f) {
+            androidx.compose.foundation.layout.Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = fraction }
-                    .background(Color.Black.copy(alpha = 0.35f))
+                    .graphicsLayer { alpha = glass }
             ) {
+                // The blurred poster behind the whole strip.
                 if (poster != null && blurSupported) {
                     coil.compose.SubcomposeAsyncImage(
                         model = poster,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().blur(20.dp)
+                        modifier = Modifier.fillMaxSize().blur(22.dp)
                     )
                 }
-                Box(
+                // The frosted fill + hairline — the actual "glass".
+                androidx.compose.foundation.layout.Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.62f),
+                                1f to Color.Black.copy(alpha = 0.78f)
+                            )
+                        )
                 )
             }
         }
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -754,12 +816,13 @@ private fun CollapsingPosterBar(
                     tint = Color.White,
                     modifier = Modifier
                         .background(
-                            if (fraction < 0.5f) Color.Black.copy(alpha = 0.35f) else Color.Transparent,
+                            if (glass < 0.5f) Color.Black.copy(alpha = 0.35f) else Color.Transparent,
                             CircleShape
                         )
                         .padding(2.dp)
                 )
             }
+            // The title rides the glass — fully readable once the bar settles.
             Text(
                 folder.displayTitle,
                 style = MaterialTheme.typography.titleMedium,
@@ -769,7 +832,7 @@ private fun CollapsingPosterBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .graphicsLayer { alpha = fraction }
+                    .graphicsLayer { alpha = glass }
             )
             Spacer(Modifier.width(48.dp))
         }
@@ -900,7 +963,9 @@ private fun SeasonsBlock(
     onToggleSeason: (String) -> Unit,
     onPlay: (Video) -> Unit,
     onDownload: (Video) -> Unit,
-    onLongPress: (Video) -> Unit
+    onLongPress: (Video) -> Unit,
+    downloadTasks: Map<String, com.trixsearch.hasikit.domain.model.DownloadTask> = emptyMap(),
+    onDownloadControl: (String, DownloadControl) -> Unit = { _, _ -> }
 ) {
     Column(Modifier.fillMaxWidth()) {
         series.seasons.forEach { season ->
@@ -920,7 +985,7 @@ private fun SeasonsBlock(
             AnimatedVisibility(visible = expanded) {
                 Column {
                     season.episodes.forEach { episode ->
-                        EpisodeBlock(episode, onPlay, onDownload, onLongPress)
+                        EpisodeBlock(episode, onPlay, onDownload, onLongPress, downloadTasks, onDownloadControl)
                     }
                 }
             }
@@ -966,13 +1031,18 @@ private fun SeasonHeader(title: String, count: Int, expanded: Boolean, onToggle:
     }
 }
 
-/** One episode (with its quality variants) inside a season. */
+/**
+ * One episode (with its quality variants) inside a season. v1.1.21: carries the
+ * per-row download task so episode rows pause/resume/stop like home cards.
+ */
 @Composable
 private fun EpisodeBlock(
     episode: MediaGrouping.EpisodeGroup<Video>,
     onPlay: (Video) -> Unit,
     onDownload: (Video) -> Unit,
-    onLongPress: (Video) -> Unit
+    onLongPress: (Video) -> Unit,
+    downloadTasks: Map<String, com.trixsearch.hasikit.domain.model.DownloadTask> = emptyMap(),
+    onDownloadControl: (String, DownloadControl) -> Unit = { _, _ -> }
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         if (episode.label.isNotBlank()) {
@@ -997,10 +1067,24 @@ private fun EpisodeBlock(
                 label = null,
                 onPlay = { onPlay(video) },
                 onDownload = { if (!video.isDownloaded) onDownload(video) },
-                onLongPress = { onLongPress(video) }
+                onLongPress = { onLongPress(video) },
+                downloadState = downloadTasks[video.id]?.state,
+                onPauseDownload = { onDownloadControl(video.id, DownloadControl.PAUSE) },
+                onResumeDownload = { onDownloadControl(video.id, DownloadControl.RESUME) },
+                onStopDownload = { onDownloadControl(video.id, DownloadControl.STOP) }
             )
         }
     }
+}
+
+/** v1.1.21: the download control the row buttons ask the screen to perform. */
+enum class DownloadControl { PAUSE, RESUME, STOP }
+
+/** v1.1.21: archive extensions — the folder's downloadable "exception" rows. */
+fun isArchiveName(fileName: String): Boolean {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return ext in setOf("zip", "rar", "7z", "tar", "gz", "tgz", "iso") ||
+        Regex("^z\\d{2}$").matches(ext)
 }
 
 /** One section header with a count ("Season 1 · 24"). */
@@ -1030,6 +1114,48 @@ private fun SectionLabel(title: String, count: Int) {
 // ── the file rows ───────────────────────────────────────────────────────────
 
 /**
+ * v1.1.21 — ONE row renderer for every flat folder list: the live download
+ * task (pause/resume/stop, main-screen parity) plus the ARCHIVE split —
+ * .zip/.rar files render as download-only exception rows.
+ */
+@Composable
+private fun FolderFileRow(
+    video: Video,
+    meta: MediaParse.Meta?,
+    feedById: Map<String, Video>,
+    downloadTasks: Map<String, com.trixsearch.hasikit.domain.model.DownloadTask>,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onLongPress: () -> Unit,
+    onControl: (String, DownloadControl) -> Unit
+) {
+    val task = downloadTasks[video.id]
+    if (meta?.isArchive == true || isArchiveName(video.fileName)) {
+        ArchiveRow(
+            video = video,
+            onDownload = onDownload,
+            downloadState = task?.state,
+            onPauseDownload = { onControl(video.id, DownloadControl.PAUSE) },
+            onResumeDownload = { onControl(video.id, DownloadControl.RESUME) },
+            onStopDownload = { onControl(video.id, DownloadControl.STOP) }
+        )
+    } else {
+        VariantRow(
+            video = feedById[video.id] ?: video,
+            meta = meta,
+            label = null,
+            onPlay = onPlay,
+            onDownload = onDownload,
+            onLongPress = onLongPress,
+            downloadState = task?.state,
+            onPauseDownload = { onControl(video.id, DownloadControl.PAUSE) },
+            onResumeDownload = { onControl(video.id, DownloadControl.RESUME) },
+            onStopDownload = { onControl(video.id, DownloadControl.STOP) }
+        )
+    }
+}
+
+/**
  * v1.1.20 — one file row inside a folder:
  *  - the REAL title (from the caption / title message) ABOVE the full file
  *    name when the two differ ("match caption + video name — if both differ,
@@ -1047,7 +1173,13 @@ private fun VariantRow(
     label: String?,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    // v1.1.21: live download controls — the button becomes pause/resume/stop
+    // with a progress bar while a download runs (main-screen parity).
+    downloadState: DownloadState? = null,
+    onPauseDownload: () -> Unit = {},
+    onResumeDownload: () -> Unit = {},
+    onStopDownload: () -> Unit = {}
 ) {
     // v1.1.20: the caption's title — shown above the file name when different.
     val captionTitle = meta?.displayTitle
@@ -1210,13 +1342,137 @@ private fun VariantRow(
         IconButton(onClick = { Haptics.tap(); onPlay() }) {
             Icon(Icons.Filled.PlayArrow, "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         }
-        IconButton(onClick = { Haptics.tap(); if (!video.isDownloaded) onDownload() }) {
-            Icon(
-                if (video.isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                "Download",
-                tint = if (video.isDownloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        // v1.1.21: the same stateful download button the home cards use —
+        // Download → Pause/Resume + Stop while it runs, done-check after.
+        when {
+            video.isDownloaded -> Icon(
+                Icons.Default.DownloadDone, "Downloaded",
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
             )
+            downloadState != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    Haptics.tap()
+                    when (downloadState) {
+                        DownloadState.PAUSED -> onResumeDownload()
+                        else -> onPauseDownload()
+                    }
+                }) {
+                    Icon(
+                        if (downloadState == DownloadState.PAUSED) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        if (downloadState == DownloadState.PAUSED) "Resume" else "Pause",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = { Haptics.tap(); onStopDownload() }) {
+                    Icon(
+                        Icons.Default.Close, "Stop",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            else -> IconButton(onClick = { Haptics.tap(); onDownload() }) {
+                Icon(
+                    Icons.Default.Download, "Download",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * v1.1.21 (request: "leave .zip and .rar as exceptions, but mention them in
+ * the folder so someone can download them"): the ARCHIVE exception row —
+ * folder icon + name + an "archive" badge + download (no play — Hasikit
+ * cannot play an archive).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ArchiveRow(
+    video: Video,
+    onDownload: () -> Unit,
+    downloadState: DownloadState?,
+    onPauseDownload: () -> Unit,
+    onResumeDownload: () -> Unit,
+    onStopDownload: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { Haptics.tap(); onDownload() },
+                onLongClick = { Haptics.tap(); onDownload() }
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 104.dp, height = 58.dp)
+                .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.FolderZip, null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                video.fileName.ifBlank { video.title },
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    t("archive_badge"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (video.size > 0) {
+                    Text(
+                        Formatters.formatBytes(video.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        when {
+            video.isDownloaded -> Icon(
+                Icons.Default.DownloadDone, null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            downloadState != null -> Row {
+                IconButton(onClick = {
+                    Haptics.tap()
+                    when (downloadState) {
+                        DownloadState.PAUSED -> onResumeDownload()
+                        else -> onPauseDownload()
+                    }
+                }) {
+                    Icon(
+                        if (downloadState == DownloadState.PAUSED) Icons.Default.PlayArrow else Icons.Default.Pause, null,
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = { Haptics.tap(); onStopDownload() }) {
+                    Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                }
+            }
+            else -> IconButton(onClick = { Haptics.tap(); onDownload() }) {
+                Icon(Icons.Default.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }

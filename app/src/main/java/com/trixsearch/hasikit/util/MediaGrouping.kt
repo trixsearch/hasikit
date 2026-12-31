@@ -169,6 +169,16 @@ object MediaGrouping {
         // Union-find clusters them; the CANONICAL name of a cluster is the title
         // carried by the MOST members (tie → shorter), so one weird "@handle"
         // upload never renames the whole movie folder.
+        // v1.1.21 PERF + the Vikramadithyan suite: the merge pass runs per
+        // YEAR-SIGNATURE bucket (merges are only legal within one explicit
+        // year anyway), so a 500-file catalog with 200 titles costs a few
+        // dozen pairwise comparisons per year instead of 200^2 across
+        // everything — the main reason grouping felt slow on low-end phones.
+        // Accuracy comes from the MERGE KEY: release-noise words (no-vowel
+        // junk like "MBRHDRG"/"CPTN5DW", "YTS", leading handle letters,
+        // trailing "_0" digits) are dropped BEFORE comparing, so
+        // "@MM_New Vikramadithyan[2014][Mlym][DVDRip]MBRHDRG]" meets its
+        // siblings at the same key instead of needing fuzzy rescue.
         run {
             val keys = moviesByTitle.keys.toList()
             if (keys.size >= 2) {
@@ -178,28 +188,45 @@ object MediaGrouping {
                     while (parent[r] != r) r = parent[r]
                     return r
                 }
-                val wordSets = keys.map { it.split(" ").filter { w -> w.isNotBlank() }.toSet() }
-                val concat = keys.map { it.filter { c -> !c.isWhitespace() } }
+                fun union(i: Int, j: Int) { parent[find(i)] = find(j) }
+                val mergeKeys = keys.map { mergeKeyOf(it) }
+                // v1.1.21: the word sets used by the subset rule come from the
+                // MERGE KEYS — "do us part yts yts" folds to {do, us, part} and
+                // is then a clean subset of {do, us, part, bone}.
+                val wordSets = mergeKeys.map { mk -> mk.split(" ").filter { w -> w.isNotBlank() }.toSet() }
                 // "Every member states the same year" — the strict year signature.
                 val yearSigs = keys.map { k ->
                     val ys = moviesByTitle[k]!!.mapNotNull { it.meta.year }.distinct()
                     if (ys.size == 1) ys.first() else null
                 }
-                for (i in keys.indices) {
-                    for (j in i + 1 until keys.size) {
-                        val yi = yearSigs[i]; val yj = yearSigs[j]
-                        if (yi == null || yj == null || yi != yj) continue
-                        val a = wordSets[i]; val b = wordSets[j]
-                        val smaller = if (a.size <= b.size) a else b
-                        val bigger = if (a.size <= b.size) b else a
-                        val subset = smaller.size >= 2 && bigger.containsAll(smaller)
-                        val sameConcat = concat[i] == concat[j]
-                        // v1.1.20: spelling-variant titles ("punchayat" vs
-                        // "panchayat") merge too — real-world uploads misspell
-                        // the same movie; sequels ("pushpa" vs "pushpa 2") are
-                        // guarded inside titlesAreClose.
-                        val close = TitleMessage.titlesAreClose(keys[i], keys[j])
-                        if (subset || sameConcat || close) parent[find(i)] = find(j)
+                // v1.1.21: bucket by year signature — the pairwise pass only
+                // ever runs inside one bucket.
+                val byYearSig = LinkedHashMap<Int?, MutableList<Int>>()
+                keys.indices.forEach { i -> byYearSig.getOrPut(yearSigs[i]) { mutableListOf() }.add(i) }
+                byYearSig.forEach { (sig, bucket) ->
+                    // A missing/mixed year signature NEVER merges (the standing
+                    // sequel guard: "Pushpa" 2021 vs "Pushpa 2" 2024 and every
+                    // year-less upload stay apart).
+                    if (sig == null || bucket.size < 2) return@forEach
+                    for (bi in bucket.indices) {
+                        for (bj in bi + 1 until bucket.size) {
+                            val i = bucket[bi]; val j = bucket[bj]
+                            val a = wordSets[i]; val b = wordSets[j]
+                            val smaller = if (a.size <= b.size) a else b
+                            val bigger = if (a.size <= b.size) b else a
+                            // v1.1.21: ONE-word subsets merge too when the word
+                            // is a long anchor (≥8 chars) and the other side is a
+                            // short name ("DVDWORLD Vikramadithyan" — the
+                            // channel-name prefix case).
+                            val oneWordAnchor = smaller.size == 1 && smaller.first().length >= 8 && bigger.size <= 4
+                            val subset = (smaller.size >= 2 || oneWordAnchor) && bigger.containsAll(smaller)
+                            val sameKey = mergeKeys[i] == mergeKeys[j]
+                            // v1.1.20: spelling-variant titles ("punchayat" vs
+                            // "panchayat") merge too; sequels ("pushpa" vs
+                            // "pushpa 2") are guarded inside titlesAreClose.
+                            val close = TitleMessage.titlesAreClose(keys[i], keys[j])
+                            if (subset || sameKey || close) union(i, j)
+                        }
                     }
                 }
                 // cluster root -> member indexes (original order preserved)
@@ -461,6 +488,39 @@ object MediaGrouping {
             .map { (season, eps) ->
                 SeasonGroup(season, eps.sortedWith(compareBy({ it.part ?: 0 }, { it.episode ?: 0 })))
             }
+    }
+
+    // ── v1.1.21: the release-noise merge key ──────────────────────────────────
+
+    /** Release-group / scene words that never identify a movie. */
+    private val RELEASE_NOISE_WORDS = setOf(
+        "yts", "rarbg", "psa", "ettv", "eztv", "mkvcage", "tgx", "krls", "arrow"
+    )
+
+    /**
+     * v1.1.21 — the identity used ONLY for merging same-year buckets: release
+     * residue is dropped so differently-tagged uploads of one movie compare
+     * equal. Guards:
+     *  - a leading single letter only drops when a ≥6-char anchor word exists
+     *    (keeps "e t" — E.T. — intact, drops "@C V Vikramadithyan"'s stray V);
+     *  - a trailing single digit only drops with the same anchor ("…_0.mp4");
+     *  - no-vowel junk ≥5 letters ("MBRHDRG", "CPTN5DW") always drops;
+     *  - the DISPLAY title never changes — canonical naming still wins by votes.
+     */
+    internal fun mergeKeyOf(normTitle: String): String {
+        val words = normTitle.split(" ").filter { it.isNotBlank() }
+        if (words.isEmpty()) return normTitle
+        val hasAnchor = words.any { it.length >= 6 }
+        val kept = words.filterIndexed { i, w ->
+            when {
+                hasAnchor && i == 0 && w.length == 1 -> false
+                hasAnchor && i == words.lastIndex && w.length == 1 && w[0].isDigit() -> false
+                w.length >= 5 && w.any { it.isLetter() } && !w.any { it in "aeiouy" } -> false
+                w.lowercase() in RELEASE_NOISE_WORDS -> false
+                else -> true
+            }
+        }
+        return (kept.ifEmpty { words }).joinToString(" ")
     }
 
     private fun buildBadges(metas: List<MediaParse.Meta>): List<String> {

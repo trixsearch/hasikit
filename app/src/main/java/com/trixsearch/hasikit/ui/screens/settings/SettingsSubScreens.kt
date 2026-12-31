@@ -30,6 +30,10 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Person
@@ -1327,70 +1331,181 @@ fun WatchPartySettingsScreen(navController: NavController) {
     val enabled by context.settingsDataStore.data
         .map { WatchPartyStore.enabled(it) }
         .collectAsState(initial = true)
+    // v1.1.21 (Metrolist Listen Together parity): approval / volume-sync /
+    // blocked-users settings.
+    val sangam by com.trixsearch.hasikit.party.SangamSettings.observe(context)
+        .collectAsState(initial = Triple(
+            com.trixsearch.hasikit.party.SangamSettings.DEFAULT_AUTO_APPROVE,
+            com.trixsearch.hasikit.party.SangamSettings.DEFAULT_SYNC_VOLUME,
+            emptySet()
+        ))
+    var showHowItWorks by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showBlockedEditor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val (autoApprove, syncVolume, blocked) = sangam
 
     SubScreenScaffold(title = com.trixsearch.hasikit.util.t("watch_party_settings_title"), navController = navController) {
         SettingsGroup(
-                com.trixsearch.hasikit.util.t("watch_party_settings_title"),
-                androidx.compose.material.icons.Icons.Default.Group
-            ) {
-                SettingsToggleRow(
-                    icon = androidx.compose.material.icons.Icons.Default.Group,
-                    title = com.trixsearch.hasikit.util.t("watch_party_toggle_title"),
-                    subtitle = com.trixsearch.hasikit.util.t("watch_party_toggle_hint"),
-                    checked = enabled,
-                    onCheckedChange = { on ->
-                        com.trixsearch.hasikit.util.Haptics.tap()
-                        scope.launch { context.settingsDataStore.edit { it[WatchPartyStore.KEY] = on } }
-                    }
-                )
-            }
+            com.trixsearch.hasikit.util.t("watch_party_settings_title"),
+            androidx.compose.material.icons.Icons.Default.Group
+        ) {
+            SettingsToggleRow(
+                icon = androidx.compose.material.icons.Icons.Default.Group,
+                title = com.trixsearch.hasikit.util.t("watch_party_toggle_title"),
+                subtitle = com.trixsearch.hasikit.util.t("watch_party_toggle_hint"),
+                checked = enabled,
+                onCheckedChange = { on ->
+                    com.trixsearch.hasikit.util.Haptics.tap()
+                    scope.launch { context.settingsDataStore.edit { it[WatchPartyStore.KEY] = on } }
+                }
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            SettingsToggleRow(
+                icon = androidx.compose.material.icons.Icons.Default.HowToReg,
+                title = com.trixsearch.hasikit.util.t("watch_party_auto_approve_title"),
+                subtitle = com.trixsearch.hasikit.util.t("watch_party_auto_approve_hint"),
+                checked = autoApprove,
+                onCheckedChange = { on ->
+                    com.trixsearch.hasikit.util.Haptics.tap()
+                    scope.launch { com.trixsearch.hasikit.party.SangamSettings.setAutoApprove(context, on) }
+                }
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            SettingsToggleRow(
+                icon = androidx.compose.material.icons.Icons.Default.VolumeUp,
+                title = com.trixsearch.hasikit.util.t("watch_party_sync_volume_title"),
+                subtitle = com.trixsearch.hasikit.util.t("watch_party_sync_volume_hint"),
+                checked = syncVolume,
+                onCheckedChange = { on ->
+                    com.trixsearch.hasikit.util.Haptics.tap()
+                    scope.launch { com.trixsearch.hasikit.party.SangamSettings.setSyncVolume(context, on) }
+                }
+            )
+        }
+        SettingsGroup(
+            com.trixsearch.hasikit.util.t("watch_party_moderation_title"),
+            androidx.compose.material.icons.Icons.Default.Block
+        ) {
+            // Blocked users — tap to open the editor (add / unblock).
+            ListItem(
+                headlineContent = { Text(com.trixsearch.hasikit.util.t("watch_party_blocked_title"), fontWeight = FontWeight.Medium) },
+                supportingContent = {
+                    Text(
+                        if (blocked.isEmpty()) com.trixsearch.hasikit.util.t("watch_party_blocked_empty")
+                        else com.trixsearch.hasikit.util.t("watch_party_blocked_count").replace("%1", blocked.size.toString()),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingContent = { Icon(androidx.compose.material.icons.Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error) },
+                trailingContent = { Icon(androidx.compose.material.icons.Icons.Default.ChevronRight, null) },
+                modifier = Modifier.clickable {
+                    com.trixsearch.hasikit.util.Haptics.tap(); showBlockedEditor = true
+                }
+            )
+        }
         SettingsGroup(
             com.trixsearch.hasikit.util.t("watch_party_how_title"),
             androidx.compose.material.icons.Icons.Default.Info
         ) {
-                ListItem(
-                    headlineContent = {
-                        Text(com.trixsearch.hasikit.util.t("watch_party_role_host"), fontWeight = FontWeight.Medium)
-                    },
-                    supportingContent = {
-                        Text(com.trixsearch.hasikit.util.t("watch_party_role_host_hint"), style = MaterialTheme.typography.bodySmall)
-                    },
-                    leadingContent = {
-                        Icon(
-                            androidx.compose.material.icons.Icons.Default.MilitaryTech, null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
-                ListItem(
-                    headlineContent = {
-                        Text(com.trixsearch.hasikit.util.t("watch_party_role_watcher"), fontWeight = FontWeight.Medium)
-                    },
-                    supportingContent = {
-                        Text(com.trixsearch.hasikit.util.t("watch_party_role_watcher_hint"), style = MaterialTheme.typography.bodySmall)
-                    },
-                    leadingContent = {
-                        Icon(
-                            androidx.compose.material.icons.Icons.Default.Person, null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                ListItem(
-                    headlineContent = {
-                        Text(com.trixsearch.hasikit.util.t("watch_party_share_hint_title"), fontWeight = FontWeight.Medium)
-                    },
-                    supportingContent = {
-                        Text(com.trixsearch.hasikit.util.t("watch_party_share_hint_body"), style = MaterialTheme.typography.bodySmall)
-                    },
-                    leadingContent = {
-                        Icon(
-                            androidx.compose.material.icons.Icons.Default.Share, null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
+            ListItem(
+                headlineContent = { Text(com.trixsearch.hasikit.util.t("watch_party_role_host"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(com.trixsearch.hasikit.util.t("watch_party_role_host_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = { Icon(androidx.compose.material.icons.Icons.Default.MilitaryTech, null, tint = MaterialTheme.colorScheme.primary) }
+            )
+            ListItem(
+                headlineContent = { Text(com.trixsearch.hasikit.util.t("watch_party_role_watcher"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(com.trixsearch.hasikit.util.t("watch_party_role_watcher_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = { Icon(androidx.compose.material.icons.Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary) }
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            ListItem(
+                headlineContent = { Text(com.trixsearch.hasikit.util.t("watch_party_share_hint_title"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(com.trixsearch.hasikit.util.t("watch_party_share_hint_body"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = { Icon(androidx.compose.material.icons.Icons.Default.Share, null, tint = MaterialTheme.colorScheme.primary) }
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            // v1.1.21: the "How it works" manual (Metrolist parity).
+            ListItem(
+                headlineContent = { Text(com.trixsearch.hasikit.util.t("watch_party_manual_title"), fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(com.trixsearch.hasikit.util.t("watch_party_manual_hint"), style = MaterialTheme.typography.bodySmall) },
+                leadingContent = { Icon(androidx.compose.material.icons.Icons.Default.MenuBook, null, tint = MaterialTheme.colorScheme.primary) },
+                trailingContent = { Icon(androidx.compose.material.icons.Icons.Default.ChevronRight, null) },
+                modifier = Modifier.clickable {
+                    com.trixsearch.hasikit.util.Haptics.tap(); showHowItWorks = true
+                }
+            )
+        }
+    }
+
+    // ── the How-it-works manual ───────────────────────────────────────────────
+    if (showHowItWorks) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showHowItWorks = false },
+            icon = { Icon(androidx.compose.material.icons.Icons.Default.MenuBook, null) },
+            title = { Text(com.trixsearch.hasikit.util.t("watch_party_manual_title"), fontWeight = FontWeight.Bold) },
+            text = { Text(com.trixsearch.hasikit.util.t("watch_party_manual_body")) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showHowItWorks = false }) {
+                    Text(com.trixsearch.hasikit.util.t("ok"))
+                }
             }
+        )
+    }
+
+    // ── the blocked-users editor ──────────────────────────────────────────────
+    if (showBlockedEditor) {
+        var newName by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showBlockedEditor = false },
+            icon = { Icon(androidx.compose.material.icons.Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(com.trixsearch.hasikit.util.t("watch_party_blocked_title"), fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    if (blocked.isEmpty()) {
+                        Text(com.trixsearch.hasikit.util.t("watch_party_blocked_empty"), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        blocked.sorted().forEach { name ->
+                            ListItem(
+                                headlineContent = { Text(name) },
+                                trailingContent = {
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        com.trixsearch.hasikit.util.Haptics.tap()
+                                        scope.launch {
+                                            com.trixsearch.hasikit.party.SangamSettings.setBlocked(
+                                                context, blocked - name
+                                            )
+                                        }
+                                    }) { Text(com.trixsearch.hasikit.util.t("watch_party_unblock")) }
+                                }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        singleLine = true,
+                        label = { Text(com.trixsearch.hasikit.util.t("watch_party_block_add_hint")) },
+                        trailingIcon = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                if (newName.isNotBlank()) {
+                                    com.trixsearch.hasikit.util.Haptics.tap()
+                                    val add = newName.trim().lowercase()
+                                    scope.launch {
+                                        com.trixsearch.hasikit.party.SangamSettings.setBlocked(context, blocked + add)
+                                    }
+                                    newName = ""
+                                }
+                            }) { Text(com.trixsearch.hasikit.util.t("watch_party_block_add")) }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showBlockedEditor = false }) {
+                    Text(com.trixsearch.hasikit.util.t("ok"))
+                }
+            }
+        )
     }
 }
